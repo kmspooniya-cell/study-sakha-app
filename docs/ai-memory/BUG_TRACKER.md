@@ -1,5 +1,15 @@
 # Bug Tracker — Study Sakha
 
+## 2026-11-28 — Friends & Wake Accountability split data
+| ID | Summary | Severity | Root Cause | Fix | Verification Status |
+|---|---|---|---|---|---|
+| **BUG-047** | Friends and Alarm maintained separate friendship records; unset wake targets appeared as a fabricated default and wake status was coupled to friend sharing | **High** | Alarm-specific friendship storage duplicated Study Friends relationships, while the old dashboard treated a display default as saved data and mixed private status with shared targets. | Added forward-only relationship migration/RPC compatibility, unique signup usernames, a separate opt-in timezone-aware target record, and accepted-friend read gating; updated target UI to represent unset/private states honestly. | **Focused host verified** (6 suites / 41 tests; core feature ESLint passes); workspace TypeScript/full Jest did not complete (container exit 143). PostgreSQL execution, migration deployment, live RLS/Realtime and Android runtime **NOT VERIFIED**. |
+
+## 2026-11-28 — Independent Focus Lock session UI retained
+| ID | Summary | Severity | Root Cause | Fix | Verification Status |
+|---|---|---|---|---|---|
+| **BUG-046** | Focus Lock could present independent countdown/session controls and a native completion writer beside the unified Focus Centre lifecycle | **High** | Legacy session state, start handler, countdown effects, ring/completion components, and pending-native-completion crediting remained in `FocusLockScreen.tsx` after the unified provider was introduced. | Removed independent start/completion/countdown UI and native completion crediting, made emergency mode route to Focus Centre, retained management/profile/app/strictness/permission controls, and added setup-sheet profile/strictness visibility. | **Host verified**: cleanup/unified suites 11/11 pass; Android runtime/Kotlin and full planner suite remain unverified. |
+
 ## 2026-11-28 — Gemini Prototype Friendship and Direct Chat Gap
 | ID | Summary | Severity | Root Cause | Fix | Verification Status |
 |---|---|---|---|---|---|
@@ -136,7 +146,9 @@ Last verified: 2026-11-25
 
 | **BUG-045** | Reviewed chat remediation findings 1-4 | Critical | RLS helpers were over-revoked, friend acceptance notification conflict was invalid, Group sender identity was caller-controlled, and Direct sends did not recheck recipient entitlement. | Added forward-only `202611280004` with narrow helper wrappers/grants, composite notification deduplication, server-derived Group identity, and two-participant Direct entitlement checks. | **Host verified**: 4 security/social suites / 12 tests and 4 Groups suites / 23 tests pass. Live SQL/RLS/Realtime remains unverified. |
 
-| **BUG-046** | Focus Lock could independently start and credit a duplicate session | High | `FocusLockScreen` contained an independent countdown, native lifecycle listeners, history writer, and completion UI alongside Focus Centre. | Focus Lock home start entry is removed and native-expiry handling is now observational; Focus Centre begins coordinated sessions with one ID. | **In progress**: host validations did not complete in this session; physical Android behavior is not verified. |
+| **BUG-046** | Focus Lock could independently start and credit a duplicate session | High | `FocusLockScreen` contained an independent countdown, native lifecycle listeners, history writer, and completion UI alongside Focus Centre. | Focus Lock is management-only; Focus Centre allocates and owns the single session ID and native session lifecycle. Active manual/scheduled/usage-limit sources are not cleared by session completion. | **Host verified**: focused Focus Lock/Focus Centre/Planner suites pass. Current-source Android release build and device behavior remain unverified. |
+
+| **BUG-047** | Native Focus Lock preferences are device-global across account changes | High | Native SharedPreferences store active protection configuration without a verified user ownership/migration model; account changes could reuse device settings. | **Unresolved** — do not reset existing preferences. Design migration covering AccessibilityService, alarms, boot recovery, active enforcement, and account switches before release. | **Not verified / release blocker.** |
 
 ## 2026-11-28 — Focus Lock Android repair follow-up
 

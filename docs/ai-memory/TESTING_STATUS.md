@@ -1,5 +1,22 @@
 # Testing Status — Study Sakha
 
+## 2026-11-28 — Friends migration deployment isolation
+- **PASS:** `test/studyFriendsAccountability.test.tsx` — 1 suite / 5 tests, including no Chat Security-only helpers and retained/tightened Alarm RLS policies.
+- **NOT RUN:** SQL migration, live schema/RLS/Realtime checks, or migration-history comparison. No migration was applied or deployed.
+- **Deployment constraint:** `202611280005` sorts after pending `202611280003` / `202611280004`; use an authorized single-migration workflow rather than a bulk push if those migrations must remain unapplied.
+
+## 2026-11-28 — Friends & Wake Accountability consolidation
+- **PASS:** Focused Friends/signup/Alarm/group tests — 6 suites / 41 tests (`studyFriendsCommunity`, `studyFriendsAccountability`, `ssdsBatch1Screens`, `alarmUiUpdate`, `alarmAndSakhaProductionFixes`, `groupInvitesAndSync`).
+- **PASS:** ESLint on `SignUpScreen.tsx`, `lib/studyFriends.ts`, `FriendsCommunity.tsx`, and `alarmFriendsApi.ts`; `git diff --check`.
+- **PARTIAL / BLOCKED:** `pnpm run lint`, `pnpm run test:ci`, and ESLint on the larger changed Groups/Alarm files terminated with container exit 143. ESLint including `lib/store.tsx` reports existing errors at unrelated state/ref/effect lines; no error points to the signup change.
+- **NOT VERIFIED:** PostgreSQL execution/deployment of `202611280005`, live RLS/Realtime/two-account behavior, Expo/Android runtime, and recipient-targeted group invitations. The legacy `06:00` default is ambiguous; migration leaves it private instead of claiming it was explicitly saved.
+
+## 2026-11-28 — Unified Focus session cleanup
+- **PASS:** `test/focusUnifiedRefactor.test.tsx` + `test/focusLockCleanup.test.tsx` (2 suites, 11 tests).
+- **PASS:** changed-file `git diff --check` and scoped ESLint with 0 errors.
+- **FAIL / Existing scope:** `test/studyPlannerFocusIntegration.test.tsx` (2 pass, 3 fail) in plan-display assertions; not a successful planner handoff verification yet.
+- **NOT VERIFIED:** Expo Android prebuild/Kotlin/release APK, signed artifact, physical AccessibilityService enforcement, and end-to-end account switching/device recovery.
+
 ## 2026-11-28 — Gemini source parity audit
 - **Audit report:** `docs/GEMINI_SOURCE_PARITY_AUDIT.md`; static inspection only.
 - **Tests executed for this audit:** **0**. Existing coverage was inventoried; prior Group/Friends/Chat results (4 suites / 18 tests and 5 suites / 21 tests) are historical and are not represented as current-session verification.
@@ -686,3 +703,17 @@ Previous full Jest run with forced teardown: 46/50 suites passed, 223/232 tests 
 - `timeout 20s pnpm exec eslint --no-cache screens/FocusCenterScreen.tsx components/FocusSessionSetupModal.tsx lib/focusSession.tsx screens/FocusLockScreen.tsx test/focusLockCleanup.test.tsx`: **TIMED OUT** (exit 124); no diagnostics were emitted before timeout.
 - Focused Jest command also exceeded the 30s command window without a result. **Do not treat this integration as host-verified.**
 - Android prebuild, Kotlin/release compilation, signed APK, and physical-device enforcement remain **NOT RUN / NOT VERIFIED** for this integration.
+
+## Independent Focus Lock enforcement follow-up — 2026-11-28
+- **Focused Focus Lock/Focus Centre/Planner set:** PASS — 11 suites / 50 tests.
+- **Shared Focus Session/group setup:** PASS — 1 suite / 18 tests. Reproduced stale test failure ("Join room" not found); the screen intentionally exposes Silent Focus Hall as a direct-entry card, so tests now activate that existing control.
+- **Study Planner integration:** PASS — 1 suite / 5 tests.
+- **Focus Centre setup + schedule picker:** PASS — 2 suites / 12 tests; React `act(...)` warnings remain in existing async setup tests.
+- **Active profile snapshot:** PASS — 1 suite / 1 test.
+- **Focused ESLint:** PASS — 0 errors / 17 warnings; warnings are existing `require()` imports in the Focus Centre integration tests.
+- **Workspace TypeScript:** TERMINATED — `pnpm run lint` exit 143 with no diagnostics; long-running Jest processes already present in the shared environment were not stopped.
+- **Full Jest:** NO FINAL RESULT — an earlier full run was terminated with exit 143; no aggregate counts. No current clean full-suite pass is claimed.
+- **Expo config/prebuild and generated Kotlin parity:** PASS earlier in this task. `git diff --check`: PASS.
+- **Android current-source Kotlin release compile / signed APK:** NOT VERIFIED. Historical run [46152639744](https://github.com/kmspooniya-cell/study-sakha-app/actions/runs/46152639744) succeeded and uploaded unexpired artifact `Study-Sakha-Production-APK` (artifact ID `15267610690`) from commit `379a4805697601df839fa49a348be36a5bfd095c`, which predates current worktree changes. [Artifact ZIP](https://api.github.com/repos/kmspooniya-cell/study-sakha-app/actions/artifacts/15267610690/zip).
+- **Current-source workflow dispatch:** BLOCKED — authorized branch `focus-lock-independent-enforcement` was pushed at commit `971f283`; `gh workflow run` returned HTTP 403 (`Resource not accessible by integration`). No current-source Kotlin build/APK artifact exists.
+- **Physical Android/OEM enforcement and multi-account native preference isolation:** NOT VERIFIED.

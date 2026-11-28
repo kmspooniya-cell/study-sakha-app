@@ -1,5 +1,22 @@
 # Next Task — Study Sakha
 
+## Friends migration isolated deployment — 2026-11-28
+- **Completed:** Static dependency audit found migration `202611280005` relies on the base, Alarm (`202611270001`), and Study Friends (`202611280002`) APIs only; it has no direct dependency on Chat Security `202611280003` or `202611280004`. The existing Alarm policies are retained, with wake-status friend visibility narrowed to self-only.
+- **Not done by design:** No migration was executed/deployed, and neither Chat Security migration was applied. Contract test passed (1 suite / 5 tests); remote schema/history is not verified.
+- **Exact deployment requirements:** Confirm `202611270001` and `202611280002` are already applied and that `202611280003` / `202611280004` remain pending. Use an explicitly reviewed single-migration workflow for `202611280005`; do not use a bulk ordered push that could apply the earlier pending Chat Security migrations, and do not mark either unapplied migration as applied.
+
+## Friends & Wake Accountability consolidation — 2026-11-28
+- **Implemented in host source:** Shared Study Friends relationship path, signup usernames/search, timezone-aware opt-in wake targets, group-member friend actions, and friend-filtered sharing of existing group invite links.
+- **Verified:** Focused Friends/signup/Alarm/group tests passed (6 suites / 41 tests); ESLint passed on the core feature implementation; `git diff --check` passed.
+- **Remaining:** Workspace TypeScript (`pnpm run lint`) and full Jest (`pnpm run test:ci`) both terminated with container exit 143; StoreProvider lint also reports existing errors outside this change. The migration is undeployed; live RLS/Realtime/two-account and Android checks remain required. Invitations are link-sharing, not recipient-targeted in-app notices.
+- **Exact next action:** Rerun workspace TypeScript/full Jest in a stable environment, then have an authorized operator review the migration and obtain explicit deployment authorization before applying it.
+
+## Unified Focus / Focus Lock integration — 2026-11-28
+- **Completed:** Removed independent Focus Lock session start/countdown/completion UI and native completion crediting; kept management, profiles, app selection, strict mode, web/shorts, permissions, emergency PIN, and analytics. Added profile/strictness visibility to the Focus Centre setup sheet.
+- **Verified:** 11 focused unified/cleanup Jest tests pass; changed-file ESLint 0 errors; diff formatting passes.
+- **Remaining:** Investigate 3 failing plan-view assertions in `test/studyPlannerFocusIntegration.test.tsx`, run TypeScript/full Jest/prebuild, and perform Android/EAS plus physical-device validation.
+- **Exact next action:** Repair or confirm planner assertion failures, then run the Focus Lock/Focus Centre/Planner suite and `pnpm run build:web` before an authorized APK workflow.
+
 ## Gemini source parity audit — completed 2026-11-28
 - **Completed:** Created `docs/GEMINI_SOURCE_PARITY_AUDIT.md` with source inventory, 40-row parity matrix, workflow/database/test coverage, percentages and prioritized follow-up backlog.
 - **Constraints observed:** Audit only; no application, test, migration or Production changes. Tests were not run for this static audit; prior test results are identified as historical in the report.
@@ -213,5 +230,6 @@ Retry `npx eas-cli@latest build --platform android --profile preview --non-inter
 - **Exact next action:** Isolate the intended Focus Lock changes from the unrelated dirty worktree, then design and test a safe user-owned native preference migration (including service/alarm/boot/account-switch behavior) on an Android-SDK-equipped build environment before any production workflow dispatch.
 
 ## Unified Focus Centre follow-up — 2026-11-28
-- **Current state:** The shared Focus Centre coordinator and compact setup controls are in the dirty worktree. Focus Lock start controls were removed from the mounted home view, but the legacy internal timer/active-session implementation has not yet been deleted wholesale.
-- **Exact next action:** Remove the remaining Focus Lock session state/handlers/`active_session` renderer, add deterministic mocked native Focus Centre tests (start once, failure→timer-only, pause/break, completion dedupe), then rerun TypeScript, focused Jest, full Jest, Expo prebuild, and Android Kotlin compilation in an Android SDK/CI environment.
+- **Current state:** Focus Lock is a management-only surface; native manual, scheduled, usage-limit, and Focus Session enforcement sources are independently owned and combined. Focus Centre remains the only session controller. Planner integration passes its focused suite.
+- **Exact next action:** The authorized branch `focus-lock-independent-enforcement` is pushed at `971f283`, but the Actions dispatch API returned HTTP 403. Dispatch `Study Sakha Production APK` for that branch through GitHub UI (or restore Actions dispatch permission), then verify Release Kotlin compilation and artifact. Resolve native SharedPreferences account-isolation/migration without resetting existing device data before release sign-off.
+- **Remaining device checks:** Confirm real app-switch enforcement, alarm/boot/time-zone recovery, emergency-access expiry, Android restricted-settings/OEM behavior, and accurate native service health on supported Android versions. The successful historical APK run is not evidence for the current uncommitted source.

@@ -1828,24 +1828,32 @@ class DashboardErrorBoundary extends React.Component<
   render() {
     if (this.state.hasError) {
       return (
-        <View style={styles.errorContainer}>
-          <View style={styles.errorCard}>
-            <AlertCircle size={40} color="#F59E0B" />
-            <Text style={styles.errorTitle}>Unable to load Learning Analytics</Text>
-            <Text style={styles.errorMsg}>{this.state.message}</Text>
-            <TouchableOpacity
-              onPress={() => this.setState({ hasError: false, message: '' })}
-              style={styles.errorBtn}
-              activeOpacity={0.8}
-            >
-              <Text style={styles.errorBtnText}>Retry Dashboard</Text>
-            </TouchableOpacity>
-          </View>
-        </View>
+        <StatisticsErrorFallback
+          message={this.state.message}
+          onRetry={() => this.setState({ hasError: false, message: '' })}
+        />
       );
     }
     return this.props.children;
   }
+}
+
+function StatisticsErrorFallback({ message, onRetry }: { message: string; onRetry: () => void }) {
+  const { tokens } = useSSDSTheme();
+  const colors = tokens.colors;
+
+  return (
+    <View style={[styles.errorContainer, { backgroundColor: colors.background }]}>
+      <View style={[styles.errorCard, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+        <AlertCircle size={40} color={colors.warning} />
+        <Text style={[styles.errorTitle, { color: colors.textPrimary }]}>Unable to load Learning Analytics</Text>
+        <Text style={[styles.errorMsg, { color: colors.textSecondary }]}>{message}</Text>
+        <TouchableOpacity onPress={onRetry} style={[styles.errorBtn, { backgroundColor: colors.primary }]} activeOpacity={0.8}>
+          <Text style={[styles.errorBtnText, { color: colors.textInverse }]}>Retry Dashboard</Text>
+        </TouchableOpacity>
+      </View>
+    </View>
+  );
 }
 
 /* ============================================================================
@@ -2236,23 +2244,23 @@ function StudySakhaStatisticsScreen() {
   if (historyStatus !== 'ready') {
     return (
       <Shell active="Statistics" title="" scroll={false} contentPadding={0}>
-        <View style={styles.errorContainer}>
-          <View style={styles.errorCard}>
+        <View style={[styles.errorContainer, { backgroundColor: colors.background }]}>
+          <View style={[styles.errorCard, { backgroundColor: colors.surface, borderColor: colors.border }]}>
             {historyStatus === 'error' ? (
               <>
-                <AlertCircle size={40} color="#F59E0B" />
-                <Text style={styles.errorTitle}>Unable to load Learning Analytics</Text>
-                <Text style={styles.errorMsg}>{historyError}</Text>
+                <AlertCircle size={40} color={colors.warning} />
+                <Text style={[styles.errorTitle, { color: colors.textPrimary }]}>Unable to load Learning Analytics</Text>
+                <Text style={[styles.errorMsg, { color: colors.textSecondary }]}>{historyError}</Text>
                 <TouchableOpacity
                   onPress={() => void loadHistory()}
-                  style={styles.errorBtn}
+                  style={[styles.errorBtn, { backgroundColor: colors.primary }]}
                   activeOpacity={0.8}
                 >
-                  <Text style={styles.errorBtnText}>Retry Dashboard</Text>
+                  <Text style={[styles.errorBtnText, { color: colors.textInverse }]}>Retry Dashboard</Text>
                 </TouchableOpacity>
               </>
             ) : (
-              <Text style={styles.errorMsg}>Loading Learning Analytics…</Text>
+              <Text style={[styles.errorMsg, { color: colors.textSecondary }]}>Loading Learning Analytics…</Text>
             )}
           </View>
         </View>
@@ -5269,7 +5277,6 @@ const styles = StyleSheet.create({
   },
   errorContainer: {
     flex: 1,
-    backgroundColor: '#F8FAFC',
     alignItems: 'center',
     justifyContent: 'center',
     padding: 24,
@@ -5277,22 +5284,18 @@ const styles = StyleSheet.create({
   errorCard: {
     width: '100%',
     maxWidth: 380,
-    backgroundColor: '#FFFFFF',
     borderRadius: 16,
     borderWidth: 1,
-    borderColor: '#E2E8F0',
     padding: 24,
     alignItems: 'center',
   },
   errorTitle: {
     fontSize: 17,
     fontWeight: '600',
-    color: '#0F172A',
     marginTop: 12,
   },
   errorMsg: {
     fontSize: 13,
-    color: '#64748B',
     marginTop: 6,
     textAlign: 'center',
   },
@@ -5301,13 +5304,8 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     paddingVertical: 10,
     borderRadius: 12,
-    backgroundColor: '#0D9488',
   },
-  errorBtnText: {
-    fontSize: 13,
-    fontWeight: '600',
-    color: '#FFFFFF',
-  },
+  errorBtnText: { fontSize: 13, fontWeight: '600' },
 });
 
 export default function App() {

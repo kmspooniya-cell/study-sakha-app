@@ -4468,6 +4468,13 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
                   <Text style={{ fontSize: 14, color: theme.textMuted, marginTop: 4, textAlign: 'center', maxWidth: 300 }}>
                     Tap "Add Plan" or pick any date on the calendar to schedule tasks, classes, exams, or activities.
                   </Text>
+                  <TouchableOpacity
+                    accessibilityRole="button"
+                    onPress={() => openNewPlanFormForDate(selectedDate, 'task')}
+                    style={[styles.primarySaveBtn, { backgroundColor: theme.blue600, marginTop: 16 }]}
+                  >
+                    <Text style={{ fontSize: 14, fontWeight: '700', color: '#FFFFFF' }}>Add Plan</Text>
+                  </TouchableOpacity>
                 </View>
               ) : (
                 <View style={{ gap: 12 }}>

@@ -92,7 +92,14 @@ import { GroupChatComposer } from '../components/groups/GroupChatComposer';
 import { FriendsCommunity } from '../components/groups/FriendsCommunity';
 import { DirectChatView } from '../components/groups/DirectChatView';
 import type { ChatAttachment, ChatChannelDef, ChatMessageItem } from '../components/groups/types';
-import type { StudyFriendRecord } from '../lib/studyFriends';
+import {
+  getStudyFriendRelationship,
+  getStudyFriendsDashboard,
+  respondStudyFriendRequest,
+  sendStudyFriendRequest,
+  type StudyFriendRecord,
+  type StudyFriendRelationshipStatus,
+} from '../lib/studyFriends';
 import { FocusSessionSetupModal } from '../components/FocusSessionSetupModal';
 import type { FocusSessionSetup } from '../components/FocusSessionSetupModal';
 import { SmartStudyRoomScreen } from '../screens/SmartStudyRoomScreen';
@@ -1418,6 +1425,9 @@ export default function StudySakhaGroupsRN() {
   const [joiningGroupId, setJoiningGroupId] = useState<string | null>(null);
   const [showInviteModal, setShowInviteModal] = useState(false);
   const [activeInvite, setActiveInvite] = useState<StudyGroupInvite | null>(null);
+  const [inviteFriends, setInviteFriends] = useState<StudyFriendRecord[]>([]);
+  const [inviteFriendsLoading, setInviteFriendsLoading] = useState(false);
+  const [inviteFriendsError, setInviteFriendsError] = useState<string | null>(null);
   const [inviteLoading, setInviteLoading] = useState(false);
   const [inviteError, setInviteError] = useState<string | null>(null);
   const [invitePreviewToken, setInvitePreviewToken] = useState<string | null>(null);
@@ -1492,6 +1502,10 @@ export default function StudySakhaGroupsRN() {
   const [camConsentChecked, setCamConsentChecked] = useState(false);
   const [camDimSelfView, setCamDimSelfView] = useState(false);
   const [hiddenRoomMembers, setHiddenRoomMembers] = useState<string[]>([]);
+  const [roomMemberProfile, setRoomMemberProfile] = useState<StudyRoomParticipant | null>(null);
+  const [roomMemberRelationship, setRoomMemberRelationship] = useState<StudyFriendRelationshipStatus | null>(null);
+  const [roomMemberProfileError, setRoomMemberProfileError] = useState<string | null>(null);
+  const [roomMemberActionLoading, setRoomMemberActionLoading] = useState(false);
   const [reportingRoomMember, setReportingRoomMember] = useState<StudyRoomParticipant | null>(null);
   const [reportReason, setReportReason] = useState<'Harassment' | 'Unsafe behavior' | 'Spam' | 'Other'>('Other');
   const [reportError, setReportError] = useState<string | null>(null);
@@ -1696,9 +1710,81 @@ export default function StudySakhaGroupsRN() {
     toastTimerRef.current = setTimeout(() => setToast(null), 2800);
   }, []);
 
+  useEffect(() => {
+    if (!roomMemberProfile) {
+      setRoomMemberRelationship(null);
+      setRoomMemberProfileError(null);
+      return undefined;
+    }
+    let active = true;
+    setRoomMemberRelationship(null);
+    setRoomMemberProfileError(null);
+    void getStudyFriendRelationship(roomMemberProfile.userId)
+      .then((relationship) => {
+        if (active) setRoomMemberRelationship(relationship);
+      })
+      .catch((error: unknown) => {
+        if (active) {
+          setRoomMemberProfileError(error instanceof Error ? error.message : 'Could not load friendship status.');
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [roomMemberProfile?.userId]);
+
+  const handleRoomMemberFriendAction = useCallback(async () => {
+    if (!roomMemberProfile) return;
+    setRoomMemberActionLoading(true);
+    setRoomMemberProfileError(null);
+    try {
+      const dashboard = await getStudyFriendsDashboard();
+      const incoming = dashboard.incoming_requests.find((request) => request.user_id === roomMemberProfile.userId);
+      const outgoing = dashboard.outgoing_requests.find((request) => request.user_id === roomMemberProfile.userId);
+      if (dashboard.friends.some((friend) => friend.user_id === roomMemberProfile.userId)) {
+        showToast(`${roomMemberProfile.name} is already your friend.`);
+      } else if (incoming) {
+        await respondStudyFriendRequest(incoming.request_id, 'accept');
+        showToast(`You and ${roomMemberProfile.name} are now friends.`);
+      } else if (outgoing) {
+        await respondStudyFriendRequest(outgoing.request_id, 'cancel');
+        showToast(`Friend request to ${roomMemberProfile.name} cancelled.`);
+      } else {
+        await sendStudyFriendRequest(roomMemberProfile.userId);
+        showToast(`Friend request sent to ${roomMemberProfile.name}.`);
+      }
+      setRoomMemberRelationship(await getStudyFriendRelationship(roomMemberProfile.userId));
+    } catch (error) {
+      setRoomMemberProfileError(error instanceof Error ? error.message : 'Could not update this friendship.');
+    } finally {
+      setRoomMemberActionLoading(false);
+    }
+  }, [roomMemberProfile, showToast]);
+
   useEffect(() => () => {
     if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
   }, []);
+
+  useEffect(() => {
+    if (!showInviteModal) return undefined;
+    let active = true;
+    setInviteFriends([]);
+    setInviteFriendsLoading(true);
+    setInviteFriendsError(null);
+    void getStudyFriendsDashboard()
+      .then((dashboard) => {
+        if (active) setInviteFriends(dashboard.friends.filter((friend) => friend.allow_group_invites !== false));
+      })
+      .catch((error: unknown) => {
+        if (active) setInviteFriendsError(error instanceof Error ? error.message : 'Could not load accepted friends.');
+      })
+      .finally(() => {
+        if (active) setInviteFriendsLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [showInviteModal]);
 
   const refreshGroups = useCallback(async (options?: { silent?: boolean }) => {
     if (!roomUser?.id) return;
@@ -5800,7 +5886,17 @@ export default function StudySakhaGroupsRN() {
                             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
                               <MemberAvatar initials={participant.initials} size="sm" status={participant.focusing ? 'studying' : 'none'} theme={theme} />
                               <View style={{ flex: 1 }}>
-                                <Text numberOfLines={1} style={{ fontSize: 12, fontWeight: '700', color: theme.textPrimary }}>{participant.name}{participant.userId === roomUser?.id ? ' · You' : ''}</Text>
+                                {participant.userId !== roomUser?.id ? (
+                                  <Pressable
+                                    onPress={() => setRoomMemberProfile(participant)}
+                                    accessibilityRole="button"
+                                    accessibilityLabel={`View ${participant.name}'s profile`}
+                                  >
+                                    <Text numberOfLines={1} style={{ fontSize: 12, fontWeight: '700', color: theme.textPrimary }}>{participant.name}</Text>
+                                  </Pressable>
+                                ) : (
+                                  <Text numberOfLines={1} style={{ fontSize: 12, fontWeight: '700', color: theme.textPrimary }}>{participant.name} · You</Text>
+                                )}
                                 <Text numberOfLines={1} style={{ fontSize: 10, color: theme.textSecondary }}>{participant.subject}</Text>
                               </View>
                             </View>
@@ -5923,6 +6019,50 @@ export default function StudySakhaGroupsRN() {
                     </Pressable>
                   </View>
                   </KeyboardAvoidingView>
+                </View>
+              )}
+
+              {roomMemberProfile && activeRoom.id === 'desk-cam' && (
+                <View style={[styles.modalBackdrop, { position: 'absolute', backgroundColor: theme.overlay, justifyContent: 'center', padding: 16 }]}>
+                  <View style={[styles.modalSheet, { width: '100%', maxWidth: 420, backgroundColor: theme.surface, borderColor: theme.border, gap: 12 }]}>
+                    <View style={styles.modalHeader}>
+                      <Text style={[styles.modalTitle, { color: theme.textPrimary }]}>Group member</Text>
+                      <Pressable onPress={() => setRoomMemberProfile(null)} accessibilityRole="button" accessibilityLabel="Close member profile" style={styles.iconBtn}>
+                        <X size={18} color={theme.textSecondary} />
+                      </Pressable>
+                    </View>
+                    <Text style={{ fontSize: 17, fontWeight: '800', color: theme.textPrimary }}>{roomMemberProfile.name}</Text>
+                    <Text style={{ fontSize: 12, color: theme.textSecondary }}>
+                      {roomMemberProfile.subject} · {roomMemberProfile.focusing ? 'Focusing now' : 'In the study room'} · {roomMemberProfile.streak} day streak
+                    </Text>
+                    {roomMemberProfileError ? (
+                      <Text style={{ fontSize: 12, color: theme.danger }}>{roomMemberProfileError}</Text>
+                    ) : (
+                      <Pressable
+                        disabled={roomMemberRelationship === null || roomMemberActionLoading || roomMemberRelationship === 'accepted'}
+                        onPress={() => void handleRoomMemberFriendAction()}
+                        accessibilityRole="button"
+                        style={[styles.primaryBtn, {
+                          backgroundColor: roomMemberRelationship === 'accepted' ? theme.surfaceElevated : theme.primary,
+                          opacity: roomMemberRelationship === null || roomMemberActionLoading ? 0.6 : 1,
+                        }]}
+                      >
+                        <Text style={[styles.primaryBtnText, roomMemberRelationship === 'accepted' && { color: theme.textSecondary }]}>
+                          {roomMemberActionLoading
+                            ? 'Saving…'
+                            : roomMemberRelationship === 'accepted'
+                              ? 'Already friends'
+                              : roomMemberRelationship === 'incoming_pending'
+                                ? 'Accept friend request'
+                                : roomMemberRelationship === 'outgoing_pending'
+                                  ? 'Cancel request'
+                                  : roomMemberRelationship === null
+                                    ? 'Loading…'
+                                    : 'Send friend request'}
+                        </Text>
+                      </Pressable>
+                    )}
+                  </View>
                 </View>
               )}
 
@@ -6050,6 +6190,52 @@ export default function StudySakhaGroupsRN() {
                 </View>
               </View>
             )}
+            <View style={{ marginTop: 12, gap: 8 }}>
+              <Text style={{ fontSize: 12, fontWeight: '700', color: theme.textPrimary }}>Invite accepted friends</Text>
+              {inviteFriendsLoading ? (
+                <ActivityIndicator size="small" color={theme.primary} />
+              ) : inviteFriendsError ? (
+                <Text style={{ fontSize: 12, color: theme.danger }}>{inviteFriendsError}</Text>
+              ) : inviteFriends.length === 0 ? (
+                <Text style={{ fontSize: 12, color: theme.textSecondary }}>No accepted friends currently allow group invitations.</Text>
+              ) : (
+                <ScrollView style={{ maxHeight: 150 }} contentContainerStyle={{ gap: 6 }}>
+                  {inviteFriends.map((friend) => (
+                    <View key={friend.user_id} style={{ minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                      <Text numberOfLines={1} style={{ flex: 1, fontSize: 12, fontWeight: '600', color: theme.textPrimary }}>
+                        {friend.display_name}
+                      </Text>
+                      <Pressable
+                        disabled={!activeInvite || inviteLoading}
+                        onPress={async () => {
+                          const inviteUrl = activeInvite ? getGroupInviteUrl(activeInvite.token) : null;
+                          if (!inviteUrl) {
+                            showToast(inviteError ?? 'Generate an invite link first.');
+                            return;
+                          }
+                          try {
+                            await Share.share({
+                              title: `Join ${selectedGroup.name} on Study Sakha`,
+                              message: `Hi ${friend.display_name}, join "${selectedGroup.name}" on Study Sakha:\n${inviteUrl}`,
+                              ...(Platform.OS === 'ios' ? { url: inviteUrl } : {}),
+                            }, { dialogTitle: `Invite ${friend.display_name}` });
+                          } catch (error) {
+                            if (!(error instanceof Error && error.name === 'AbortError')) {
+                              showToast('Could not open the share sheet. Please copy the link instead.');
+                            }
+                          }
+                        }}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Invite ${friend.display_name} to ${selectedGroup.name}`}
+                        style={[styles.smallOutlineBtn, { minHeight: 40, justifyContent: 'center', paddingHorizontal: 10, borderColor: theme.border, backgroundColor: theme.surfaceElevated, opacity: !activeInvite || inviteLoading ? 0.5 : 1 }]}
+                      >
+                        <Text style={{ fontSize: 11, fontWeight: '700', color: theme.primary }}>Share invite</Text>
+                      </Pressable>
+                    </View>
+                  ))}
+                </ScrollView>
+              )}
+            </View>
             <View style={styles.modalFooter}>
               <Pressable onPress={() => setShowInviteModal(false)} style={[styles.secondaryBtn, { backgroundColor: theme.surfaceElevated }]}>
                 <Text style={{ fontSize: 12, fontWeight: '600', color: theme.textPrimary }}>Cancel</Text>

@@ -93,8 +93,10 @@ import {
   searchAlarmUsers,
   sendAlarmFriendNudge,
   sendAlarmFriendRequest,
-  upsertMyAlarmWakeStatus,
+  saveMyAlarmWakeTarget,
+  updateMyAlarmWakeStatus,
 } from './alarmFriendsApi';
+import { supabase, supabaseConfigured } from '../../../lib/supabase';
 import { LinearGradient } from 'expo-linear-gradient';
 import Svg, {
 Circle,
@@ -257,9 +259,10 @@ handle: string;
 exam: string;
 avatarType: 'circle' | 'square' | 'clover' | 'cloud';
 status: string;
-statusType: 'awake' | 'snoozing' | 'studying' | 'sleeping';
+statusType: 'awake' | 'snoozing' | 'studying' | 'sleeping' | 'unknown';
 streak: number;
 targetTime: string;
+timeZone: string | null;
 nudged: boolean;
 }
 export interface AlarmSettingsState {
@@ -1249,7 +1252,7 @@ const [friendsLoading, setFriendsLoading] = useState(false);
 const [friendsError, setFriendsError] = useState<string | null>(null);
 const [userSearchResults, setUserSearchResults] = useState<AlarmUserSearchResult[]>([]);
 const [userSearchLoading, setUserSearchLoading] = useState(false);
-const [targetWakeInput, setTargetWakeInput] = useState('06:00');
+const [targetWakeInput, setTargetWakeInput] = useState('');
 const [showCreateSquadModal, setShowCreateSquadModal] = useState(false);
 const [squadNameInput, setSquadNameInput] = useState('');
 const [squadTimeInput, setSquadTimeInput] = useState('06:00');
@@ -1642,9 +1645,11 @@ linkedTask: alarm.linkedModule || null,
 ]);
 setRingingAlarm(null);
 setActiveScreen('dashboard');
-void upsertMyAlarmWakeStatus(targetWakeInput, 'snoozing', studyStreak).catch(() => {});
+void updateMyAlarmWakeStatus('snoozing', studyStreak).then((res) => {
+if (!res.ok) showToast(res.message);
+});
 showToast(`Snoozed for ${mins} minutes`);
-}, [setAlarms, setHistory, settings.use24h, showToast, studyStreak, targetWakeInput]);
+}, [setAlarms, setHistory, settings.use24h, showToast, studyStreak]);
 
 const handleDismissAlarm = useCallback((alarm: AlarmItem, missionName = 'None') => {
 if (dismissingAlarmIdRef.current === alarm.id) return;
@@ -1683,11 +1688,13 @@ linkedTask: alarm.title,
 ]);
 const nextStreak = studyStreak + 1;
 setStudyStreak(nextStreak);
-void upsertMyAlarmWakeStatus(targetWakeInput, 'awake', nextStreak).catch(() => {});
+void updateMyAlarmWakeStatus('awake', nextStreak).then((res) => {
+if (!res.ok) showToast(res.message);
+});
 setDismissedAlarm(alarm);
 setRingingAlarm(null);
 setActiveScreen('morning');
-}, [setAlarms, setHistory, setStudyStreak, settings.use24h, studyStreak, targetWakeInput]);
+}, [setAlarms, setHistory, setStudyStreak, settings.use24h, showToast, studyStreak]);
 
 useEffect(() => {
 if (!hydrated) return undefined;
@@ -1738,8 +1745,8 @@ unsubscribeAction();
 const loadFriendsDashboard = useCallback(async () => {
 setFriendsLoading(true);
 setFriendsError(null);
+try {
 const res = await fetchAlarmFriendsDashboard();
-setFriendsLoading(false);
 if (!res.ok) {
 setFriendsDashboard(null);
 setFriends([]);
@@ -1747,9 +1754,7 @@ setFriendsError(res.message);
 return;
 }
 setFriendsDashboard(res.data);
-if (res.data.my_status?.target_wake_time) {
-setTargetWakeInput(res.data.my_status.target_wake_time);
-}
+setTargetWakeInput(res.data.my_status?.target_wake_time ?? '');
 const avatarTypes: FriendBuddyItem['avatarType'][] = ['circle', 'square', 'clover', 'cloud'];
 setFriends(
 res.data.friends.map((item, idx) => ({
@@ -1758,31 +1763,50 @@ name: item.display_name,
 handle: item.exam_id ? item.exam_id.toUpperCase() : 'Aspirant',
 exam: item.exam_id ? item.exam_id.toUpperCase() : 'Study Sakha',
 avatarType: avatarTypes[idx % avatarTypes.length],
-status:
-item.last_wake_status === 'awake'
-? 'Awake'
-: item.last_wake_status === 'snoozing'
-? 'Snoozing'
-: item.last_wake_status === 'sleeping'
-? 'Sleeping'
-: 'No wake-up recorded',
-statusType:
-item.last_wake_status === 'awake'
-? 'awake'
-: item.last_wake_status === 'snoozing'
-? 'snoozing'
-: 'sleeping',
-streak: item.current_streak,
+status: item.target_wake_time ? 'Wake-up target shared' : 'No target shared',
+statusType: 'unknown',
+streak: 0,
 targetTime: item.target_wake_time || 'Not set',
+timeZone: item.time_zone ?? null,
 nudged: item.recently_nudged,
 }))
 );
+} catch (error) {
+setFriendsDashboard(null);
+setFriends([]);
+setFriendsError(error instanceof Error ? error.message : 'Could not load Friends.');
+} finally {
+setFriendsLoading(false);
+}
 }, [setFriends]);
 
 useEffect(() => {
 if (activeScreen === 'friends') {
 void loadFriendsDashboard();
 }
+}, [activeScreen, loadFriendsDashboard]);
+
+useEffect(() => {
+if (activeScreen !== 'friends' || !supabaseConfigured) return undefined;
+const channel = supabase
+  .channel('alarm-friends-accountability')
+  .on('postgres_changes', { event: '*', schema: 'public', table: 'study_friendships' }, () => {
+    void loadFriendsDashboard();
+  })
+  .on('postgres_changes', { event: '*', schema: 'public', table: 'study_friend_wake_targets' }, () => {
+    void loadFriendsDashboard();
+  })
+  .on('postgres_changes', { event: '*', schema: 'public', table: 'study_friend_privacy' }, () => {
+    void loadFriendsDashboard();
+  })
+  .subscribe((status) => {
+    if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
+      setFriendsError('Live updates are unavailable. Refresh to check for changes.');
+    }
+  });
+return () => {
+  void supabase.removeChannel(channel);
+};
 }, [activeScreen, loadFriendsDashboard]);
 
 const handleSearchUsers = useCallback(async (q: string) => {
@@ -1842,18 +1866,18 @@ void loadFriendsDashboard();
 }, [loadFriendsDashboard, showToast]);
 
 const handleSaveTargetWakeTime = useCallback(async () => {
-if (!/^\d{2}:\d{2}$/.test(targetWakeInput.trim())) {
+if (!/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(targetWakeInput.trim())) {
 showToast('Enter wake time in HH:MM (24h) format');
 return;
 }
-const res = await upsertMyAlarmWakeStatus(targetWakeInput.trim(), friendsDashboard?.my_status?.last_wake_status || 'unknown', studyStreak);
+const res = await saveMyAlarmWakeTarget(targetWakeInput.trim());
 if (!res.ok) {
 showToast(res.message);
 return;
 }
 showToast('Target wake-up time updated');
 void loadFriendsDashboard();
-}, [friendsDashboard?.my_status?.last_wake_status, loadFriendsDashboard, showToast, studyStreak, targetWakeInput]);
+}, [loadFriendsDashboard, showToast, targetWakeInput]);
 
 const handleCheerOrNudgeFriend = useCallback(async (friendUserId: string, kind: 'cheer' | 'nudge') => {
 Vibration.vibrate(40);
@@ -1900,9 +1924,14 @@ void loadFriendsDashboard();
 const handleMarkNotificationsRead = useCallback(async () => {
 const unreadIds = (friendsDashboard?.notifications || []).filter((n) => !n.read_at).map((n) => n.id);
 if (unreadIds.length === 0) return;
+try {
 await markAlarmNotificationsRead(unreadIds);
+} catch (error) {
+showToast(error instanceof Error ? error.message : 'Could not mark notifications as read.');
+return;
+}
 void loadFriendsDashboard();
-}, [friendsDashboard?.notifications, loadFriendsDashboard]);
+}, [friendsDashboard?.notifications, loadFriendsDashboard, showToast]);
 // ============================================================================
 // 9. SCREEN RENDERERS
 // ============================================================================
@@ -4028,8 +4057,6 @@ const outgoing = friendsDashboard?.outgoing_requests || [];
 const squads = friendsDashboard?.squads || [];
 const notifications = friendsDashboard?.notifications || [];
 const unreadNotifCount = notifications.filter((n) => !n.read_at).length;
-const awakeCount = friends.filter((f) => f.statusType === 'awake' || f.statusType === 'studying').length;
-
 return (
 <View style={{ flex: 1 }}>
 <View style={[styles.header, { backgroundColor: P.card, borderBottomColor: P.borderSubtle }]}>
@@ -4077,7 +4104,9 @@ Retry
 <View>
 <Text style={{ fontSize: 13, fontWeight: '800', color: P.text }}>My Target Wake-Up Time</Text>
 <Text style={{ fontSize: 11, color: P.textSecondary }}>
-Shared only with accepted friends (24h HH:MM)
+{friendsDashboard?.my_status?.share_wake_target
+? 'Shared with accepted friends · 24h HH:MM'
+: 'Private until shared in Friends privacy settings · 24h HH:MM'}
 </Text>
 </View>
 <View style={styles.rowGap8}>
@@ -4085,6 +4114,7 @@ Shared only with accepted friends (24h HH:MM)
 value={targetWakeInput}
 onChangeText={setTargetWakeInput}
 placeholder="06:00"
+keyboardType="numbers-and-punctuation"
 maxLength={5}
 style={{ width: 76 }}
 inputStyle={{ textAlign: 'center' }}
@@ -4209,11 +4239,11 @@ Find Friends
 <Text style={{ color: '#FCD34D', fontSize: 10, fontWeight: '800' }}>WAKE-UP ACCOUNTABILITY</Text>
 </View>
 <Text style={{ color: '#5EEAD4', fontSize: 12, fontWeight: '700' }}>
-{awakeCount}/{friends.length} Awake
+{friends.length} accepted friends
 </Text>
 </View>
 <Text style={{ color: '#FFFFFF', fontSize: 18, fontWeight: '800', marginTop: 10 }}>
-Wake Up Together · {targetWakeInput}
+Wake Up Together · {targetWakeInput || 'Target not set'}
 </Text>
 <Text style={{ color: '#CBD5E1', fontSize: 12, marginTop: 4 }}>
 Send cheers or wake-up nudges to your accepted friends.
@@ -4238,13 +4268,8 @@ Add Friend
 </LinearGradient>
 
 {friends.map((f) => {
-const sColor =
-f.statusType === 'awake' || f.statusType === 'studying'
-? '#10B981'
-: f.statusType === 'snoozing'
-? '#F59E0B'
-: P.textSecondary;
-const actionKind: 'cheer' | 'nudge' = f.statusType === 'snoozing' || f.statusType === 'sleeping' ? 'nudge' : 'cheer';
+const sColor = P.teal;
+const actionKind: 'cheer' | 'nudge' = 'cheer';
 return (
 <View key={f.id} style={[styles.alarmCard, { backgroundColor: P.card, borderColor: P.borderSubtle }]}>
 <View style={styles.rowBetween}>
@@ -4265,7 +4290,7 @@ return (
 )}
 </View>
 <Text style={{ fontSize: 11, color: P.textSecondary }}>
-{f.exam} · Target {f.targetTime}
+{f.exam} · Target {f.targetTime}{f.timeZone ? ` (${f.timeZone})` : ''}
 </Text>
 <View style={[styles.miniBadge, { backgroundColor: `${sColor}20`, alignSelf: 'flex-start', marginTop: 4 }]}>
 <Text style={{ fontSize: 10, fontWeight: '700', color: sColor }}>{f.status}</Text>
@@ -4346,12 +4371,12 @@ return (
 </Pressable>
 </View>
 <Text style={{ fontSize: 12, color: P.textSecondary }}>
-Search by display name or exact email to send a friend request.
+Search by name, username or email to send a friend request.
 </Text>
 <SSDSTextInput
 value={inviteInput}
 onChangeText={(text) => void handleSearchUsers(text)}
-placeholder="Search name or email (min 2 chars)..."
+placeholder="Search name, username or email (min 2 chars)..."
 autoCapitalize="none"
 style={{ width: '100%' }}
 />

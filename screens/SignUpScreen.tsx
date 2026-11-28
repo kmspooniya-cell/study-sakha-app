@@ -26,6 +26,7 @@ export default function SignUpScreen() {
   const { signUp } = useStore();
   const { isMobile } = useLayout();
   const [name, setName] = useState('');
+  const [username, setUsername] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [exam, setExam] = useState<ExamId>('upsc');
@@ -39,7 +40,7 @@ export default function SignUpScreen() {
     setMessage('');
     setBusy(true);
     try {
-      const res = await signUp(name, email, password, exam);
+      const res = await signUp(name, email, password, exam, username);
       if (!res.ok) setError(res.error ?? 'Unable to create the account.');
       else if (res.needsEmailConfirmation) {
         setMessage('Account created. Check your email to confirm it before signing in.');
@@ -93,6 +94,17 @@ export default function SignUpScreen() {
                   autoCapitalize="words"
                   disabled={busy}
                 />
+                <SSDSTextInput
+                  label="Username"
+                  value={username}
+                  onChangeText={(value) => setUsername(value.toLowerCase().replace(/^@/, ''))}
+                  placeholder="ananya.study"
+                  autoCapitalize="none"
+                  disabled={busy}
+                />
+                <SSDSText variant="Caption" color="textSecondary">
+                  Your public handle helps other learners find you. Use 3–24 letters, numbers, dots or underscores.
+                </SSDSText>
                 <SSDSTextInput
                   label="Email"
                   value={email}

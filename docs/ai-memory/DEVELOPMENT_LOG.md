@@ -1,5 +1,21 @@
 # Development Log — Study Sakha
 
+## 2026-11-28 — Friends migration deployment isolation
+- Audited `202611280005_unify_friendships_and_wake_accountability.sql` against pending Chat Security migrations `202611280003` and `202611280004`. Its prerequisites are the existing base, Alarm (`202611270001`), and Study Friends (`202611280002`) schema/RPCs; it does not call helpers introduced only by either Chat Security migration.
+- Preserved existing Alarm policies: the legacy friendship read policy remains on the renamed, fully revoked archive table; the wake-status friend policy is tightened to self-only rather than dropped. No Chat migration was applied and no migration was deployed.
+- Added a migration contract test. Verification: 1 suite / 5 tests passed; SQL execution and remote migration-history validation were not performed.
+
+## 2026-11-28 — Friends & Wake Accountability consolidation
+- Consolidated Alarm friendship compatibility operations onto `study_friendships` in forward-only migration `202611280005_unify_friendships_and_wake_accountability.sql`; migration archives the old Alarm relation and adds opt-in, timezone-aware wake-target storage with accepted-friend read checks. The ambiguous old `06:00` default is kept private instead of being promoted as a saved target.
+- Added unique public usernames to signup and exact username discovery; Friends/Groups already use the shared Study Friends API and accepted relationship. Wake target UI now distinguishes a missing target from an actual saved value and avoids sharing private alarm status.
+- Added/updated focused contract and screen tests; corrected nested test declaration in `studyFriendsCommunity.test.tsx`. Focused Friends/signup/Alarm/group checks passed (6 suites / 41 tests); four feature implementation files pass ESLint. Workspace TypeScript and full Jest were terminated by the container (exit 143); StoreProvider lint still reports pre-existing diagnostics outside the signup change. `git diff --check` passed.
+- The migration has not been run/deployed; live Supabase security, Realtime, Android, and recipient-targeted in-app group invitations remain unverified/not implemented.
+
+## 2026-11-28 — Unified Focus session UI cleanup
+- Removed the independent Focus Lock session start/completion/countdown branches and native completion crediting from `screens/FocusLockScreen.tsx`; the management screen now routes session control back to Focus Centre.
+- Added profile/strictness context to the existing Focus Centre setup card in `components/FocusSessionSetupModal.tsx`; Study Planner task context already reaches the setup modal and retains task/schedule IDs.
+- Verification: `test/focusUnifiedRefactor.test.tsx` + `test/focusLockCleanup.test.tsx` passed 11/11; scoped ESLint has 0 errors (remaining warnings are legacy/dead-state cleanup items); `git diff --check` passed. The planner suite had 3 plan-view assertion failures and Android runtime/Kotlin/APK remain unverified.
+
 ## 2026-11-28 — Gemini source parity audit
 - **Audit only:** Compared the 6,369-line `geminigroupsource` prototype against the current Groups/Friends/Direct Chat UI, services, navigation, migrations, RLS/RPC definitions and tests. Created `docs/GEMINI_SOURCE_PARITY_AUDIT.md` with a 40-capability evidence matrix and prioritized gaps.
 - **Findings:** 16 fully implemented, 12 partial, 4 UI-only, 2 missing, 6 different implementations, 0 backend-only and 0 not verifiable. Core Supabase paths exist, but Production schema/security state and device/runtime behavior remain unverified. No source, test, SQL or Production changes were made; no tests were run for this static audit.
@@ -671,3 +687,11 @@ Chronological record of significant development work. **Append new entries; do n
 - Focus Centre now coordinates native pause/resume and break transitions, shows live native blocking status, offers an explicit timer-only fallback when native startup fails, and stops blocking for saved/discarded early exits.
 - Focus Lock home no longer exposes duration chips or its start-timer CTA; it now directs sessions to Focus Centre while retaining its protection-management sections. Its expiry listener no longer writes history/progress, preventing a second completion record.
 - Host validation is still incomplete: TypeScript and ESLint commands exceeded the 25s/20s host timeout without diagnostics; focused Jest also did not complete within the 30s tool window. No Android build/device validation was run.
+
+## 2026-11-28 — Independent Focus Lock enforcement follow-up
+- Removed Focus Lock's session lifecycle ownership; the screen now exposes protection management and reports native Focus Session state observationally. Independent manual, scheduled, usage-limit, and session sources are combined by native policy rather than one source clearing another.
+- Hardened schedule validation/boundary reevaluation, moved UsageEvents scanning off the blocking Activity main thread, cached usage with local-day tagging, and guarded usage-limit persistence against account changes.
+- Focus Centre setup now displays the actual active profile ID (falling back to the selected blocking mode) and strictness. Added active-profile snapshot parsing and focused setup/snapshot regressions. Planner duration editing and test interactions now match the current UI without relaxing progress assertions; duplicate Focus starts are rejected.
+- **Verification:** combined targeted Focus Lock/Focus Centre/Planner regressions passed 11 suites / 50 tests; shared Focus Session/group integration passed 1 suite / 18 tests after correcting two stale test interactions to use the current Silent Focus Hall Direct Entry control. Focused ESLint reports 0 errors / 17 existing `require()` warnings. Expo config and Android prebuild/source parity passed earlier in this task. `git diff --check` passes.
+- **Not verified:** workspace TypeScript and full Jest are terminated with exit 143; existing long-running Jest processes were left untouched. Android release Kotlin compilation on current source, signed current-source APK, physical-device enforcement, OEM restrictions, and native multi-account isolation remain open. Historical Actions run 46152639744 succeeded for older commit `379a480`, not this worktree.
+- **Release attempt:** with authorization, created and pushed branch `focus-lock-independent-enforcement` at commit `971f283` containing only Focus Lock/Planner implementation and related tests. GitHub Actions dispatch returned HTTP 403 (`Resource not accessible by integration`); no current-source workflow run or APK was created. Unrelated dirty worktree changes remain uncommitted and unstaged.

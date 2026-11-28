@@ -1,4 +1,12 @@
 import { supabase, supabaseConfigured } from '../../../lib/supabase';
+import {
+  recordAlarmWakeStatus,
+  removeStudyFriend,
+  respondStudyFriendRequest,
+  searchStudyUsers,
+  sendStudyFriendRequest,
+  saveStudyWakeTarget,
+} from '../../../lib/studyFriends';
 
 export type AlarmFriendStatusType = 'awake' | 'snoozing' | 'sleeping' | 'unknown';
 
@@ -7,6 +15,7 @@ export interface AlarmFriendRecord {
   display_name: string;
   exam_id: string | null;
   target_wake_time: string | null;
+  time_zone: string | null;
   last_wake_status: AlarmFriendStatusType;
   last_wake_at: string | null;
   current_streak: number;
@@ -47,7 +56,9 @@ export interface AlarmNotificationRecord {
 }
 
 export interface AlarmMyWakeStatus {
-  target_wake_time: string;
+  target_wake_time: string | null;
+  time_zone: string | null;
+  share_wake_target: boolean;
   last_wake_status: AlarmFriendStatusType;
   last_wake_at: string | null;
   current_streak: number;
@@ -78,7 +89,9 @@ const EMPTY_DASHBOARD: AlarmFriendsDashboard = {
   incoming_requests: [],
   outgoing_requests: [],
   my_status: {
-    target_wake_time: '06:00',
+    target_wake_time: null,
+    time_zone: null,
+    share_wake_target: false,
     last_wake_status: 'unknown',
     last_wake_at: null,
     current_streak: 0,
@@ -144,38 +157,53 @@ export async function fetchAlarmFriendsDashboard(): Promise<AlarmFriendsLoadResu
 }
 
 export async function searchAlarmUsers(query: string): Promise<{ ok: true; users: AlarmUserSearchResult[] } | { ok: false; message: string }> {
-  if (!supabaseConfigured || !supabase) {
-    return { ok: false, message: 'Cloud sync is not configured.' };
+  try {
+    const users = await searchStudyUsers(query);
+    return {
+      ok: true,
+      users: users.map(({ user_id, display_name, exam_id, relationship_status }) => ({
+        user_id,
+        display_name,
+        exam_id,
+        relationship_status,
+      })),
+    };
+  } catch (error) {
+    return {
+      ok: false,
+      message: error instanceof Error ? error.message : 'Student search failed.',
+    };
   }
-  const trimmed = query.trim();
-  if (trimmed.length < 2) return { ok: true, users: [] };
-  const { data, error } = await supabase.rpc('search_alarm_users', { query_text: trimmed });
-  if (error) return { ok: false, message: classifySupabaseError(error).message };
-  return { ok: true, users: Array.isArray(data) ? (data as AlarmUserSearchResult[]) : [] };
 }
 
 export async function sendAlarmFriendRequest(targetUserId: string): Promise<{ ok: true } | { ok: false; message: string }> {
-  if (!supabaseConfigured || !supabase) return { ok: false, message: 'Cloud sync is not configured.' };
-  const { error } = await supabase.rpc('send_alarm_friend_request', { target_user_id: targetUserId });
-  if (error) return { ok: false, message: classifySupabaseError(error).message };
-  return { ok: true };
+  try {
+    await sendStudyFriendRequest(targetUserId);
+    return { ok: true };
+  } catch (error) {
+    return { ok: false, message: error instanceof Error ? error.message : 'Could not send friend request.' };
+  }
 }
 
 export async function respondAlarmFriendRequest(
   requestId: string,
   decision: 'accept' | 'reject' | 'cancel'
 ): Promise<{ ok: true } | { ok: false; message: string }> {
-  if (!supabaseConfigured || !supabase) return { ok: false, message: 'Cloud sync is not configured.' };
-  const { error } = await supabase.rpc('respond_alarm_friend_request', { request_id: requestId, decision });
-  if (error) return { ok: false, message: classifySupabaseError(error).message };
-  return { ok: true };
+  try {
+    await respondStudyFriendRequest(requestId, decision);
+    return { ok: true };
+  } catch (error) {
+    return { ok: false, message: error instanceof Error ? error.message : 'Could not respond to friend request.' };
+  }
 }
 
 export async function removeAlarmFriend(friendUserId: string): Promise<{ ok: true } | { ok: false; message: string }> {
-  if (!supabaseConfigured || !supabase) return { ok: false, message: 'Cloud sync is not configured.' };
-  const { error } = await supabase.rpc('remove_alarm_friend', { friend_user_id: friendUserId });
-  if (error) return { ok: false, message: classifySupabaseError(error).message };
-  return { ok: true };
+  try {
+    await removeStudyFriend(friendUserId);
+    return { ok: true };
+  } catch (error) {
+    return { ok: false, message: error instanceof Error ? error.message : 'Could not remove friend.' };
+  }
 }
 
 export async function upsertMyAlarmWakeStatus(
@@ -183,16 +211,30 @@ export async function upsertMyAlarmWakeStatus(
   wakeStatus: AlarmFriendStatusType,
   streakCount: number
 ): Promise<{ ok: true } | { ok: false; message: string }> {
-  if (!supabaseConfigured || !supabase) return { ok: false, message: 'Cloud sync is not configured.' };
-  const { data: sessionData } = await supabase.auth.getSession();
-  if (!sessionData?.session?.user) return { ok: false, message: 'Not signed in.' };
-  const { error } = await supabase.rpc('upsert_my_alarm_wake_status', {
-    target_time: targetTime,
-    wake_status: wakeStatus,
-    streak_count: streakCount,
-  });
-  if (error) return { ok: false, message: classifySupabaseError(error).message };
-  return { ok: true };
+  const target = await saveMyAlarmWakeTarget(targetTime);
+  if (!target.ok) return target;
+  return updateMyAlarmWakeStatus(wakeStatus, streakCount);
+}
+
+export async function saveMyAlarmWakeTarget(targetTime: string): Promise<{ ok: true } | { ok: false; message: string }> {
+  try {
+    await saveStudyWakeTarget(targetTime);
+    return { ok: true };
+  } catch (error) {
+    return { ok: false, message: error instanceof Error ? error.message : 'Could not save your wake-up target.' };
+  }
+}
+
+export async function updateMyAlarmWakeStatus(
+  status: AlarmFriendStatusType,
+  streakCount: number,
+): Promise<{ ok: true } | { ok: false; message: string }> {
+  try {
+    await recordAlarmWakeStatus(status, streakCount);
+    return { ok: true };
+  } catch (error) {
+    return { ok: false, message: error instanceof Error ? error.message : 'Could not update your wake-up status.' };
+  }
 }
 
 export async function createAlarmWakeSquad(
@@ -239,6 +281,7 @@ export async function sendAlarmFriendNudge(
 export async function markAlarmNotificationsRead(
   notificationIds: string[] | null
 ): Promise<void> {
-  if (!supabaseConfigured || !supabase) return;
-  await supabase.rpc('mark_alarm_notifications_read', { notification_ids: notificationIds });
+  if (!supabaseConfigured || !supabase) throw new Error('Cloud sync is not configured.');
+  const { error } = await supabase.rpc('mark_alarm_notifications_read', { notification_ids: notificationIds });
+  if (error) throw new Error(`Could not mark notifications as read: ${error.message}`);
 }

@@ -1,5 +1,5 @@
 import React from 'react';
-import { fireEvent, render, waitFor } from '@testing-library/react-native';
+import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
 import { describe, expect, it, jest } from '@jest/globals';
 
 const mockDashboard = {
@@ -11,6 +11,7 @@ const mockDashboard = {
     show_online_status: true,
     allow_group_invites: true,
     discoverable_in_search: true,
+    share_wake_target: false,
   },
   blocked_users: [],
 };
@@ -45,6 +46,11 @@ jest.mock('../lib/theme', () => ({
   }),
 }));
 
+jest.mock('../lib/supabase', () => ({
+  supabaseConfigured: false,
+  supabase: {},
+}));
+
 jest.mock('../lib/ssds', () => {
   const React = require('react');
   const { View, Text } = require('react-native');
@@ -71,6 +77,7 @@ jest.mock('../lib/studyFriends', () => ({
 }));
 
 import { FriendsCommunity } from '../components/groups/FriendsCommunity';
+import { searchStudyUsers, sendStudyFriendRequest } from '../lib/studyFriends';
 
 describe('FriendsCommunity', () => {
   it('renders the real empty Friends state and privacy control', async () => {
@@ -83,6 +90,9 @@ describe('FriendsCommunity', () => {
       />,
     );
 
+    await act(async () => {
+      await Promise.resolve();
+    });
     await waitFor(() => {
       expect(screen.getByText('No friends yet. Search for a student to connect.')).toBeTruthy();
     });
@@ -100,8 +110,36 @@ describe('FriendsCommunity', () => {
       />,
     );
 
+    await act(async () => {
+      await Promise.resolve();
+    });
     await waitFor(() => {
       expect(screen.getByText('No pending friend requests.')).toBeTruthy();
     });
+  });
+
+  it('searches registered users and sends a request through the shared friend service', async () => {
+    jest.mocked(searchStudyUsers).mockResolvedValue([{
+      user_id: 'student-1',
+      display_name: 'Aspirant One',
+      exam_id: 'upsc',
+      city: null,
+      relationship_status: 'none',
+    }]);
+    const screen = render(
+      <FriendsCommunity tab="friends" onOpenChat={jest.fn()} onToast={jest.fn()} />,
+    );
+
+    await act(async () => {
+      await Promise.resolve();
+    });
+    await waitFor(() => {
+      expect(screen.getByPlaceholderText('Search by name, username or email')).toBeTruthy();
+    });
+    fireEvent.changeText(screen.getByPlaceholderText('Search by name, username or email'), 'Aspirant');
+    await waitFor(() => expect(screen.getByText('Aspirant One')).toBeTruthy());
+    fireEvent.press(screen.getByText('Add Friend'));
+
+    await waitFor(() => expect(sendStudyFriendRequest).toHaveBeenCalledWith('student-1'));
   });
 });

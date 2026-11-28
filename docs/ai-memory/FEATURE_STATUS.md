@@ -1,3 +1,6 @@
+## 2026-11-28 Unified Focus session cleanup
+- **Unified Focus / Focus Lock:** **In Progress (Host)**. Focus Centre remains the authoritative timer/controller and native blocking bridge. Focus Lock management no longer owns session start, countdown, break, pause, or completion UI; native completion is observational and planner/focus crediting remains in the Focus Session provider. Profile/strictness are visible in the setup sheet. Android device enforcement and full planner assertion cleanup remain pending.
+
 ## 2026-11-28 Alarm Module SSDS UI Migration
 - **Alarm presentation:** **Complete (Host UI) / Not Verified (Visual Matrix & Android Runtime)**. Existing Alarm views and overlays now use SSDS typography/icons, theme-bridge semantic colors, cards, buttons, switches, and inputs. Scheduling, native integration, persistence, navigation, and mission behavior were not changed by this migration. Custom Alarm interaction controls, gradients, charts, and module-specific layout values remain documented in `docs/SSDS_ALARM_MODULE_MIGRATION_REPORT.md`. Focused Alarm regressions: 6 suites / 55 tests passed; the full repository suite and workspace TypeScript remain red outside changed Alarm UI files.
 
@@ -12,8 +15,13 @@
 
 # Feature Status — Study Sakha
 
+## 2026-11-28 Friends & Wake Accountability
+- **Host implementation:** Alarm Friends operations now delegate to canonical Study Friends relationships; signup stores a case-insensitive unique public username; discovery searches name, exact email, and username without returning email/username search fields. Wake targets are stored separately with opt-in sharing and timezone metadata; accepted friend reads are privacy-gated. The ambiguous legacy `06:00` default is not imported as a saved target, and its old private column is retained. Groups member actions and existing invite links use accepted Study Friends. Focused validation passed (6 suites / 41 tests; ESLint on core feature files).
+- **Deployment isolation:** Static audit confirms `202611280005` uses the pre-existing base, Alarm (`202611270001`), and Study Friends (`202611280002`) APIs, not helpers introduced only in Chat Security `202611280003` / `202611280004`. Both Chat migrations remain unapplied; the ordinary ordered migration push would still include pending earlier versions and must not be used for a 005-only rollout.
+- **Not verified / pending:** `202611280005` has not been deployed or run against PostgreSQL; workspace TypeScript/full Jest were terminated (exit 143); StoreProvider lint reports pre-existing diagnostics outside the signup change. Live RLS, Realtime, two-account behavior, and Android runtime remain unverified. Group invitation currently shares the existing invite link through the OS share sheet rather than creating recipient-targeted in-app invitations.
+
 ## 2026-11-28 Gemini Groups, Friends & Direct Chat
-- **Study Friends / Direct Chat:** **Implemented (Host) / Deployment user-confirmed; schema not verified / Android not verified**. The existing `Groups` route now exposes Groups/Friends/Requests tabs. Accepted-friend search, request lifecycle, removal, blocking/unblocking, privacy controls, student profile sheet, Direct Chat send/load and Realtime subscription are wired to `lib/studyFriends.ts` and `202611280002_study_friends_and_direct_chat.sql`. Manual Production deployment was confirmed by the user; catalog comparison is blocked by Supabase HTTP 403. Do not redeploy.
+- **Study Friends / Direct Chat:** **Implemented (Host) / Deployment user-confirmed; schema not verified / Android not verified**. The existing `Groups` route now exposes Groups/Friends/Requests tabs. Accepted-friend search, request lifecycle, removal, blocking/unblocking, privacy controls, student profile sheet, Direct Chat send/load and Realtime subscription are wired to `lib/studyFriends.ts` and `202611280002_study_friends_and_direct_chat.sql`. Manual Production deployment was confirmed by the user; catalog comparison is blocked by Supabase HTTP 403. Do not redeploy `202611280002`; the new `202611280005` migration is not deployed.
 - **Group message enhancements:** **Implemented (Host) / Not Verified (Live Supabase)**. Edit/delete/pin/reaction backend contracts and existing chat action-sheet/composer entry points are additive; existing live rooms, membership, Hall, poll, goals, learn, events, insights, invites and premium chat behavior remain preserved.
 
 ## 2026-11-28 Help & Feedback System
@@ -98,3 +106,9 @@ Status legend:
 - **Status:** **Implemented at host level / Live SQL unverified**.
 - `202611280004_chat_security_review_remediation.sql` addresses the four reviewed findings: narrow helper grants, notification deduplication, trusted Group identity, and dual-participant Direct entitlement.
 - Verification: 4 security/social suites / 12 tests and 4 Groups suites / 23 tests pass on host.
+
+## 2026-11-28 — Unified Focus Centre / Focus Lock integration
+- **Focus Centre session ownership:** Implemented at host level — the unified coordinator owns session IDs, timer transitions, planner crediting, and completion. Duplicate active starts are rejected.
+- **Focus Lock management:** Implemented at host level — app/profile configuration, manual protection, schedules, usage limits, native health, and session protection are managed without a second timer/completion flow. Native source policies combine independently.
+- **Study Planner handoff:** Host verified — task duration/progress interactions and Focus integration tests pass; Planner identity remains attached through the unified session flow.
+- **Android release/device verification:** Not verified — no current-source Kotlin release build/APK or physical device test. Native per-account preference isolation remains unresolved.

@@ -253,7 +253,7 @@ describe('shared focus session setup', () => {
     await waitFor(() => expect(view.getByRole('button', { name: 'Open RAS Mains 2026 — Rajasthan Special' })).toBeTruthy());
     fireEvent.press(view.getByRole('button', { name: 'Open RAS Mains 2026 — Rajasthan Special' }));
     await act(async () => {
-      fireEvent.press(view.getAllByText('Join room')[0]);
+      fireEvent.press(view.getByRole('button', { name: 'Silent Focus Hall. Click to enter directly.' }));
       await Promise.resolve();
     });
     fireEvent.press(view.getByText('Start Focusing'));
@@ -303,7 +303,7 @@ describe('shared focus session setup', () => {
     await waitFor(() => expect(view.getByRole('button', { name: 'Open RAS Mains 2026 — Rajasthan Special' })).toBeTruthy());
     fireEvent.press(view.getByRole('button', { name: 'Open RAS Mains 2026 — Rajasthan Special' }));
     await act(async () => {
-      fireEvent.press(view.getAllByText('Join room')[0]);
+      fireEvent.press(view.getByRole('button', { name: 'Silent Focus Hall. Click to enter directly.' }));
       await Promise.resolve();
     });
 

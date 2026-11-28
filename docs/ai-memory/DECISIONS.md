@@ -1,9 +1,9 @@
 # Architectural Decisions — Study Sakha
 
-## DEC-019 — 2026-11-28 — Separate Study Friends and Direct Chat from Alarm Friends
-- Keep alarm wake-up friends, wake squads, nudges, and `alarm_friendships` isolated in the Alarm module and migration `202611270001_alarm_friends_and_accountability.sql`.
-- Add general Study Friends and Direct Chat as separate additive `study_friendships`, `study_friend_privacy`, `study_user_blocks`, `study_direct_conversations`, `study_direct_messages`, and reaction tables in `202611280002_study_friends_and_direct_chat.sql`.
-- Keep the existing `Groups` route, StoreProvider, SSDS bridge, notification centre, Supabase RLS/Realtime, and group chat architecture authoritative. The new Friends UI is an internal community-tab merge, not a new navigator or state provider.
+## DEC-019 — 2026-11-28 — Canonical Study Friends for Groups and Wake Accountability
+- `public.study_friendships` is the sole active friend relationship for Friends, Groups, and Alarm accountability. The forward-only `202611280005_unify_friendships_and_wake_accountability.sql` migrates existing Alarm relationships and archives `alarm_friendships`; Alarm compatibility RPCs delegate to Study Friends RPCs.
+- Keep wake targets in a separate user-owned table with explicit opt-in sharing, timezone metadata, and accepted-friend-only reads. The legacy `06:00` default is ambiguous, so retain it privately without presenting it as an explicitly saved target. Never share alarm schedules, labels, or private wake status.
+- Keep the existing `Groups` route, StoreProvider, Supabase RLS/Realtime, and group chat architecture authoritative. Groups must not turn membership into friendship or introduce another relationship provider.
 
 ## DEC-018 — 2026-11-28 — Authoritative Blue–Teal–Amber Brand Palette (`#2B4C7E` / `#2E6F6B` / `#B87314`)
 - `study-sakha-design-system-native/src/theme/tokens/colors.ts` (`classic` / `BASE_LIGHT_COLORS` / `BASE_DARK_COLORS`) is the single source of truth for the default Study Sakha brand palette (`#2B4C7E` light primary, `#6B9CE8` dark primary, `#2E6F6B` / `#4FB0A8` secondary, `#B87314` / `#E09F3E` accent, `#F7F8FA` / `#0D1117` background, `#FFFFFF` / `#161C26` surface, `#111827` / `#F1F5F9` textPrimary, `#E2E7EF` / `#263040` border).
@@ -93,6 +93,15 @@ Persisted AsyncStorage snapshots are untrusted input. The shared `hydrate` reduc
 - Restricted Settings and OEM background-launch policies must use user guidance and verifiable lifecycle acknowledgements; do not bypass Android restrictions or claim visibility from a successful `startActivity()` call.
 - Do not migrate device-global native preferences to user-scoped keys until a verified ownership/migration plan covers existing data, active sessions, AccessibilityService reads, alarms, boot recovery, and account switches. The current native-scoping gap remains a release blocker.
 
+## DEC-024 — 2026-11-28 — Focus Lock management is session-free
+- `screens/FocusLockScreen.tsx` is an enforcement configuration and health management surface only. Timer start, pause/resume, break, completion, and focus-duration credit are exclusively controlled by Focus Centre and `lib/focusSession.tsx`.
+- Native blocking may be started/stopped from the unified session coordinator, but native expiry/completion events are reconciliation signals, not independent history writers.
+
 ## DEC-023 — 2026-11-28 — Focus Centre owns the session; Focus Lock owns enforcement configuration
 - The persisted Focus Centre session is the sole timer, progress, planner-credit, and completion authority. Its ID is generated before an optional native start and is supplied to Android as the native blocking ID.
 - Focus Lock settings may configure profiles, apps, strict policy, permissions, and enforcement health, but must not independently credit or complete a session. A native failure is surfaced and requires an explicit user choice to continue timer-only.
+
+## DEC-025 — 2026-11-28 — Independent Focus Lock sources combine by ownership
+- Manual, scheduled, usage-limit, and Focus Session protections are separate native sources. Effective protection is the union of active source policies; disabling or expiring one source must not clear another.
+- Focus Session completion clears only its own source. Schedule expiry and usage-limit day rollover are evaluated independently of session state.
+- Device-specific enforcement remains local and is not portable account-sync data. Native account ownership/migration is unresolved; existing device preferences must not be reset until a safe migration is established.

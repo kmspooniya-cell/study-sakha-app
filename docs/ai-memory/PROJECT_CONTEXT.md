@@ -1,6 +1,6 @@
 # Project Context — Study Sakha
 
-Last verified: 2026-11-25
+Last verified: 2026-11-28 (Friends & Wake Accountability focused host tests pass; SQL/live state not verified)
 
 ## 1. Overview
 
@@ -26,11 +26,13 @@ Last verified: 2026-11-25
 
 ### Backend, Supabase & AI (`lib/supabase.ts`, `server.js`, `server/`, `supabase/migrations/`)
 - **Supabase:** Auth (`AsyncStorage` persistence, `autoRefreshToken: true`), PostgreSQL with RLS, `SECURITY DEFINER` RPCs, private `Student-content` storage bucket (signed URLs), and Realtime channels for study rooms and account sync.
-- **15 SQL Migrations (`supabase/migrations/`):**
+- **Forward-only SQL Migrations (`supabase/migrations/`):**
   - `202611010001` – `202611020002`: Initial schema, profiles, `user_roles`, `is_admin()`, `exams`, `managed_content`, private `Student-content` storage.
   - `202611200001` – `202611240002`: Study groups, rooms, room sessions, realtime authorization, member activity sync, `saved_early` status, focus session metadata.
   - `202611240003_production_backend_repairs.sql`: Seeds `exams` (`upsc`, `ssc`, `banking`, `neet`, `jee`, `ras`, `rpsc_rssb`), repairs `create_study_group` and `get_study_room_insights` RPCs.
   - `202611250001_account_sync_documents.sql`: `account_sync_documents` table, RLS, `push_account_sync_document` RPC, Realtime publication.
+  - `202611280002_study_friends_and_direct_chat.sql`: canonical Study Friends, privacy/blocking, Direct Chat, RLS/RPCs, and Realtime.
+  - `202611280005_unify_friendships_and_wake_accountability.sql` (not deployed/verified): migrates Alarm friendship records to Study Friends, archives the old relation, adds unique profile usernames, and stores explicitly shared timezone-aware wake targets. Its SQL uses the base/Alarm/Study Friends schema and does not call helpers created only by pending `202611280003` / `202611280004`.
 - **Express / Vercel Server (`server.js`, `api/[...path].js`, `server/gemini.js`):**
   - `GET /api/health`, `GET /healthz`, `GET /api/healthz`
   - `POST /api/chat`: Verifies Supabase Bearer token, validates payload (max 96KB, 4000 chars, 12 history items), rate-limits (20 req/min/user), calls Gemini (`@google/genai`) with server-side `GEMINI_API_KEY` and app knowledge context (`server/appKnowledge.js`).
@@ -38,8 +40,9 @@ Last verified: 2026-11-25
   - Local dev (`node server.js`): Spawns `expo start --web --port 8081 --host lan` and proxies non-API HTTP/WebSocket traffic.
 
 ### Android Native Focus Lock (`plugins/withFocusLock.js`, `native/focus-lock/android/`)
-- Expo config plugin copies 6 Kotlin files (`FocusLockModule.kt`, `FocusLockAccessibilityService.kt`, `FocusLockBlockingActivity.kt`, `FocusLockAlarm.kt`, `FocusLockBootReceiver.kt`, `FocusLockPackage.kt`) and `focus_lock_service.xml`, registers `FocusLockPackage()` in `MainApplication`, and injects AndroidManifest permissions/service/activity/receivers/queries.
+- Expo config plugin copies 9 Kotlin files, including `FocusLockProtectionSources.kt`, `FocusLockUsageLimits.kt`, and `FocusLockSessionTiming.kt`, plus `focus_lock_service.xml`; it registers `FocusLockPackage()` in `MainApplication` and injects AndroidManifest permissions/service/activity/receivers/queries.
 - Uses `SharedPreferences` + `AccessibilityService` + `AlarmManager` (`FocusLockAlarm`) to enforce selected package blocking even when JS is backgrounded.
+- Manual, scheduled, usage-limit, and Focus Session enforcement are independent sources whose native effective policy is combined. Focus Centre is the sole session controller; native preference account isolation remains unresolved.
 
 ### CI/CD & Build Configuration
 - `packageManager`: `pnpm@12.16.1`.

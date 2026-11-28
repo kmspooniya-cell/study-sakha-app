@@ -179,6 +179,7 @@ describe('Phase 6 Batch 1 Screen Migrations', () => {
     );
 
     fireEvent.changeText(screen.getByPlaceholderText('Ananya Deshmukh'), 'Ananya');
+    fireEvent.changeText(screen.getByPlaceholderText('ananya.study'), 'ananya.study');
     fireEvent.changeText(screen.getByPlaceholderText('you@example.in'), 'ananya@example.in');
     fireEvent.changeText(screen.getByPlaceholderText('Minimum 6 characters'), 'password123');
     fireEvent.press(screen.getByLabelText('SSC'));
@@ -190,6 +191,7 @@ describe('Phase 6 Batch 1 Screen Migrations', () => {
         'ananya@example.in',
         'password123',
         'ssc',
+        'ananya.study',
       );
       expect(
         screen.getByText(
