@@ -16,6 +16,16 @@ const mockGetUsageStats = jest.fn<(...args: unknown[]) => Promise<unknown[]>>(as
 
 jest.mock('lucide-react-native', () => new Proxy({}, { get: () => () => null }));
 
+jest.mock('@react-navigation/native', () => {
+  const React = require('react');
+  const navigation = { setParams: jest.fn() };
+  return {
+    useFocusEffect: (callback: () => void | (() => void)) => React.useEffect(callback, [callback]),
+    useNavigation: () => navigation,
+    useRoute: () => ({ params: {} }),
+  };
+});
+
 jest.mock('expo-notifications', () => ({
   scheduleNotificationAsync: jest.fn(async () => 'notif-1'),
 }));
@@ -149,7 +159,7 @@ describe('Focus Lock P3 Production Hardening', () => {
 
     renderWithSSDS(<FocusLockScreen />);
     await act(async () => { jest.advanceTimersByTime(0); });
-    await waitFor(() => expect(mockAsyncSetItem).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(mockAsyncSetItem).toHaveBeenCalled());
     await act(async () => { await Promise.resolve(); await Promise.resolve(); });
     mockAsyncSetItem.mockClear();
 

@@ -48,11 +48,29 @@ class FocusLockBlockingActivity : Activity() {
     readExtras(intent)
     showDisableOptions = false
     render()
+    if (hasWindowFocus() && targetPackageId.isNotBlank()) {
+      FocusLockAccessibilityService.instance?.acknowledgeBlockingActivityVisible(targetPackageId)
+    }
   }
 
   override fun onResume() {
     super.onResume()
     render()
+  }
+
+  override fun onWindowFocusChanged(hasFocus: Boolean) {
+    super.onWindowFocusChanged(hasFocus)
+    if (hasFocus && !isFinishing && targetPackageId.isNotBlank()) {
+      FocusLockAccessibilityService.instance?.acknowledgeBlockingActivityVisible(targetPackageId)
+    }
+    if (!hasFocus) {
+      FocusLockAccessibilityService.instance?.acknowledgeBlockingActivityHidden(targetPackageId)
+    }
+  }
+
+  override fun onPause() {
+    FocusLockAccessibilityService.instance?.acknowledgeBlockingActivityHidden(targetPackageId)
+    super.onPause()
   }
 
   override fun onDestroy() {
@@ -341,7 +359,7 @@ class FocusLockBlockingActivity : Activity() {
         }
         setOnClickListener {
           if (requiresPin) {
-            openStudySakha("studysakha://focus-lock?emergencyPkg=${Uri.encode(targetPackageId)}")
+            openStudySakha("studysakha://focus/lock?emergencyPkg=${Uri.encode(targetPackageId)}")
             return@setOnClickListener
           }
           val res = FocusLockUsageLimits.grantEmergencyPass(this@FocusLockBlockingActivity, targetPackageId, appName, "intervention")

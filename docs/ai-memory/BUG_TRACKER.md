@@ -1,5 +1,10 @@
 # Bug Tracker — Study Sakha
 
+## 2026-11-28 — Gemini Prototype Friendship and Direct Chat Gap
+| ID | Summary | Severity | Root Cause | Fix | Verification Status |
+|---|---|---|---|---|---|
+| **BUG-043** | Prototype Friendship/Direct Chat UI had no real Study Sakha backend or navigation integration | **High** | Existing alarm friendships were wake-alarm-specific, and Group chat tables only represented group conversations. | Added separate additive study-friend/privacy/block/conversation/message schema and RPCs; integrated a Groups/Friends/Requests community panel and Direct Chat view while preserving alarm and group systems. | **Host verified** (2 new suites plus 2 Group suites passed); live migration/RLS/Realtime and Android runtime **NOT VERIFIED**. |
+
 ## 2026-11-28 — Profile Screen Tab Switching Flicker
 | ID | Summary | Severity | Root Cause | Fix | Verification Status |
 |---|---|---|---|---|---|
@@ -126,3 +131,15 @@ Last verified: 2026-11-25
 - **Dashboard pre-existing worktree gap:** before this batch, `DashboardScreen.tsx` no longer rendered pending planner task count/next task, Focus Lock on/off state, focus timer badge/state, or Alarm enabled/next-alarm state. Left unchanged to preserve the existing worktree diff; compare with the Batch 6A requirements before calling the dashboard feature set complete.
 - **Validation baseline:** full Jest currently has 7 failing suites / 8 failing tests (69 suites / 356 tests pass), including Focus session setup/Group Hall, planner-focus duration, Batch 3 reader expectation, and Admin ESM parsing failures. Workspace TypeScript and StudyPlannerScreen ESLint also retain pre-existing diagnostics.
 - **Batch 6B validation:** an SSDS theme-context error in the Groups realtime test harness was fixed with the shared test-only SSDS mock. Full-suite counts remain identical to baseline; no new product regression was identified.
+
+| **BUG-044** | Direct/Group Chat mutation and Premium authorization gaps | Critical | The migration granted direct table mutation/reaction writes, lacked server entitlement checks, allowed NULL friend decisions, exposed social helpers, and used race-prone conversation creation. | Added forward-only `202611280003`; RPC-only sends/mutations/reactions/reports, Premium-aware RLS, private relationship helpers, atomic pair creation, and `premium_expires_at`; removed the unsafe Groups Premium default. | **Partially verified**: 3 social/security suites / 7 tests and 4 existing Groups suites pass. Live migration, RLS, Realtime, revocation, and Android verification remain unperformed. |
+
+| **BUG-045** | Reviewed chat remediation findings 1-4 | Critical | RLS helpers were over-revoked, friend acceptance notification conflict was invalid, Group sender identity was caller-controlled, and Direct sends did not recheck recipient entitlement. | Added forward-only `202611280004` with narrow helper wrappers/grants, composite notification deduplication, server-derived Group identity, and two-participant Direct entitlement checks. | **Host verified**: 4 security/social suites / 12 tests and 4 Groups suites / 23 tests pass. Live SQL/RLS/Realtime remains unverified. |
+
+| **BUG-046** | Focus Lock could independently start and credit a duplicate session | High | `FocusLockScreen` contained an independent countdown, native lifecycle listeners, history writer, and completion UI alongside Focus Centre. | Focus Lock home start entry is removed and native-expiry handling is now observational; Focus Centre begins coordinated sessions with one ID. | **In progress**: host validations did not complete in this session; physical Android behavior is not verified. |
+
+## 2026-11-28 — Focus Lock Android repair follow-up
+
+- **Host fixes:** Normal session start, native permission/service distinction, session reconciliation, visible blocking acknowledgement, background UsageEvents scans, dynamic package counts, and canonical/legacy deep links are implemented and covered by focused tests.
+- **Open critical gap:** Native Focus Lock SharedPreferences remain device-global. User-scoped migration was deferred to avoid misattributing or resetting pre-existing user configuration; design and test the ownership/migration model before release.
+- **Verification blockers:** Workspace TypeScript/full Jest terminate with exit 143; existing ignored `android/` differs from templates (isolated prebuild output matches templates); Kotlin/release build, APK artifact, and device/OEM tests are not verified. See `docs/FOCUS_LOCK_ANDROID_IMPLEMENTATION_REPORT.md`.

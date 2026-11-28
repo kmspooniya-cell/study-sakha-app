@@ -319,11 +319,15 @@ describe('Smart Draggable Floating Focus Bubble', () => {
     // Hidden while on FocusCenter
     expect(view.queryByTestId('active-session-bar')).toBeNull();
 
-    // Appears immediately upon leaving FocusCenter with non-collapsable Android overlay
+    // Appears immediately upon leaving FocusCenter with non-collapsable Android overlay and static Yoga bounds
     fireEvent.press(view.getByTestId('go-library'));
     const bubble = view.getByTestId('active-session-bar');
     expect(bubble.props.collapsable).toBe(false);
+    expect(bubble.props.pointerEvents).toBe('auto');
     expect(bubble.parent?.props.collapsable).toBe(false);
+    const flatStyle = Object.assign({}, ...(Array.isArray(bubble.props.style) ? bubble.props.style : [bubble.props.style]));
+    expect(flatStyle.width).toBe(58);
+    expect(flatStyle.height).toBe(58);
     expect(view.getByTestId('focus-bubble-collapsed')).toBeTruthy();
 
     // Tapping opens controls synchronized with session

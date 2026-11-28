@@ -56,7 +56,10 @@ describe('Heavy Sleeper Mode — Modular Mission Logic & Persistence', () => {
     expect(missions.clampShakeTarget(10)).toBe(20);
     expect(missions.clampShakeTarget(150)).toBe(100);
     expect(missions.clampStepsTarget(5)).toBe(10);
-    expect(missions.clampPhotoThreshold(40)).toBe(60);
+    expect(missions.DEFAULT_PHOTO_SIMILARITY_THRESHOLD).toBe(50);
+    expect(missions.clampPhotoThreshold(Number.NaN)).toBe(50);
+    expect(missions.clampPhotoThreshold(40)).toBe(40);
+    expect(missions.clampPhotoThreshold(20)).toBe(35);
 
     expect(missions.validateTypingSentence('Wake up now', 'Wake up now')).toBe(true);
     expect(missions.validateTypingSentence('wake up now', 'Wake up now')).toBe(false);
@@ -165,6 +168,19 @@ describe('Heavy Sleeper Mode — Native Android & No-Simulation Contracts', () =
     expect(missionKt).toContain('GlobalHistogramBinarizer');
     expect(missionKt).toContain('fun deleteReferencePhoto');
     expect(missionKt).toContain('fun hasReferencePhoto');
+  });
+
+  it('uses object-focused v2 photo matching (center crop, HSV histogram, shift-tolerant NCC, HOG) with 50% default threshold', () => {
+    expect(alarmModule).toContain('DEFAULT_PHOTO_SIMILARITY_THRESHOLD');
+    expect(alarmModule).toContain('[50, 65, 75, 85]');
+    expect(missionView).toContain('DEFAULT_PHOTO_SIMILARITY_THRESHOLD');
+    expect(missionKt).toContain('thresholdPercent.coerceIn(35, 98)');
+    expect(missionKt).toContain('cropCenterBitmap');
+    expect(missionKt).toContain('computeShiftTolerantLumaNcc');
+    expect(missionKt).toContain('computeBhattacharyya');
+    expect(missionKt).toContain('colorHist');
+    expect(missionKt).toContain('hog');
+    expect(missionKt).toContain('optInt("version", 1) < 2');
   });
 
   it('provides QR and Photo registration with Replace/Remove and coordinated session restore in Editor', () => {

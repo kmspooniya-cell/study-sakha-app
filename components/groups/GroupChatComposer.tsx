@@ -32,6 +32,7 @@ export interface GroupChatComposerProps {
   keyboardVisible: boolean;
   replyingTo: ChatMessageItem | null;
   onClearReply: () => void;
+  editingMessage?: ChatMessageItem | null;
   pendingAttachment: ChatAttachment | null;
   onPickImage: () => void;
   onPickDocument: () => void;
@@ -48,6 +49,7 @@ export const GroupChatComposer = React.memo(function GroupChatComposer({
   keyboardVisible,
   replyingTo,
   onClearReply,
+  editingMessage,
   pendingAttachment,
   onPickImage,
   onPickDocument,
@@ -103,6 +105,40 @@ export const GroupChatComposer = React.memo(function GroupChatComposer({
         paddingBottom: keyboardVisible ? 6 : Math.max(insets.bottom, 8),
       }}
     >
+      {editingMessage && (
+        <View
+          style={{
+            flexDirection: 'row',
+            alignItems: 'center',
+            gap: 10,
+            paddingHorizontal: 14,
+            paddingVertical: 8,
+            backgroundColor: colors.selectedSurface,
+            borderBottomWidth: 1,
+            borderBottomColor: colors.borderSubtle,
+          }}
+        >
+          <View style={{ width: 3, height: 28, borderRadius: 2, backgroundColor: colors.warning }} />
+          <View style={{ flex: 1, minWidth: 0 }}>
+            <Text numberOfLines={1} style={{ fontSize: f(11.5), fontWeight: '700', color: colors.warning }}>
+              Editing message
+            </Text>
+            <Text numberOfLines={1} style={{ fontSize: f(12), color: colors.textSecondary }}>
+              {editingMessage.text}
+            </Text>
+          </View>
+          <Pressable
+            onPress={onClearReply}
+            hitSlop={8}
+            accessibilityRole="button"
+            accessibilityLabel="Cancel edit"
+            style={{ width: 32, height: 32, alignItems: 'center', justifyContent: 'center' }}
+          >
+            <X size={16} color={colors.textSecondary} />
+          </Pressable>
+        </View>
+      )}
+
       {/* Reply Preview */}
       {replyingTo && (
         <View

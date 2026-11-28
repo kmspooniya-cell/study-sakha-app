@@ -174,6 +174,68 @@ const DARK_THEME = {
   chipActiveText: '#0F172A',
 };
 
+/** Maps the planner's visual roles to the active app palette. The historical
+ * constants above are retained only as documentation for category artwork;
+ * no rendered planner surface is selected from them. */
+export const getPlannerTheme = (colors, isDark) => ({
+  isDark,
+  bgBody: colors.background,
+  bgSurface: colors.surface,
+  bgSurfaceTranslucent: colors.surfaceElevated,
+  bgMuted: colors.surfaceSecondary,
+  bgSubtle: colors.surfaceTertiary,
+  bgInput: colors.surfaceTertiary,
+  bgSwitcher: colors.surfaceTertiary,
+  bgSwitcherBorder: colors.borderSubtle,
+  bgHover: colors.surfaceSelected,
+  bgSelectedCell: colors.surfaceSelected,
+  bgTodayCell: colors.backgroundSecondary,
+  bgOtherMonthCell: colors.backgroundSecondary,
+  bgDetailRows: colors.surfaceSecondary,
+  bgNotesBox: colors.surfaceSecondary,
+  bgToast: colors.surfaceElevated,
+  textToast: colors.textPrimary,
+  toastDot: colors.secondary,
+  borderDefault: colors.border,
+  borderStrong: colors.borderStrong,
+  borderSubtle: colors.borderSubtle,
+  borderTodayCell: colors.borderFocused,
+  borderSelectedCell: colors.borderSelected,
+  textPrimary: colors.textPrimary,
+  textSecondary: colors.textSecondary,
+  textBody: colors.textSecondary,
+  textMuted: colors.textTertiary,
+  textFaint: colors.textMuted,
+  textSundayHeader: colors.danger,
+  textSundayNum: colors.danger,
+  blue600: colors.primary,
+  blue500: colors.primary,
+  blue400: colors.primaryDark,
+  blue700: colors.primaryDark,
+  blueSoftBg: colors.primaryLight,
+  blueSoftText: colors.primary,
+  blueSelectedNumBg: colors.surfaceSelected,
+  blueSelectedNumText: colors.primaryDark,
+  bluePillBorder: colors.borderSelected,
+  blueActiveBorder: colors.borderFocused,
+  teal500: colors.secondary,
+  rose500: colors.danger,
+  rose600: colors.danger,
+  roseSoftBg: colors.dangerBackground,
+  roseSoftBorder: colors.danger,
+  roseSoftText: colors.danger,
+  amber400: colors.warning,
+  amber600: colors.warning,
+  backdrop: isDark ? 'rgba(0,0,0,0.65)' : 'rgba(0,0,0,0.42)',
+  modalBackdrop: colors.overlay,
+  dragHandle: colors.borderStrong,
+  outlinedPillBorder: colors.borderStrong,
+  stepperMinusBg: colors.textPrimary,
+  stepperMinusText: colors.textInverse,
+  chipActiveBg: colors.textPrimary,
+  chipActiveText: colors.textInverse,
+});
+
 const CATEGORIES = {
   task: {
     id: 'task',
@@ -1355,17 +1417,10 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
   const { tokens } = useSSDSTheme();
   const activeFocus = useOptionalFocusSession();
   const isDark = appScheme === 'dark';
-  const theme = {
-    ...(isDark ? DARK_THEME : LIGHT_THEME),
-    bgBody: tokens.colors.background,
-    bgSurface: tokens.colors.surface,
-    textPrimary: tokens.colors.textPrimary,
-    textSecondary: tokens.colors.textSecondary,
-    borderDefault: tokens.colors.border,
-    blue600: tokens.colors.primary,
-    teal600: tokens.colors.secondary,
-    amber600: tokens.colors.accent,
-  };
+  const theme = useMemo(
+    () => getPlannerTheme(tokens.colors, isDark),
+    [isDark, tokens.colors],
+  );
 
   const [viewMode, setViewMode] = useState('calendar'); // 'calendar' | 'list'
   const [currentYear, setCurrentYear] = useState(todayObj.getFullYear());

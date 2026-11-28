@@ -10,6 +10,9 @@ import android.util.Log
 import android.view.accessibility.AccessibilityEvent
 import android.view.inputmethod.InputMethodManager
 import org.json.JSONObject
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 
 class FocusLockAccessibilityService : AccessibilityService() {
   private var lastBlockedPackage: String? = null
@@ -17,6 +20,10 @@ class FocusLockAccessibilityService : AccessibilityService() {
   @Volatile private var currentForegroundPackage: String? = null
   @Volatile private var currentForegroundSinceElapsed = 0L
   @Volatile private var currentForegroundBaseUsedMs = 0L
+  @Volatile private var foregroundGeneration = 0L
+  @Volatile private var pendingBlockingPackage: String? = null
+  @Volatile private var visibleBlockingPackage: String? = null
+  @Volatile private var failedPresentationPackage: String? = null
 
   @Volatile private var cachedRawSession: String? = null
   @Volatile private var cachedSession: JSONObject? = null
@@ -27,9 +34,16 @@ class FocusLockAccessibilityService : AccessibilityService() {
   @Volatile private var cachedLimits: Map<String, Int> = emptyMap()
 
   private val mainHandler = Handler(Looper.getMainLooper())
+  private val usageScanExecutor = ThreadPoolExecutor(
+    1,
+    1,
+    0L,
+    TimeUnit.MILLISECONDS,
+    LinkedBlockingQueue(),
+  )
   private val limitCheckRunnable = Runnable {
     val pkg = currentForegroundPackage ?: return@Runnable
-    evaluatePackage(pkg, isTimerTick = true, forceUsageRefresh = true)
+    evaluatePackage(pkg, isTimerTick = true, forceUsageRefresh = false)
   }
 
   private val prefsListener = SharedPreferences.OnSharedPreferenceChangeListener { prefs, key ->
@@ -44,6 +58,7 @@ class FocusLockAccessibilityService : AccessibilityService() {
     val prefs = getSharedPreferences(FocusLockModule.PREFS, MODE_PRIVATE)
     prefs.registerOnSharedPreferenceChangeListener(prefsListener)
     syncCachesFromPrefs()
+    FocusLockModule.emitGlobal("onServiceStateChanged", serviceStatePayload(true))
     Log.i(TAG, "AccessibilityService connected; limitsCount=${cachedLimits.size}")
   }
 
@@ -143,6 +158,7 @@ class FocusLockAccessibilityService : AccessibilityService() {
         lastBlockedPackage = null
         currentForegroundPackage = null
         currentForegroundBaseUsedMs = 0L
+        foregroundGeneration += 1
         mainHandler.removeCallbacks(limitCheckRunnable)
       }
       return
@@ -154,6 +170,7 @@ class FocusLockAccessibilityService : AccessibilityService() {
         lastBlockedPackage = null
         currentForegroundPackage = null
         currentForegroundBaseUsedMs = 0L
+        foregroundGeneration += 1
         mainHandler.removeCallbacks(limitCheckRunnable)
       }
       return
@@ -163,17 +180,35 @@ class FocusLockAccessibilityService : AccessibilityService() {
     if (packageChanged) {
       currentForegroundPackage = packageId
       currentForegroundSinceElapsed = SystemClock.elapsedRealtime()
-      currentForegroundBaseUsedMs = FocusLockUsageLimits.getPackageUsedMsToday(
-        this,
-        packageId,
-        System.currentTimeMillis(),
-        forceRefresh = true,
-      )
+      currentForegroundBaseUsedMs = FocusLockUsageLimits.getCachedPackageUsedMsToday(this, packageId)
+      foregroundGeneration += 1
+      if (failedPresentationPackage != packageId) failedPresentationPackage = null
+      mainHandler.removeCallbacks(limitCheckRunnable)
       lastBlockedPackage = null
-      Log.d(TAG, "Foreground package detected: pkg=$packageId baseUsedMs=$currentForegroundBaseUsedMs")
+      Log.d(TAG, "Foreground package changed; usageMs=$currentForegroundBaseUsedMs")
     }
 
-    evaluatePackage(packageId, isTimerTick = false, forceUsageRefresh = packageChanged)
+    evaluatePackage(packageId, isTimerTick = false, forceUsageRefresh = false)
+    if (packageChanged) refreshUsageInBackground(packageId, foregroundGeneration, isTimerTick = false)
+  }
+
+  private fun refreshUsageInBackground(packageId: String, generation: Long, isTimerTick: Boolean) {
+    usageScanExecutor.queue.clear()
+    usageScanExecutor.execute {
+      val usedMs = try {
+        FocusLockUsageLimits.getPackageUsedMsToday(this, packageId, forceRefresh = true)
+      } catch (error: Exception) {
+        Log.w(TAG, "UsageEvents scan failed: ${error.javaClass.simpleName}")
+        null
+      }
+      mainHandler.post {
+        if (usedMs == null || instance !== this || currentForegroundPackage != packageId || foregroundGeneration != generation) {
+          return@post
+        }
+        currentForegroundBaseUsedMs = usedMs
+        evaluatePackage(packageId, isTimerTick = isTimerTick, forceUsageRefresh = false)
+      }
+    }
   }
 
   fun refreshLimitsAndRecheck() {
@@ -181,7 +216,7 @@ class FocusLockAccessibilityService : AccessibilityService() {
       syncCachesFromPrefs()
       val pkg = currentForegroundPackage ?: return@post
       lastBlockedPackage = null
-      evaluatePackage(pkg, isTimerTick = false, forceUsageRefresh = true)
+      refreshUsageInBackground(pkg, foregroundGeneration, isTimerTick = false)
     }
   }
 
@@ -190,7 +225,7 @@ class FocusLockAccessibilityService : AccessibilityService() {
     val pkg = currentForegroundPackage ?: return
     mainHandler.post {
       syncCachesFromPrefs()
-      evaluatePackage(pkg, isTimerTick = true, forceUsageRefresh = true)
+      refreshUsageInBackground(pkg, foregroundGeneration, isTimerTick = true)
     }
   }
 
@@ -224,8 +259,8 @@ class FocusLockAccessibilityService : AccessibilityService() {
           cachedPackages.contains(packageId)
         }
         if (blockedBySession && !underEmergencyPass) {
-          val usedMs = FocusLockUsageLimits.getPackageUsedMsToday(this, packageId, nowMs, forceRefresh = true)
-          Log.i(TAG, "Blocking decision: pkg=$packageId decision=BLOCK reason=session emergency=$underEmergencyPass")
+          val usedMs = FocusLockUsageLimits.getCachedPackageUsedMsToday(this, packageId, nowMs)
+          Log.i(TAG, "Blocking decision: decision=BLOCK reason=session emergency=$underEmergencyPass")
           launchIntervention(
             packageId = packageId,
             reason = "session",
@@ -250,12 +285,7 @@ class FocusLockAccessibilityService : AccessibilityService() {
       return
     }
 
-    val queryUsedMs = FocusLockUsageLimits.getPackageUsedMsToday(
-      this,
-      packageId,
-      nowMs,
-      forceRefresh = forceUsageRefresh || isTimerTick,
-    )
+    val queryUsedMs = FocusLockUsageLimits.getCachedPackageUsedMsToday(this, packageId, nowMs)
     val liveFloorMs = if (currentForegroundPackage == packageId && currentForegroundSinceElapsed > 0L) {
       val liveDelta = (SystemClock.elapsedRealtime() - currentForegroundSinceElapsed).coerceAtLeast(0L)
       currentForegroundBaseUsedMs + liveDelta
@@ -269,12 +299,12 @@ class FocusLockAccessibilityService : AccessibilityService() {
     if (isTimerTick || forceUsageRefresh || limitExceeded) {
       Log.i(
         TAG,
-        "Usage limit evaluation: pkg=$packageId usedMs=$usedMs limitMins=$limitMins limitMs=$limitMs exceeded=$limitExceeded suspended=$suspended emergency=$underEmergencyPass",
+        "Usage limit evaluation: usedMs=$usedMs limitMins=$limitMins exceeded=$limitExceeded suspended=$suspended emergency=$underEmergencyPass",
       )
     }
 
     if (limitExceeded) {
-      Log.i(TAG, "Blocking decision: pkg=$packageId decision=BLOCK reason=usage_limit usedMs=$usedMs limitMs=$limitMs")
+      Log.i(TAG, "Blocking decision: decision=BLOCK reason=usage_limit usedMs=$usedMs limitMs=$limitMs")
       launchIntervention(
         packageId = packageId,
         reason = "usage_limit",
@@ -298,8 +328,9 @@ class FocusLockAccessibilityService : AccessibilityService() {
     isTimerTick: Boolean,
   ) {
     val elapsedNow = SystemClock.elapsedRealtime()
+    if (visibleBlockingPackage == packageId || pendingBlockingPackage == packageId || failedPresentationPackage == packageId) return
     if (!isTimerTick && lastBlockedPackage == packageId && elapsedNow - lastBlockedElapsedMs < BURST_DEBOUNCE_MS) {
-      Log.d(TAG, "Blocking launch debounced; scheduling retry in ${BURST_DEBOUNCE_MS}ms for pkg=$packageId")
+      Log.d(TAG, "Blocking launch debounced; scheduling retry in ${BURST_DEBOUNCE_MS}ms")
       mainHandler.postDelayed(limitCheckRunnable, BURST_DEBOUNCE_MS)
       return
     }
@@ -317,34 +348,71 @@ class FocusLockAccessibilityService : AccessibilityService() {
       .putExtra("reason", reason)
       .putExtra("limitMins", limitMins)
       .putExtra("usedMs", usedMs)
+    pendingBlockingPackage = packageId
+    requestBlockingActivity(intent, packageId, reason, attempt = 0)
+  }
+
+  private fun requestBlockingActivity(intent: Intent, packageId: String, reason: String, attempt: Int) {
     runCatching { startActivity(intent) }
-      .onSuccess {
-        Log.i(TAG, "BlockingActivity launch result: SUCCESS pkg=$packageId reason=$reason")
+      .onSuccess { Log.i(TAG, "BlockingActivity launch requested; reason=$reason attempt=${attempt + 1}") }
+      .onFailure { error -> Log.w(TAG, "BlockingActivity launch request failed: ${error.javaClass.simpleName}") }
+
+    mainHandler.postDelayed({
+      if (visibleBlockingPackage == packageId || pendingBlockingPackage != packageId) return@postDelayed
+      if (attempt == 0 && currentForegroundPackage == packageId) {
+        Log.w(TAG, "BlockingActivity visibility was not acknowledged; retrying once.")
+        requestBlockingActivity(intent, packageId, reason, attempt = 1)
+      } else {
+        Log.w(TAG, "BlockingActivity visibility was not acknowledged after retry.")
+        pendingBlockingPackage = null
+        failedPresentationPackage = packageId
+        if (currentForegroundPackage == packageId) {
+          Log.w(TAG, "Returning to Home because the blocking screen could not be presented.")
+          performGlobalAction(GLOBAL_ACTION_HOME)
+        }
       }
-      .onFailure { err ->
-        Log.w(TAG, "BlockingActivity launch result: FAILED pkg=$packageId reason=$reason error=${err.javaClass.simpleName}: ${err.message}")
-        mainHandler.postDelayed(limitCheckRunnable, 500L)
-      }
+    }, VISIBILITY_ACK_TIMEOUT_MS)
+  }
+
+  fun acknowledgeBlockingActivityVisible(packageId: String) {
+    visibleBlockingPackage = packageId
+    if (pendingBlockingPackage == packageId) pendingBlockingPackage = null
+  }
+
+  fun acknowledgeBlockingActivityHidden(packageId: String) {
+    if (visibleBlockingPackage == packageId) visibleBlockingPackage = null
   }
 
   override fun onInterrupt() {
     Log.w(TAG, "AccessibilityService interrupted")
   }
 
+  override fun onUnbind(intent: Intent?): Boolean {
+    if (instance === this) instance = null
+    FocusLockModule.emitGlobal("onServiceStateChanged", serviceStatePayload(false))
+    return super.onUnbind(intent)
+  }
+
   override fun onDestroy() {
     mainHandler.removeCallbacks(limitCheckRunnable)
+    usageScanExecutor.shutdownNow()
     runCatching {
       getSharedPreferences(FocusLockModule.PREFS, MODE_PRIVATE)
         .unregisterOnSharedPreferenceChangeListener(prefsListener)
     }
     reloadSessionCache(null)
     if (instance === this) instance = null
+    FocusLockModule.emitGlobal("onServiceStateChanged", serviceStatePayload(false))
     super.onDestroy()
   }
 
   companion object {
     private const val TAG = "StudySakhaFocusLock"
     const val BURST_DEBOUNCE_MS = 150L
+    private const val VISIBILITY_ACK_TIMEOUT_MS = 900L
     @Volatile var instance: FocusLockAccessibilityService? = null
+
+    private fun serviceStatePayload(running: Boolean) =
+      com.facebook.react.bridge.Arguments.createMap().apply { putBoolean("serviceRunning", running) }
   }
 }

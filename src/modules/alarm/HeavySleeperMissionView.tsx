@@ -3,21 +3,18 @@ import {
   Pressable,
   ScrollView,
   StyleSheet,
-  Text,
   TextInput,
   Vibration,
   View,
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
+import type { LucideIcon } from 'lucide-react-native';
+import * as LucideIcons from 'lucide-react-native';
 import {
-  Brain,
-  Calculator,
-  Camera,
-  Footprints,
-  Keyboard,
-  QrCode,
-  Smartphone,
-} from 'lucide-react-native';
+  SSDSIcon,
+  SSDSText as Text,
+  type SSDSIconProps,
+} from '../../../lib/ssds';
 import {
   type ActiveMissionSession,
   appendMissionSessionResult,
@@ -25,6 +22,7 @@ import {
   clampPhotoThreshold,
   clampShakeTarget,
   clampStepsTarget,
+  DEFAULT_PHOTO_SIMILARITY_THRESHOLD,
   defaultShakeTargetForDifficulty,
   defaultStepsTargetForDifficulty,
   formatMissionFailure,
@@ -49,6 +47,20 @@ import {
   subscribeToMissionSensor,
   verifyNativePhotoAgainstReference,
 } from './alarmNative';
+
+function withSSDSIcon(icon: LucideIcon) {
+  return function MissionSSDSIcon(props: Omit<SSDSIconProps, 'icon'>) {
+    return <SSDSIcon icon={icon} {...props} />;
+  };
+}
+
+const Brain = withSSDSIcon(LucideIcons.Brain);
+const Calculator = withSSDSIcon(LucideIcons.Calculator);
+const Camera = withSSDSIcon(LucideIcons.Camera);
+const Footprints = withSSDSIcon(LucideIcons.Footprints);
+const Keyboard = withSSDSIcon(LucideIcons.Keyboard);
+const QrCode = withSSDSIcon(LucideIcons.QrCode);
+const Smartphone = withSSDSIcon(LucideIcons.Smartphone);
 
 export interface HeavySleeperAlarmPayload {
   id: string;
@@ -173,7 +185,9 @@ export function HeavySleeperMissionView({
 
   // Mission 6: Photo
   const referencePhotoUri = alarm.perMission?.referencePhotoUri?.trim() || '';
-  const photoThreshold = clampPhotoThreshold(alarm.perMission?.photoSimilarityThreshold ?? 80);
+  const photoThreshold = clampPhotoThreshold(
+    alarm.perMission?.photoSimilarityThreshold ?? DEFAULT_PHOTO_SIMILARITY_THRESHOLD,
+  );
   const [photoBusy, setPhotoBusy] = useState(false);
   const [lastPhotoSimilarity, setLastPhotoSimilarity] = useState<number | null>(null);
 

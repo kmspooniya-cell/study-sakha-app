@@ -19,6 +19,16 @@ const mockAppendFocusHistory = jest.fn<(...args: unknown[]) => Promise<unknown[]
 
 jest.mock('lucide-react-native', () => new Proxy({}, { get: () => () => null }));
 
+jest.mock('@react-navigation/native', () => {
+  const React = require('react');
+  const navigation = { setParams: jest.fn() };
+  return {
+    useFocusEffect: (callback: () => void | (() => void)) => React.useEffect(callback, [callback]),
+    useNavigation: () => navigation,
+    useRoute: () => ({ params: {} }),
+  };
+});
+
 jest.mock('expo-secure-store', () => ({
   WHEN_UNLOCKED_THIS_DEVICE_ONLY: 'WHEN_UNLOCKED_THIS_DEVICE_ONLY',
   getItemAsync: jest.fn(async (key: string) => mockSecureStore.get(key) ?? null),
@@ -116,7 +126,6 @@ const SAMPLE_APPS: InstalledApp[] = [
     pkg: 'com.instagram.android',
     category: 'Installed Apps',
     dailyMins: 45,
-    launches: 0,
     recent: true,
     distracting: true,
     gradientColors: ['#4F46E5', '#0EA5E9'],
@@ -128,7 +137,6 @@ const SAMPLE_APPS: InstalledApp[] = [
     pkg: 'com.google.android.youtube',
     category: 'Installed Apps',
     dailyMins: 60,
-    launches: 0,
     recent: true,
     distracting: true,
     gradientColors: ['#4F46E5', '#0EA5E9'],
@@ -140,7 +148,6 @@ const SAMPLE_APPS: InstalledApp[] = [
     pkg: 'com.ichi2.anki',
     category: 'Installed Apps',
     dailyMins: 20,
-    launches: 0,
     recent: true,
     distracting: false,
     gradientColors: ['#4F46E5', '#0EA5E9'],
@@ -194,6 +201,85 @@ describe('Focus Lock P0 Critical Fixes', () => {
       'com.instagram.android',
       'com.google.android.youtube',
     ]);
+  });
+
+  it('exposes a normal session start action and does not start when monitoring is disconnected', async () => {
+    mockGetBlockingStatus.mockResolvedValue({
+      available: true,
+      accessibilityPermissionGranted: true,
+      accessibilityEnabled: true,
+      usageAccessEnabled: true,
+      serviceRunning: false,
+      activeSession: null,
+    });
+    const view = renderWithSSDS(<FocusLockScreen />);
+    const startButton = await view.findByTestId('focus-lock-start-button');
+    await waitFor(() => expect(mockGetBlockingStatus).toHaveBeenCalled());
+    expect(startButton.props.accessibilityState.disabled).toBe(true);
+    expect(view.getByText('Accessibility is enabled, but monitoring is disconnected.')).toBeTruthy();
+    fireEvent.press(startButton);
+    expect(mockStartBlockingSession).not.toHaveBeenCalled();
+  });
+
+  it('clears persisted active UI state when Android reports no active session', async () => {
+    mockAsyncStorage.set('study-sakha-focus-lock-v2:user:u1', JSON.stringify({
+      sessionState: 'active_focus',
+      sessionStartTime: new Date().toISOString(),
+      totalSessionSecs: 3000,
+      remainingSecs: 2500,
+    }));
+    const view = renderWithSSDS(<FocusLockScreen />);
+    await waitFor(() => expect(mockGetBlockingStatus).toHaveBeenCalled());
+    await waitFor(() => expect(view.queryByText('Focus Lock session active')).toBeNull());
+    expect(mockStartBlockingSession).not.toHaveBeenCalled();
+  });
+
+  it('does not present a native session as active when monitoring is disconnected', async () => {
+    const now = Date.now();
+    mockGetBlockingStatus.mockResolvedValue({
+      available: true,
+      accessibilityPermissionGranted: true,
+      accessibilityEnabled: true,
+      usageAccessEnabled: true,
+      serviceRunning: false,
+      activeSession: {
+        id: 'session-disconnected',
+        userId: 'u1',
+        startedAt: now,
+        endsAt: now + 60_000,
+        packageIds: ['com.instagram.android'],
+        status: 'active',
+      },
+    });
+    const view = renderWithSSDS(<FocusLockScreen />);
+    await waitFor(() => expect(view.getByText('ANDROID PERMISSIONS & SERVICE HEALTH')).toBeTruthy());
+    expect(view.queryByText('Focus Lock session active')).toBeNull();
+  });
+
+  it('prevents duplicate starts while the native start promise is pending', async () => {
+    let resolveStart: ((value: unknown) => void) | undefined;
+    mockStartBlockingSession.mockReturnValue(new Promise((resolve) => { resolveStart = resolve; }));
+    const view = renderWithSSDS(<FocusLockScreen />);
+    await waitFor(() => expect(view.getByTestId('focus-lock-start-button').props.accessibilityState.disabled).toBe(true));
+    fireEvent.press(view.getByText('App Selection'));
+    fireEvent.press(await view.findByText('Instagram'));
+    const back = view.UNSAFE_getAllByType(require('react-native').TouchableOpacity)[0];
+    await act(async () => fireEvent.press(back));
+    await waitFor(() => expect(view.getByText('Start a Focus Lock session')).toBeTruthy());
+    const start = view.getByTestId('focus-lock-start-button');
+    await act(async () => {
+      fireEvent.press(start);
+      fireEvent.press(start);
+    });
+    expect(mockStartBlockingSession).toHaveBeenCalledTimes(1);
+    await act(async () => resolveStart?.({
+      id: 'session-1',
+      userId: 'u1',
+      startedAt: Date.now(),
+      endsAt: Date.now() + 50 * 60 * 1000,
+      packageIds: ['com.instagram.android'],
+      status: 'active',
+    }));
   });
 
   it('sends non-selected packages to native startBlockingSession in Allowlist mode', async () => {
@@ -312,6 +398,7 @@ describe('Focus Lock P0 Critical Fixes', () => {
     const bootKt = fs.readFileSync(path.join(nativeDir, 'FocusLockBootReceiver.kt'), 'utf8');
     const serviceKt = fs.readFileSync(path.join(nativeDir, 'FocusLockAccessibilityService.kt'), 'utf8');
     const moduleKt = fs.readFileSync(path.join(nativeDir, 'FocusLockModule.kt'), 'utf8');
+    const blockingActivityKt = fs.readFileSync(path.join(nativeDir, 'FocusLockBlockingActivity.kt'), 'utf8');
 
     expect(timingKt).toContain('SystemClock.elapsedRealtime()');
     expect(timingKt).toContain('Settings.Global.BOOT_COUNT');
@@ -330,5 +417,11 @@ describe('Focus Lock P0 Critical Fixes', () => {
     expect(serviceKt).toContain('FocusLockSessionTiming.recordPendingCompletion');
 
     expect(moduleKt).toContain('fun consumePendingCompletions');
+    expect(moduleKt).toContain('Accessibility monitoring service is disconnected');
+    expect(serviceKt).toContain('refreshUsageInBackground');
+    expect(serviceKt).toContain('visibility was not acknowledged');
+    expect(serviceKt).toContain('performGlobalAction(GLOBAL_ACTION_HOME)');
+    expect(blockingActivityKt).toContain('studysakha://focus/lock?emergencyPkg=');
+    expect(blockingActivityKt).toContain('acknowledgeBlockingActivityVisible');
   });
 });

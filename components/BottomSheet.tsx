@@ -14,20 +14,22 @@ import {
   useWindowDimensions,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useTheme } from '../lib/theme';
 
 export interface BottomSheetProps {
   isOpen: boolean;
   onClose: () => void;
-  isDark: boolean;
+  /** @deprecated Theme is resolved from the app ThemeProvider. */
+  isDark?: boolean;
   children: React.ReactNode;
 }
 
 export const BottomSheet: React.FC<BottomSheetProps> = ({
   isOpen,
   onClose,
-  isDark,
   children,
 }) => {
+  const { colors } = useTheme();
   const insets = useSafeAreaInsets();
   const { height } = useWindowDimensions();
   const usableHeight = Math.max(240, height - insets.top - insets.bottom);
@@ -122,7 +124,7 @@ export const BottomSheet: React.FC<BottomSheetProps> = ({
           style={[
             styles.sheetBackdrop,
             {
-              backgroundColor: isDark ? 'rgba(0, 0, 0, 0.72)' : 'rgba(15, 23, 42, 0.42)',
+              backgroundColor: colors.overlay,
               opacity: backdropOpacity,
             },
           ]}
@@ -135,8 +137,8 @@ export const BottomSheet: React.FC<BottomSheetProps> = ({
           style={[
             styles.sheetContainer,
             {
-              backgroundColor: isDark ? '#121824' : '#FFFFFF',
-              borderColor: isDark ? '#1E293B' : 'rgba(226, 232, 240, 0.8)',
+              backgroundColor: colors.surfaceRaised,
+              borderColor: colors.borderSubtle,
               maxHeight: usableHeight * 0.94,
               transform: [{ translateY }],
             },
@@ -147,7 +149,7 @@ export const BottomSheet: React.FC<BottomSheetProps> = ({
             <View
               style={[
                 styles.sheetHandle,
-                { backgroundColor: isDark ? '#334155' : '#CBD5E1' },
+                { backgroundColor: colors.borderStrong },
               ]}
             />
           </View>

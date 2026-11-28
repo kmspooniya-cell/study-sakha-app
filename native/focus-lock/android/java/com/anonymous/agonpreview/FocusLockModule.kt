@@ -85,7 +85,6 @@ class FocusLockModule(private val reactContext: ReactApplicationContext) : React
             if (susp != null && suspendedUntilMs > nowMs) {
               putString("suspensionDuration", susp.optString("duration", ""))
             }
-            putInt("launches", 0)
           })
         }
       }
@@ -114,6 +113,7 @@ class FocusLockModule(private val reactContext: ReactApplicationContext) : React
       }
       promise.resolve(Arguments.createMap().apply {
         putBoolean("available", true)
+        putBoolean("accessibilityPermissionGranted", isAccessibilityEnabled())
         putBoolean("accessibilityEnabled", isAccessibilityEnabled())
         putBoolean("usageAccessEnabled", isUsageAccessEnabled())
         putBoolean("exactAlarmEnabled", FocusLockAlarm.canScheduleExactAlarms(reactContext))
@@ -131,6 +131,17 @@ class FocusLockModule(private val reactContext: ReactApplicationContext) : React
 
   @ReactMethod fun openAccessibilitySettings(promise: Promise) = openSettings(Settings.ACTION_ACCESSIBILITY_SETTINGS, promise)
   @ReactMethod fun requestAccessibilityPermission(promise: Promise) = openSettings(Settings.ACTION_ACCESSIBILITY_SETTINGS, promise)
+  @ReactMethod fun openAppInfoSettings(promise: Promise) {
+    try {
+      reactContext.startActivity(
+        Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${reactContext.packageName}"))
+          .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+      )
+      promise.resolve(null)
+    } catch (error: Exception) {
+      promise.reject("E_SETTINGS_FAILED", "App Info settings could not be opened.", error)
+    }
+  }
   @ReactMethod fun openUsageAccessSettings(promise: Promise) = openSettings(Settings.ACTION_USAGE_ACCESS_SETTINGS, promise)
   @ReactMethod fun openExactAlarmSettings(promise: Promise) {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -212,6 +223,7 @@ class FocusLockModule(private val reactContext: ReactApplicationContext) : React
       require(packages.isNotEmpty() || (strategy == "allow" && allowedPackages.isNotEmpty())) { "Select at least one supported application" }
       require(endsAt > startedAt && endsAt - startedAt <= MAX_SESSION_MS) { "Invalid session duration" }
       require(isAccessibilityEnabled()) { "Accessibility service is disabled" }
+      require(FocusLockAccessibilityService.instance != null) { "Accessibility monitoring service is disconnected" }
       val session = synchronized(sessionLock) {
         val existing = readSessionJson()
         val existingStatus = existing?.optString("status")
@@ -220,6 +232,9 @@ class FocusLockModule(private val reactContext: ReactApplicationContext) : React
         }
         if (existingStatus == "active") {
           if (!FocusLockSessionTiming.isExpired(reactContext, existing)) {
+            if (existing.optString("id") == sessionId && existing.optString("userId") == userId) {
+              return@synchronized jsonToWritableMap(existing)
+            }
             throw IllegalArgumentException("A blocking session is already active")
           }
           FocusLockSessionTiming.recordPendingCompletion(reactContext, existing)

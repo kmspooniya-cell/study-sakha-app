@@ -4,6 +4,86 @@
 **Target Project:** `study-sakha-app` (`edjazjfylnpvqykpdtiq`) · **Environment:** `production`  
 **Audit Mode:** Read-only inspection (`pnpm exec supabase migration list --remote`, `pnpm exec supabase db push --dry-run --remote`, `pnpm exec supabase db query --remote --read-only`). No remote schema, data, or migration history was modified.
 
+## Addendum — 2026-11-28 Confirmed deployments and schema-comparison blocker
+
+This addendum supersedes older deployment-status assumptions for the three migrations below. The earlier remote schema observations remain historical and must not be treated as a current comparison for these migrations.
+
+### Confirmed migration status
+
+| Migration | Confirmed status | Action |
+|---|---|---|
+| `202611270002_notification_centre_backend.sql` | User-confirmed manual Production deployment | Do not execute or redeploy. Migration-history row was not independently checked. |
+| `202611280002_study_friends_and_direct_chat.sql` | User-confirmed manual Production deployment | Do not execute or redeploy. Migration-history row was not independently checked. |
+| `202611260002_study_group_chat_messages.sql` | User-confirmed migration-history deployment | Do not execute or redeploy. |
+
+These are user-confirmed statuses, not independent observations from this audit session.
+
+### Production access and comparison status
+
+The linked project metadata resolves to `study-sakha-app` / `edjazjfylnpvqykpdtiq` / `production`. Read-only Production catalog-query access and Production migration-history listing returned HTTP 403 on the initial attempt and again after the user reported granting read-only access. The current CLI principal still cannot access these endpoints; the permission change may not apply to its Supabase identity or required scope. No Production SQL query succeeded. No migration, repair, push, or schema-changing command was run.
+
+Accordingly:
+
+- The expected objects below were inventoried from the complete local SQL files.
+- **Actual Production object comparison is blocked.** Present, partially missing, and missing object counts are all **undetermined** for these three migrations.
+- No object is asserted missing or complete from local SQL, the prior November 25 audit, or the user's deployment confirmation alone.
+- The precise schema-reconciliation command set is intentionally withheld until a successful read-only comparison is complete.
+
+### Expected object inventory from the deployed migration SQL
+
+#### `202611270002_notification_centre_backend.sql`
+
+- **Existing table changes:** `public.announcements` gains `category`, `expires_at`, `action_route`, and `action_params`.
+- **Tables:** `public.notifications`, `public.notification_preferences`, and `public.push_tokens`.
+- **Indexes:** `announcements_published_expires_idx`; `notifications_user_feed_idx`, `notifications_user_unread_idx`, `notifications_user_event_key_uidx`; `push_tokens_user_active_idx`.
+- **Constraints:** notification category/priority checks, preference JSON-object check, push-token platform check and `(user_id, token)` uniqueness, primary keys and Auth-user foreign keys defined in the migration.
+- **RLS/policies:** RLS on all three new tables; four owner policies on `notifications`, one all-operations owner policy on preferences, and one all-operations owner policy on push tokens.
+- **Functions:** `mark_notifications_read(text[], boolean)`, `archive_notifications(text[], boolean)`, `upsert_push_token(text, text, text)`, and `deactivate_push_token(text)`, with explicit execute ACLs for `authenticated`.
+- **Realtime:** `public.notifications` in `supabase_realtime`.
+- **Triggers:** none created by this migration.
+
+#### `202611280002_study_friends_and_direct_chat.sql`
+
+- **Existing table changes:** `public.study_group_messages` gains `reply_to_id`, `edited_at`, `deleted_at`, and `reactions`.
+- **Tables:** `study_friendships`, `study_friend_privacy`, `study_user_blocks`, `study_direct_conversations`, `study_direct_messages`, `study_group_message_reactions`, and `study_direct_message_reactions`.
+- **Indexes:** `study_friendships_active_pair_idx`, `study_friendships_requester_idx`, `study_friendships_addressee_idx`, `study_direct_conversations_pair_idx`, and `study_direct_messages_conversation_idx`; primary/unique indexes are defined inline on tables.
+- **Constraints:** Auth-user and message/conversation foreign keys; primary keys; unique canonical friendship/conversation pair indexes; self-pair exclusions; friendship status, message length, and reaction-length checks.
+- **Triggers:** `study_friendships_set_updated_at`, `study_friend_privacy_set_updated_at`, and `study_direct_conversations_set_updated_at`, each using the pre-existing `public.set_updated_at()`.
+- **RLS/policies:** RLS on all seven feature tables; participant/owner policies for friendships, privacy, blocks, conversations, and direct messages; member/participant read/write policies for group and direct message reactions. The migration also defines its initial direct-message sender insert/update policies.
+- **Functions:** `is_study_friend(uuid, uuid)`, `is_study_blocked(uuid, uuid)`, `search_study_users(text)`, `send_study_friend_request(uuid)`, `respond_study_friend_request(uuid, text)`, `remove_study_friend(uuid)`, `block_study_user(uuid)`, `unblock_study_user(uuid)`, `upsert_study_friend_privacy(boolean, boolean, boolean, boolean)`, `get_study_direct_conversation(uuid)`, `get_study_friends_dashboard()`, `update_study_group_message(uuid, text, text)`, and `update_study_direct_message(uuid, text, text)`.
+- **Grants:** explicit table privileges and authenticated execute grants for the listed RPC/helper functions.
+- **Realtime:** `public.study_direct_messages` in `supabase_realtime`.
+
+#### `202611260002_study_group_chat_messages.sql`
+
+- **Table:** `public.study_group_messages`, with message identity, group/channel/user references, sender metadata, message body, attachment/poll JSON, pinned state, and creation timestamp.
+- **Indexes:** `study_group_messages_group_channel_idx` and `study_group_messages_user_idx`.
+- **Constraints:** primary key, group/Auth-user foreign keys, non-empty 1–2000-character message check, and defaults for channel, sender identity, pinned state, and timestamp.
+- **RLS/policies:** RLS enabled; active group-member read policy and self/active-member insert policy.
+- **Grants:** revoke public/anon access; authenticated select and insert.
+- **Realtime:** `public.study_group_messages` in `supabase_realtime`.
+- **Triggers/functions:** none created by this migration; it depends on the existing `public.is_study_group_member(text)` helper.
+
+### Safe reconciliation plan — pending access and comparison
+
+1. Obtain authorized **read-only** access to the Production PostgreSQL catalogs and `supabase_migrations.schema_migrations`; no write access is needed for this audit.
+2. Capture one consistent read-only inventory of tables/columns, constraints, indexes, triggers, function signatures/definitions, RLS state and policy expressions, table/function ACLs, Realtime publication members, and migration-history rows.
+3. Compare each expected object above against Production by exact schema/name/definition/grantee. Classify each as present, partially present, missing, or divergent. A table existing is not sufficient evidence that the migration's policies, ACLs, RPC definitions, or publication membership are complete.
+4. Preserve confirmed history: `202611260002` requires no repair if its confirmed history row is present. For the two user-confirmed manual deployments, consider a history-only reconciliation only if each schema comparison is complete, the history row is absent, and the user explicitly approves that exact repair.
+5. If any objects are missing/divergent, draft a separate forward-only corrective migration containing only the verified gaps. Review and test that migration outside Production before requesting explicit deployment approval.
+6. Never rerun these three migrations, never use broad `--include-all`, never run migration repair automatically, and do not modify Production as part of this audit.
+
+### Separate continuation audit: `202611280003` and `202611280004`
+
+These migrations were reviewed as separate local SQL artifacts; their Production deployment status and actual Production objects were not provided or verified. Do not infer either migration is applied from the confirmed status of `202611280002`.
+
+| Migration | Static SQL scope | Production status |
+|---|---|---|
+| `202611280003_chat_security_hardening.sql` | Adds `profiles.premium_expires_at` and `study_chat_entitled(uuid)`; creates `study_chat_reports` with RLS/read policy and report RPC; tightens group/direct chat and reaction policies/table ACLs; adds/tightens chat send, update, reaction, report, and conversation RPCs; adds group/direct reaction tables to `supabase_realtime`. No triggers or indexes are created in this migration. | **Not verified** — read-only Production schema/history access returned 403. |
+| `202611280004_chat_security_review_remediation.sql` | Adds/redefines private entitlement/friendship/block probes and `study_direct_pair_authorized(uuid, uuid)`; tightens direct conversation/message/reaction policies; redefines friend-request, direct conversation/message, group send, direct update, and direct reaction RPCs and their ACLs. It creates no tables, columns, indexes, triggers, or publication entries. | **Not verified** — read-only Production schema/history access returned 403. |
+
+Audit 003 and 004 independently and in sequence after access is available; compare each final object definition and ACL to its file and predecessor. Do not infer migration history or combine their findings with 002.
+
 ---
 
 ## 1. Complete Local / Remote Migration Inventory

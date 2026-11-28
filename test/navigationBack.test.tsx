@@ -1,7 +1,13 @@
 import { describe, expect, it } from '@jest/globals';
-import { getAndroidBackTarget, getNotificationNavigationRoute } from '../lib/navigation';
+import { getAndroidBackTarget, getNotificationNavigationRoute, normalizeFocusLockPath } from '../lib/navigation';
 
 describe('Android back targets', () => {
+  it('normalizes the legacy Focus Lock deep link to the canonical route', () => {
+    expect(normalizeFocusLockPath('focus-lock?emergencyPkg=com.example.app')).toBe('focus/lock?emergencyPkg=com.example.app');
+    expect(normalizeFocusLockPath('focus/lock?emergencyPkg=com.example.app')).toBe('focus/lock?emergencyPkg=com.example.app');
+    expect(normalizeFocusLockPath('focus-locker')).toBe('focus-locker');
+  });
+
   it('returns from a library detail screen to its main screen', () => {
     expect(getAndroidBackTarget('LibraryBooks', ['DashboardRoot', 'Library'])).toBe('Library');
     expect(getAndroidBackTarget('LibraryNotes', ['DashboardRoot', 'Library'])).toBe('Library');

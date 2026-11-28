@@ -89,7 +89,10 @@ import { ChannelBar, ChannelSelectorSheet } from '../components/groups/ChannelSe
 import { GroupMessageList } from '../components/groups/GroupMessageList';
 import { MessageActionSheet } from '../components/groups/MessageActionSheet';
 import { GroupChatComposer } from '../components/groups/GroupChatComposer';
+import { FriendsCommunity } from '../components/groups/FriendsCommunity';
+import { DirectChatView } from '../components/groups/DirectChatView';
 import type { ChatAttachment, ChatChannelDef, ChatMessageItem } from '../components/groups/types';
+import type { StudyFriendRecord } from '../lib/studyFriends';
 import { FocusSessionSetupModal } from '../components/FocusSessionSetupModal';
 import type { FocusSessionSetup } from '../components/FocusSessionSetupModal';
 import { SmartStudyRoomScreen } from '../screens/SmartStudyRoomScreen';
@@ -131,6 +134,8 @@ import {
   StudyRoomProfile,
   updateRoomSession,
   updateSharedRoomPhase,
+  toggleStudyGroupMessageReaction,
+  updateStudyGroupMessage,
 } from '../lib/groupRooms';
 import { StudyRoomParticipant, useGroupRoomRealtime } from '../lib/groupRoomRealtime';
 import {
@@ -194,7 +199,6 @@ interface ThemeColors {
   dangerSoft: string;
   premium: string;
   premiumSoft: string;
-  premiumBorder: string;
   successSoft: string;
   successBorder: string;
   successText: string;
@@ -1238,65 +1242,6 @@ const CategoryTransition = ({ children }: { children: React.ReactNode }) => {
   return <Animated.View style={{ opacity }}>{children}</Animated.View>;
 };
 
-/** Reusable PremiumFeatureCard */
-const PremiumFeatureCard = ({
-  featureName,
-  benefits,
-  onUpgrade,
-  theme,
-}: {
-  featureName: string;
-  benefits: string[];
-  onUpgrade: () => void;
-  theme: ThemeColors;
-}) => (
-  <View
-    style={[
-      styles.card,
-      {
-        backgroundColor: theme.surface,
-        borderColor: theme.premiumBorder,
-        padding: 18,
-      },
-    ]}
-  >
-    <View style={styles.rowWrapGap8}>
-      <View style={[styles.badgePill, { backgroundColor: theme.premiumSoft }]}>
-        <Sparkles size={13} color={theme.premium} />
-        <Text style={[styles.badgePillText, { color: theme.premium }]}>Study Sakha Plus</Text>
-      </View>
-      <Text style={{ fontSize: 12, color: theme.textSecondary }}>
-        Core study rooms & doubts remain free
-      </Text>
-    </View>
-    <Text style={[styles.sectionTitle, { color: theme.textPrimary, marginTop: 10 }]}>
-      Unlock {featureName}
-    </Text>
-    <Text style={{ fontSize: 13, color: theme.textSecondary, marginTop: 4, lineHeight: 19 }}>
-      Upgrade to collaborate deeper with organized channels, threads, polls, and AI-powered study insights.
-    </Text>
-    <View style={{ marginTop: 12, gap: 8 }}>
-      {benefits.map((b, i) => (
-        <View key={i} style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 8 }}>
-          <CheckCircle2 size={16} color={theme.teal} style={{ marginTop: 2 }} />
-          <Text style={{ flex: 1, fontSize: 13, color: theme.textPrimary, lineHeight: 18 }}>
-            {b}
-          </Text>
-        </View>
-      ))}
-    </View>
-    <Pressable
-      onPress={onUpgrade}
-      style={({ pressed }) => [
-        styles.primaryBtn,
-        { backgroundColor: theme.primary, marginTop: 16, alignSelf: 'flex-start', opacity: pressed ? 0.85 : 1 },
-      ]}
-    >
-      <Text style={styles.primaryBtnText}>Preview Plus Experience Now</Text>
-    </Pressable>
-  </View>
-);
-
 /** Reusable ConfirmationModal */
 const ConfirmationModal = ({
   modal,
@@ -1423,9 +1368,9 @@ export default function StudySakhaGroupsRN() {
   const route = useRoute<AppRoute<'Groups'>>();
   const roomUser = store.state.user;
 
-  // Screen state
-  const [isPremium, setIsPremium] = useState(true);
-  const [activeScreen, setActiveScreen] = useState<'main' | 'detail' | 'notifications' | 'explore'>('main');
+  const [activeScreen, setActiveScreen] = useState<'main' | 'detail' | 'notifications' | 'explore' | 'dm'>('main');
+  const [communityTab, setCommunityTab] = useState<'groups' | 'friends' | 'requests'>('groups');
+  const [directChatFriend, setDirectChatFriend] = useState<StudyFriendRecord | null>(null);
   const theme = useMemo<ThemeColors>(() => ({
     canvas: tokens.colors.background,
     surface: tokens.colors.surface,
@@ -1449,7 +1394,6 @@ export default function StudySakhaGroupsRN() {
     dangerSoft: scheme === 'dark' ? 'rgba(255,107,112,0.14)' : 'rgba(255,59,48,0.12)',
     premium: appColors.purple,
     premiumSoft: scheme === 'dark' ? 'rgba(154,130,255,0.16)' : 'rgba(175,82,222,0.12)',
-    premiumBorder: appColors.purple,
     successSoft: scheme === 'dark' ? 'rgba(43,214,155,0.14)' : 'rgba(52,199,89,0.12)',
     successBorder: appColors.green,
     successText: appColors.green,
@@ -1598,6 +1542,7 @@ export default function StudySakhaGroupsRN() {
   const keyboardVisibleRef = useRef(false);
   const cameFromChatRef = useRef(false);
   const [threadMessage, setThreadMessage] = useState<ChatMessageItem | null>(null);
+  const [editingMessageId, setEditingMessageId] = useState<string | null>(null);
   const [isSendingMessage, setIsSendingMessage] = useState(false);
 
   // Goals State
@@ -1914,11 +1859,21 @@ export default function StudySakhaGroupsRN() {
         role: row.sender_role as ChatMessageItem['role'],
         time: isNaN(createdAt.getTime()) ? 'Just now' : timeStr,
         status: 'sent',
-        text: row.message,
+        text: row.deleted_at ? 'Message deleted' : row.message,
         attachment: row.attachment ?? undefined,
         poll: row.poll ? { ...row.poll, votedId: row.poll.votedId ?? null } : undefined,
         pinned: row.pinned,
-        reactions: [],
+        edited: Boolean(row.edited_at),
+        replyTo: row.reply_to_id
+          ? { id: row.reply_to_id, sender: 'Replied message', text: 'View original message' }
+          : undefined,
+        reactions: row.reactions
+          ? Object.entries(row.reactions).map(([emoji, userIds]) => ({
+              emoji,
+              count: Array.isArray(userIds) ? userIds.length : 0,
+              reacted: Array.isArray(userIds) ? userIds.includes(roomUser?.id ?? '') : false,
+            }))
+          : [],
         replies: 0,
       };
     },
@@ -2009,6 +1964,45 @@ export default function StudySakhaGroupsRN() {
       }
     );
 
+    channel.on(
+      'postgres_changes',
+      {
+        event: 'UPDATE',
+        schema: 'public',
+        table: 'study_group_messages',
+        filter: `group_id=eq.${selectedGroupId}`,
+      },
+      (payload) => {
+        if (!active) return;
+        const updatedRecord = payload.new as StudyGroupChatMessageRecord;
+        if (updatedRecord.channel_id !== activeChannel) return;
+        const mapped = mapRowToMessage(updatedRecord);
+        setMessagesByChannel((prev) => ({
+          ...prev,
+          [activeChannel]: mergeMessages(prev[activeChannel] || [], [mapped]),
+        }));
+      }
+    );
+
+    channel.on(
+      'postgres_changes',
+      {
+        event: 'DELETE',
+        schema: 'public',
+        table: 'study_group_messages',
+        filter: `group_id=eq.${selectedGroupId}`,
+      },
+      (payload) => {
+        if (!active) return;
+        const deletedId = (payload.old as Partial<StudyGroupChatMessageRecord>).id;
+        if (!deletedId) return;
+        setMessagesByChannel((prev) => ({
+          ...prev,
+          [activeChannel]: (prev[activeChannel] || []).filter((message) => message.id !== deletedId),
+        }));
+      }
+    );
+
     channel.subscribe();
 
     return () => {
@@ -2093,6 +2087,12 @@ export default function StudySakhaGroupsRN() {
         }
         if (threadMessage) {
           setThreadMessage(null);
+          return true;
+        }
+        if (activeScreen === 'dm') {
+          setActiveScreen('main');
+          setCommunityTab('friends');
+          setDirectChatFriend(null);
           return true;
         }
         if (activeScreen === 'detail' && detailTab !== 'chat' && cameFromChatRef.current) {
@@ -2890,6 +2890,28 @@ export default function StudySakhaGroupsRN() {
     const textToSend = rawText.trim() || (pendingAttachment ? `Shared ${pendingAttachment.name}` : '');
     if (!textToSend || isSendingMessage) return;
 
+    if (editingMessageId && !retryId) {
+      setIsSendingMessage(true);
+      try {
+        await updateStudyGroupMessage(editingMessageId, 'edit', textToSend);
+        setMessagesByChannel((prev) => ({
+          ...prev,
+          [activeChannel]: (prev[activeChannel] ?? []).map((message) =>
+            message.id === editingMessageId
+              ? { ...message, text: textToSend, edited: true }
+              : message
+          ),
+        }));
+        setChatInput('');
+        setEditingMessageId(null);
+      } catch (error) {
+        showToast(error instanceof Error ? error.message : 'Could not edit message.');
+      } finally {
+        setIsSendingMessage(false);
+      }
+      return;
+    }
+
     const senderName = roomUser?.name || 'Aspirant';
     const senderInitials = initialsForName(senderName);
     const senderRole = selectedGroup?.joined ? 'Member' : 'Member';
@@ -3123,6 +3145,7 @@ export default function StudySakhaGroupsRN() {
   };
 
   const toggleMessageReaction = (channelId: string, messageId: string, reactionIndex: number) => {
+    const emoji = messagesByChannel[channelId]?.find((message) => message.id === messageId)?.reactions[reactionIndex]?.emoji;
     setMessagesByChannel((prev) => ({
       ...prev,
       [channelId]: prev[channelId].map((message) =>
@@ -3142,6 +3165,11 @@ export default function StudySakhaGroupsRN() {
             }
       ),
     }));
+    if (emoji) {
+      void toggleStudyGroupMessageReaction(messageId, emoji).catch((error) => {
+        showToast(error instanceof Error ? error.message : 'Could not update reaction.');
+      });
+    }
   };
 
   const handleAiPrompt = (promptText?: string) => {
@@ -3399,7 +3427,64 @@ export default function StudySakhaGroupsRN() {
           </View>
         </View>
 
-        {!groupMembershipsLoaded ? (
+        <View
+          style={{
+            flexDirection: 'row',
+            borderRadius: 14,
+            borderWidth: 1,
+            borderColor: theme.border,
+            backgroundColor: theme.surfaceElevated,
+            padding: 4,
+            gap: 4,
+          }}
+        >
+          {([
+            { id: 'groups' as const, label: 'Groups' },
+            { id: 'friends' as const, label: 'Friends' },
+            { id: 'requests' as const, label: 'Requests' },
+          ]).map((tab) => {
+            const active = communityTab === tab.id;
+            return (
+              <Pressable
+                key={tab.id}
+                onPress={() => setCommunityTab(tab.id)}
+                accessibilityRole="tab"
+                accessibilityState={{ selected: active }}
+                style={{
+                  flex: 1,
+                  minHeight: 38,
+                  borderRadius: 10,
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  backgroundColor: active ? theme.surface : 'transparent',
+                  borderWidth: active ? 1 : 0,
+                  borderColor: active ? theme.border : 'transparent',
+                }}
+              >
+                <Text
+                  style={{
+                    color: active ? theme.textPrimary : theme.textSecondary,
+                    fontSize: 12,
+                    fontWeight: '700',
+                  }}
+                >
+                  {tab.label}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </View>
+
+        {communityTab === 'friends' || communityTab === 'requests' ? (
+          <FriendsCommunity
+            tab={communityTab}
+            onOpenChat={(friend) => {
+              setDirectChatFriend(friend);
+              setActiveScreen('dm');
+            }}
+            onToast={(message) => showToast(message)}
+          />
+        ) : !groupMembershipsLoaded ? (
           <View style={{ padding: 28, alignItems: 'center', gap: 10 }}>
             <ActivityIndicator color={theme.primary} />
             <Text style={{ color: theme.textSecondary }}>Loading your groups…</Text>
@@ -3500,7 +3585,7 @@ export default function StudySakhaGroupsRN() {
   const renderGroupDetail = () => {
     const tabs = [
       { id: 'live', label: 'Live Study', icon: Timer, badge: liveMemberCount },
-      { id: 'chat', label: 'Chat', icon: MessageCircle, premium: !isPremium },
+      { id: 'chat', label: 'Chat', icon: MessageCircle },
       { id: 'goals', label: 'Goals', icon: Target },
       { id: 'learn', label: 'Learn Together', icon: BookOpen },
       { id: 'events', label: 'Events', icon: Calendar },
@@ -3653,7 +3738,6 @@ export default function StudySakhaGroupsRN() {
                     <Text style={{ fontSize: 10, fontWeight: '700', color: t.id === 'chat' ? theme.primary : theme.successText }}>{badgeCount}</Text>
                   </View>
                 ) : null}
-                {t.premium && <Lock size={11} color={theme.premium} />}
               </Pressable>
             );
           })}
@@ -3918,28 +4002,8 @@ export default function StudySakhaGroupsRN() {
     );
   };
 
-  /** TAB 3: GROUP CHAT (PREMIUM FEATURE) */
+  /** TAB 3: GROUP CHAT */
   const renderChatTab = () => {
-    if (!isPremium) {
-      return (
-        <View style={{ gap: 12, padding: 16 }}>
-          <PremiumFeatureCard
-            featureName="Structured Group Chat"
-            benefits={[
-              'Dedicated exam channels (#general-chat, #announcements, #motivation)',
-              'Replies, quick study polls, pinned mentor notes, and PDF/image sharing',
-              'Free users retain full access to Doubt Board, Live Study Rooms, PYQs, and Safety Reporting',
-            ]}
-            onUpgrade={() => {
-              setIsPremium(true);
-              showToast('Switched to Study Sakha Plus preview!');
-            }}
-            theme={theme}
-          />
-        </View>
-      );
-    }
-
     const channelMsgs = messagesByChannel[activeChannel] || [];
     const currentChan = CHAT_CHANNELS.find((c) => c.id === activeChannel) || CHAT_CHANNELS[0];
     const totalUnreadOther = Object.entries(unreadByChannel)
@@ -3991,7 +4055,14 @@ export default function StudySakhaGroupsRN() {
           sending={isSendingMessage}
           keyboardVisible={keyboardVisible}
           replyingTo={threadMessage}
-          onClearReply={() => setThreadMessage(null)}
+          editingMessage={editingMessageId
+            ? (messagesByChannel[activeChannel] ?? []).find((message) => message.id === editingMessageId) ?? null
+            : null}
+          onClearReply={() => {
+            setThreadMessage(null);
+            setEditingMessageId(null);
+            setChatInput('');
+          }}
           pendingAttachment={pendingAttachment}
           onPickImage={() => { void handlePickImage(); }}
           onPickDocument={() => { void handlePickDocument(); }}
@@ -4020,6 +4091,39 @@ export default function StudySakhaGroupsRN() {
           onCopy={handleCopyMessage}
           onSaveAttachment={handleSaveAttachmentToResources}
           onReport={() => showToast('Message reported to Group Moderators.')}
+          onEdit={(msg) => {
+            setEditingMessageId(msg.id);
+            setChatInput(msg.text);
+            setThreadMessage(null);
+          }}
+          onPin={(msg) => {
+            void updateStudyGroupMessage(msg.id, 'pin')
+              .then(() => {
+                setMessagesByChannel((prev) => ({
+                  ...prev,
+                  [activeChannel]: (prev[activeChannel] ?? []).map((message) =>
+                    message.id === msg.id ? { ...message, pinned: !message.pinned } : message
+                  ),
+                }));
+                showToast(msg.pinned ? 'Message unpinned.' : 'Message pinned.');
+              })
+              .catch((error) => showToast(error instanceof Error ? error.message : 'Could not update pin.'));
+          }}
+          onDelete={(msg) => {
+            void updateStudyGroupMessage(msg.id, 'delete')
+              .then(() => {
+                setMessagesByChannel((prev) => ({
+                  ...prev,
+                  [activeChannel]: (prev[activeChannel] ?? []).map((message) =>
+                    message.id === msg.id
+                      ? { ...message, text: 'Message deleted', attachment: undefined, reactions: [] }
+                      : message
+                  ),
+                }));
+                showToast('Message deleted.');
+              })
+              .catch((error) => showToast(error instanceof Error ? error.message : 'Could not delete message.'));
+          }}
         />
       </KeyboardAvoidingView>
     );
@@ -5340,13 +5444,23 @@ export default function StudySakhaGroupsRN() {
   // 8. ROOT RENDER & MODALS
   // --------------------------------------------------------------------------
   return (
-    <Shell active="Groups" title="" scroll={false} contentPadding={0} hideChrome={activeScreen === 'detail'}>
+    <Shell active="Groups" title="" scroll={false} contentPadding={0} hideChrome={activeScreen === 'detail' || activeScreen === 'dm'}>
       <SSDSSurface variant="flat" style={{ flex: 1, backgroundColor: tokens.colors.background }}>
         <KeyboardAvoidingView
           behavior={activeScreen === 'detail' ? undefined : Platform.OS === 'ios' ? 'padding' : undefined}
           style={{ flex: 1 }}
         >
-          {openingDirectHall && !activeRoom ? (
+          {activeScreen === 'dm' && directChatFriend ? (
+            <DirectChatView
+              friend={directChatFriend}
+              onBack={() => {
+                setDirectChatFriend(null);
+                setCommunityTab('friends');
+                setActiveScreen('main');
+              }}
+              onToast={(message) => showToast(message)}
+            />
+          ) : openingDirectHall && !activeRoom ? (
             <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', gap: 12, padding: 24 }}>
               <ActivityIndicator size="small" color={theme.primary} />
               <SSDSText variant="CardTitle" style={{ fontSize: 14, fontWeight: '700', color: theme.textPrimary }}>Opening Group Hall…</SSDSText>

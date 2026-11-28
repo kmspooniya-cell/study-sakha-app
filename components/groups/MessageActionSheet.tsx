@@ -1,6 +1,6 @@
 import React from 'react';
 import { Pressable, Text, View } from 'react-native';
-import { Bookmark, Copy, Flag, Reply } from 'lucide-react-native';
+import { Bookmark, Copy, Flag, Pencil, Pin, Reply, Trash2 } from 'lucide-react-native';
 import { BottomSheet } from '../BottomSheet';
 import { useTheme } from '../../lib/theme';
 import type { ChatMessageItem } from './types';
@@ -15,6 +15,9 @@ export interface MessageActionSheetProps {
   onCopy: (msg: ChatMessageItem) => void;
   onSaveAttachment: (msg: ChatMessageItem) => void;
   onReport: (msg: ChatMessageItem) => void;
+  onEdit?: (msg: ChatMessageItem) => void;
+  onPin?: (msg: ChatMessageItem) => void;
+  onDelete?: (msg: ChatMessageItem) => void;
 }
 
 export const MessageActionSheet = React.memo(function MessageActionSheet({
@@ -25,6 +28,9 @@ export const MessageActionSheet = React.memo(function MessageActionSheet({
   onCopy,
   onSaveAttachment,
   onReport,
+  onEdit,
+  onPin,
+  onDelete,
 }: MessageActionSheetProps) {
   const { colors, scheme, f } = useTheme();
   const isMine = Boolean(message?.sender.endsWith(' (You)'));
@@ -134,6 +140,81 @@ export const MessageActionSheet = React.memo(function MessageActionSheet({
                 Copy text
               </Text>
             </Pressable>
+
+            {onPin && (
+              <Pressable
+                onPress={() => {
+                  onPin(message);
+                  onClose();
+                }}
+                accessibilityRole="button"
+                accessibilityLabel={message.pinned ? 'Unpin message' : 'Pin message'}
+                style={({ pressed }) => ({
+                  minHeight: 48,
+                  paddingHorizontal: 12,
+                  borderRadius: 12,
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  gap: 12,
+                  backgroundColor: pressed ? colors.surfaceAlt : 'transparent',
+                })}
+              >
+                <Pin size={20} color={colors.textPrimary} />
+                <Text style={{ fontSize: f(14.5), fontWeight: '600', color: colors.textPrimary }}>
+                  {message.pinned ? 'Unpin message' : 'Pin message'}
+                </Text>
+              </Pressable>
+            )}
+
+            {isMine && onEdit && (
+              <Pressable
+                onPress={() => {
+                  onEdit(message);
+                  onClose();
+                }}
+                accessibilityRole="button"
+                accessibilityLabel="Edit message"
+                style={({ pressed }) => ({
+                  minHeight: 48,
+                  paddingHorizontal: 12,
+                  borderRadius: 12,
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  gap: 12,
+                  backgroundColor: pressed ? colors.surfaceAlt : 'transparent',
+                })}
+              >
+                <Pencil size={20} color={colors.textPrimary} />
+                <Text style={{ fontSize: f(14.5), fontWeight: '600', color: colors.textPrimary }}>
+                  Edit message
+                </Text>
+              </Pressable>
+            )}
+
+            {isMine && onDelete && (
+              <Pressable
+                onPress={() => {
+                  onDelete(message);
+                  onClose();
+                }}
+                accessibilityRole="button"
+                accessibilityLabel="Delete message"
+                style={({ pressed }) => ({
+                  minHeight: 48,
+                  paddingHorizontal: 12,
+                  borderRadius: 12,
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  gap: 12,
+                  backgroundColor: pressed ? colors.surfaceAlt : 'transparent',
+                })}
+              >
+                <Trash2 size={20} color={colors.danger} />
+                <Text style={{ fontSize: f(14.5), fontWeight: '600', color: colors.danger }}>
+                  Delete message
+                </Text>
+              </Pressable>
+            )}
 
             {message.attachment && (
               <Pressable

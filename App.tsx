@@ -1,5 +1,5 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { createNavigationContainerRef, DarkTheme, DefaultTheme, NavigationContainer } from '@react-navigation/native';
+import { createNavigationContainerRef, DarkTheme, DefaultTheme, getStateFromPath, NavigationContainer } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { NavigationBar } from 'expo-navigation-bar';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -26,7 +26,7 @@ import type {
   AppStackParamList,
   RootStackParamList,
 } from './lib/navigation';
-import { getNotificationNavigationRoute } from './lib/navigation';
+import { getNotificationNavigationRoute, normalizeFocusLockPath } from './lib/navigation';
 import { peekPendingNativeAlarm, subscribeToNativeAlarm } from './src/modules/alarm/alarmNative';
 import LibraryScreen, {
   LibraryBooksScreen,
@@ -90,6 +90,7 @@ const navigationRef = createNavigationContainerRef<RootStackParamList>();
 
 const linking: AppLinkingOptions = {
   prefixes: getDeepLinkPrefixes(),
+  getStateFromPath: (path, options) => getStateFromPath(normalizeFocusLockPath(path), options),
   config: {
     screens: {
       SignIn: 'sign-in',
@@ -458,8 +459,8 @@ function Navigation() {
   return (
     <View style={{ flex: 1 }}>
       {state.user && (authStatus === 'network_unavailable' || authStatus === 'profile_fetch_failed') ? (
-        <View style={{ minHeight: 30, paddingHorizontal: 14, paddingVertical: 6, backgroundColor: scheme === 'dark' ? '#3A2E12' : '#FFF4D6' }}>
-          <Text style={{ color: scheme === 'dark' ? '#FCD34D' : '#7C4A03', fontSize: 12, textAlign: 'center' }}>
+        <View style={{ minHeight: 30, paddingHorizontal: 14, paddingVertical: 6, backgroundColor: colors.warningBackground }}>
+          <Text style={{ color: colors.warning, fontSize: 12, textAlign: 'center' }}>
             {authStatus === 'network_unavailable' ? 'You are offline. Your account is safe; reconnecting will resume sync.' : 'Some account details are temporarily unavailable. Your session remains active.'}
           </Text>
         </View>

@@ -15,6 +15,16 @@ const mockRequestEmergencyAccess = jest.fn<(...args: unknown[]) => Promise<unkno
 
 jest.mock('lucide-react-native', () => new Proxy({}, { get: () => () => null }));
 
+jest.mock('@react-navigation/native', () => {
+  const React = require('react');
+  const navigation = { setParams: jest.fn() };
+  return {
+    useFocusEffect: (callback: () => void | (() => void)) => React.useEffect(callback, [callback]),
+    useNavigation: () => navigation,
+    useRoute: () => ({ params: {} }),
+  };
+});
+
 jest.mock('expo-notifications', () => ({
   scheduleNotificationAsync: jest.fn(async () => 'notif-1'),
 }));
@@ -182,7 +192,9 @@ describe('Focus Lock Real Blocking, Usage Limits & Profiles Cleanup', () => {
     expect(serviceKt).toContain('FocusLockUsageLimits.isPackageUnderEmergencyPass');
     expect(serviceKt).toContain('reason = "usage_limit"');
     expect(serviceKt).toContain('recheckForegroundOnEmergencyExpiry');
-    expect(serviceKt).toContain('BlockingActivity launch result: SUCCESS');
+    expect(serviceKt).toContain('evaluatePackage(pkg, isTimerTick = true, forceUsageRefresh = false)');
+    expect(serviceKt).toContain('BlockingActivity visibility was not acknowledged');
+    expect(serviceKt).toContain('acknowledgeBlockingActivityVisible');
 
     expect(activityKt).toContain('DAILY LIMIT EXCEEDED');
     expect(activityKt).toContain('isPackageBlockedBySession');

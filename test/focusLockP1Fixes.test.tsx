@@ -21,6 +21,16 @@ let capturedOnAndroidBack: (() => boolean) | undefined;
 
 jest.mock('lucide-react-native', () => new Proxy({}, { get: () => () => null }));
 
+jest.mock('@react-navigation/native', () => {
+  const React = require('react');
+  const navigation = { setParams: jest.fn() };
+  return {
+    useFocusEffect: (callback: () => void | (() => void)) => React.useEffect(callback, [callback]),
+    useNavigation: () => navigation,
+    useRoute: () => ({ params: {} }),
+  };
+});
+
 jest.mock('expo-secure-store', () => ({
   WHEN_UNLOCKED_THIS_DEVICE_ONLY: 'WHEN_UNLOCKED_THIS_DEVICE_ONLY',
   getItemAsync: jest.fn(async () => null),

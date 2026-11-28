@@ -177,6 +177,13 @@ const mockState: any = {
   },
 };
 
+const mockBadges = [
+  { id: 'b1', name: 'Early Riser', icon: 'sunny-outline', desc: 'Studied before 7 AM for 5 days', earned: true },
+  { id: 'b2', name: 'Mock Warrior', icon: 'ribbon-outline', desc: 'Completed 10 full mocks', earned: true },
+  { id: 'b3', name: 'PYQ Slayer', icon: 'library-outline', desc: 'Solved 500 previous year questions', earned: true },
+  { id: 'b4', name: 'Consistency', icon: 'flame-outline', desc: 'Maintain a 30-day streak', earned: false },
+];
+
 jest.mock('../lib/store', () => ({
   dayKey: () => '2026-11-28',
   getDisplayName: (user: any) => user?.name ?? user?.email ?? 'Learner',
@@ -187,7 +194,7 @@ jest.mock('../lib/store', () => ({
     deleteManagedContent: mockDeleteManagedContent,
     saveProfile: mockSaveProfile,
     signOut: mockSignOut,
-    badges: [],
+    badges: mockBadges,
     todayMinutes: 36,
     streak: 5,
   }),
@@ -312,6 +319,69 @@ describe('Phase 6 Batch 4 Screen Migrations', () => {
     fireEvent.press(screen.getByText('Overview'));
     expect(flattenStyle(screen.getByTestId('profile-tab-panel-overview').props.style).display).toBeUndefined();
     expect(flattenStyle(screen.getByTestId('profile-tab-panel-account', { includeHiddenElements: true }).props.style).display).toBe('none');
+  });
+
+  it('ProfileScreen renders SSDS banner, completion card, badges without emoji, and switches exam focus', async () => {
+    const screen = render(
+      <Providers>
+        <ProfileScreen />
+      </Providers>,
+    );
+
+    expect(screen.getByTestId('profile-hero-banner')).toBeTruthy();
+    expect(screen.getByText('Riya Verma')).toBeTruthy();
+    expect(screen.getByText('riya@example.in')).toBeTruthy();
+    expect(screen.getByText('5 days')).toBeTruthy();
+    expect(screen.getByText('36 min')).toBeTruthy();
+    expect(screen.getByText('3 / 4')).toBeTruthy();
+
+    expect(screen.getByTestId('profile-completion-card')).toBeTruthy();
+    expect(screen.getByText('Profile 50% complete')).toBeTruthy();
+    expect(screen.getByText('Add city, phone, birthday for localized exam alerts')).toBeTruthy();
+
+    expect(screen.getByText('Your Badges')).toBeTruthy();
+    expect(screen.getByText('Early Riser')).toBeTruthy();
+    expect(screen.getByText('Mock Warrior')).toBeTruthy();
+    expect(screen.getByText('Consistency')).toBeTruthy();
+    expect(screen.queryByText('🔥')).toBeNull();
+    expect(screen.queryByText('⚡')).toBeNull();
+    expect(screen.queryByText('🎯')).toBeNull();
+
+    // Open Badges sheet via View all
+    fireEvent.press(screen.getByText('View all'));
+    expect(screen.getByText('Badges & Milestones')).toBeTruthy();
+    fireEvent.press(screen.getByLabelText('Close badges sheet'));
+
+    // Switch exam focus to RAS
+    fireEvent.press(screen.getByLabelText('Focus: UPSC. Tap to switch exam'));
+    expect(screen.getByText('Switch Exam Focus')).toBeTruthy();
+    fireEvent.press(screen.getByLabelText('RAS: Rajasthan Admin Services'));
+
+    await waitFor(() => {
+      expect(mockSaveProfile).toHaveBeenCalledWith({
+        examFocus: 'RAS',
+        exam: 'ras',
+      });
+    });
+  });
+
+  it('ProfileScreen toggles dark mode and navigates from Statistics and Account tabs', () => {
+    const screen = render(
+      <Providers>
+        <ProfileScreen />
+      </Providers>,
+    );
+
+    fireEvent.press(screen.getByText('Statistics'));
+    fireEvent.press(screen.getByText('Open Full Statistics'));
+    expect(mockNavigate).toHaveBeenCalledWith('Statistics');
+
+    fireEvent.press(screen.getByText('Account'));
+    fireEvent.press(screen.getByLabelText('Dark Appearance'));
+    expect(mockDispatch).toHaveBeenCalledWith({
+      type: 'settings',
+      patch: { themeMode: 'dark' },
+    });
   });
 
   it('AdminScreen allows admin users to manage learners, approvals, announcements, and feedback', async () => {

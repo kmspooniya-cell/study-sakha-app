@@ -101,9 +101,13 @@ export function clampStepsTarget(value: number): number {
   return Math.max(10, Math.min(100, Math.round(value)));
 }
 
+export const DEFAULT_PHOTO_SIMILARITY_THRESHOLD = 50;
+export const MIN_PHOTO_SIMILARITY_THRESHOLD = 35;
+export const MAX_PHOTO_SIMILARITY_THRESHOLD = 95;
+
 export function clampPhotoThreshold(value: number): number {
-  if (!Number.isFinite(value)) return 80;
-  return Math.max(60, Math.min(95, Math.round(value)));
+  if (!Number.isFinite(value)) return DEFAULT_PHOTO_SIMILARITY_THRESHOLD;
+  return Math.max(MIN_PHOTO_SIMILARITY_THRESHOLD, Math.min(MAX_PHOTO_SIMILARITY_THRESHOLD, Math.round(value)));
 }
 
 export function defaultShakeTargetForDifficulty(difficulty: MissionDifficulty): number {

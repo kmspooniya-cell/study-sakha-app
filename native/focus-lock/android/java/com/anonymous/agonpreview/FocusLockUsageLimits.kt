@@ -4,6 +4,7 @@ import android.app.AppOpsManager
 import android.app.usage.UsageEvents
 import android.app.usage.UsageStatsManager
 import android.content.Context
+import android.util.Log
 import android.os.Build
 import android.os.SystemClock
 import org.json.JSONArray
@@ -71,6 +72,20 @@ object FocusLockUsageLimits {
   @Volatile private var cachedQueryDate: String? = null
   @Volatile private var cachedQueryResult: Map<String, Long> = emptyMap()
   private const val QUERY_CACHE_TTL_MS = 1000L
+  private const val TAG = "StudySakhaFocusLock"
+
+  fun getCachedPackageUsedMsToday(
+    context: Context,
+    packageId: String,
+    nowMs: Long = System.currentTimeMillis(),
+  ): Long {
+    val today = todayDateKey(nowMs)
+    if (cachedQueryDate == today) return cachedQueryResult[packageId] ?: 0L
+    val prefs = context.getSharedPreferences(FocusLockModule.PREFS, Context.MODE_PRIVATE)
+    if (prefs.getString(USAGE_DATE_KEY, null) != today) return 0L
+    val raw = prefs.getString(USAGE_CACHE_KEY, null) ?: return 0L
+    return runCatching { JSONObject(raw).optLong(packageId, 0L).coerceAtLeast(0L) }.getOrDefault(0L)
+  }
 
   /**
    * Computes accurate today's foreground usage in milliseconds per package using
@@ -165,6 +180,8 @@ object FocusLockUsageLimits {
           totals[pkg] = (totals[pkg] ?: 0L) + (nowMs - started)
         }
       }
+    }.onFailure {
+      Log.w(TAG, "usage_events_scan_failed; cached totals retained")
     }
 
     // Merge with cached today totals using max() so usage never goes backward within the same day.

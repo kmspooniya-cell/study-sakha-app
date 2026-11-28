@@ -1,5 +1,26 @@
 # Next Task — Study Sakha
 
+## Gemini source parity audit — completed 2026-11-28
+- **Completed:** Created `docs/GEMINI_SOURCE_PARITY_AUDIT.md` with source inventory, 40-row parity matrix, workflow/database/test coverage, percentages and prioritized follow-up backlog.
+- **Constraints observed:** Audit only; no application, test, migration or Production changes. Tests were not run for this static audit; prior test results are identified as historical in the report.
+- **Exact next action:** Review the report and select an explicitly authorized backlog item. For Production authorization claims, first obtain read-only schema/history access and verify deployed `202611280003`/`202611280004`; do not run migration repair automatically.
+
+## Gemini Groups, Friends & Direct Chat follow-up — 2026-11-28
+- **Completed:** Added the additive Friends/Requests community tabs inside the existing Groups route, real Supabase relationship/privacy/block services, Direct Chat, Realtime send/load, and server-authorized group/direct message edit/delete/pin/reaction contracts.
+- **Completed:** Removed the unauthorized Group Chat Premium promotion and client-side chat presentation gate; backend entitlement checks and unrelated Friends/Direct Chat functionality remain unchanged.
+- **Deployment status:** User confirms `202611280002_study_friends_and_direct_chat.sql` was manually deployed to Production. Do not redeploy. Actual schema comparison is pending read-only access.
+- **Remaining:** Verify RLS/RPCs and Realtime with two authenticated Supabase accounts, complete direct-message attachment storage/preview UX, wire direct-message reaction/edit/delete/pin UI end-to-end, and run Android visual/keyboard/back verification.
+- **Exact next action:** Obtain schema/history output from an authorized Production read-only principal (the linked CLI still receives HTTP 403 after the user reported granting access), complete the comparison in `docs/SUPABASE_MIGRATION_RECONCILIATION_AUDIT.md`, then run two-client and Android checks. Do not apply or repair migrations automatically.
+
+## Alarm Module SSDS UI Migration — host complete
+- **Completed:** Applied SSDS typography, icons, semantic theme colors, shared cards/actions/inputs to the existing Alarm views and Heavy Sleeper mission presentation. Updated UI assertions and created `docs/SSDS_ALARM_MODULE_MIGRATION_REPORT.md`. Focused Alarm tests (6 suites / 55 tests), SSDS tests (5 suites / 11 tests), SSDS package TypeScript, web export, and `git diff --check` passed.
+- **Remaining:** Capture the visual matrix (Light/Dark/System, custom accent, narrow Android, Hindi/long labels, keyboard, overlays, disabled/error/empty/multiple states) and verify Alarm scheduling, camera/sensor missions, and native lifecycle on Android. Also investigate the 7 full-suite failures and workspace TypeScript diagnostics when separately in scope.
+- **Exact next action:** After an Android build/device is available, run the Alarm screens through that visual/runtime matrix; do not claim pixel fidelity or native verification before capturing the results.
+
+## Profile Screen SSDS Migration & Banner Redesign — host complete
+- **Completed:** Migrated `screens/ProfileScreen.tsx` completely to SSDS (`lib/ssds.ts`, `useSSDSTheme()`) with the redesigned Blue–Teal–Amber banner, `SSDSSegmentedControl` tabs, `SSDSProgressBar` completion card, emoji-free Lucide badge icons, `SSDSTextInput`/`SSDSSwitch`/`SSDSCard`/`SSDSSurface`/`SSDSToast`, and regression tests in `test/ssdsBatch4Screens.test.tsx`. Report: `docs/SSDS_PROFILE_SCREEN_MIGRATION_REPORT.md`.
+- **Exact next action:** Visually verify `ProfileScreen` (banner, completion card, Overview/Statistics/Account tabs, badges, and bottom sheets) in Light and Dark modes, custom accent, and Hindi/English text on a physical Android build.
+
 ## SettingsScreen SSDS Icon Migration — host complete
 - **Completed:** Audited `screens/SettingsScreen.tsx` and replaced all emoji, text-symbol, and legacy `Ionicons` icons with `SSDSIcon` (`lucide-react-native`, `strokeWidth: 1.75`) and consistent bordered icon containers (`catIconBox`, `navIconBox`) while preserving the Blue–Teal–Amber palette, light/dark themes, labels, navigation, callbacks, and persistence. Verified 0 errors/warnings in ESLint, 0 errors in scoped `tsc`, and 4/4 Jest suites (22/22 tests) on host.
 - **Exact next action:** Visually verify `SettingsScreen` (home grid, quick controls, category rows, detail screens, search, and modals) in Light and Dark themes on a physical Android build and Web Preview.
@@ -45,9 +66,13 @@
 
 ## Notification Centre follow-up — 2026-11-27
 - Host implementation, unit/component/navigation/mocked-Supabase tests, Expo lint, TypeScript, and web export are complete.
-- Exact next actions:
-  1. Push `supabase/migrations/202611270002_notification_centre_backend.sql` to the linked Supabase project and verify RLS + RPCs (`mark_notifications_read`, `archive_notifications`, `upsert_push_token`).
-  2. Build an Android development/release APK via EAS and verify on a physical Android device: immersive safe areas, Android hardware/gesture back priority, swipe gestures, Quiet Hours, channel creation, and foreground/background/terminated push tap routing.
+- User confirms `supabase/migrations/202611270002_notification_centre_backend.sql` was manually deployed to Production. Do not redeploy; actual schema/RLS/RPC/publication comparison remains blocked by missing read-only catalog access.
+- Exact next action: finish the read-only schema comparison in `docs/SUPABASE_MIGRATION_RECONCILIATION_AUDIT.md`, then separately verify RLS/RPC behavior and complete Android push/device testing.
+
+## Supabase Migration Deployment Audit — 2026-11-28
+- **Confirmed by user:** `202611270002_notification_centre_backend.sql` and `202611280002_study_friends_and_direct_chat.sql` were manually deployed; `202611260002_study_group_chat_messages.sql` is recorded in migration history. Do not execute or redeploy these migrations.
+- **Blocked:** Supabase read-only SQL and migration-history endpoints continue to return HTTP 403 for the linked CLI principal, including after the user reported granting read-only access. No complete actual-schema comparison or exact reconciliation command set can be produced yet.
+- **Exact next action:** Have an authorized Production operator provide catalog and migration-history output through an approved secure channel, compare every expected object in `docs/SUPABASE_MIGRATION_RECONCILIATION_AUDIT.md`, and only then prepare exact commands for explicit user review. Audit `202611280003` and `202611280004` independently; do not run migration repair automatically or modify Production.
 
 ## Focus Lock Screen UI Cleanup follow-up — 2026-11-27
 - Host cleanup and regression tests (`test/focusLockCleanup.test.tsx`, `expo lint`, `tsc` 0 errors in Focus Lock files) are complete.
@@ -163,3 +188,30 @@ Retry `npx eas-cli@latest build --platform android --profile preview --non-inter
 - **Still failing:** repository TypeScript has existing diagnostics; full Jest has 7 failing suites / 8 tests; StudyPlannerScreen has 24 baseline lint errors / 14 warnings; FocusCenterScreen has one baseline warning. Dashboard pre-existing worktree diff lacks several homepage indicators listed in requirements. Android not verified.
 - **Exact next action:** Review the pre-existing Dashboard feature removals and the 7 failing Jest suites; resolve or classify them before considering Batch 6A fully accepted. Do not begin Batch 6B in this follow-up.
 - **Batch 6B status:** presentation migration is complete and documented in `docs/SSDS_PHASE_6_BATCH_6B_REPORT.md`; remaining work is limited to the documented baseline Jest/TypeScript/lint diagnostics and Android runtime verification.
+
+## Focus Completion SSDS migration — complete
+- **Completed:** Migrated the mounted Focus Completion screen and inline states/dialogs to SSDS without changing session lifecycle, crediting, persistence, or navigation sources. Report: `docs/SSDS_FOCUS_COMPLETION_MIGRATION_REPORT.md`.
+- **Verified:** Focus Completion screen suite (1 suite / 11 tests), changed-file ESLint, SSDS package TypeScript, and `git diff --check` pass. Full Jest remains 7 failed suites / 13 failed tests; workspace TypeScript has 158 diagnostics. Android screenshots/runtime are not verified.
+- **Exact next action:** Verify light/dark/system/custom-accent and narrow/large-text layouts on Android hardware, then resolve or classify the existing Jest/TypeScript baseline before release sign-off.
+
+## Chat Security Hardening P0 — 2026-11-28
+- **Completed:** Forward-only P0 migration; RPC-only Direct/Group sends/mutations/reactions/reports; private relationship helpers; atomic conversation creation; server entitlement from `profiles.plan` + `premium_expires_at`; removed unsafe Groups Premium default.
+- **Verified host:** 3 social/security suites / 7 tests; 4 existing Groups suites; changed-file ESLint 0 errors; Expo lint 0 errors; web export and diff check pass.
+- **Remaining:** Deployment approval, live two-account RLS/Realtime/Premium tests, private attachment storage, typing/presence, remaining prototype workflows, and Android verification.
+- **Exact next action:** Do not deploy until approved. In the approved environment, apply `202611280003` and run two-account security/RLS/Realtime smoke tests before P1 attachment/presence work.
+
+## Chat Security Review Remediation — 2026-11-28
+- **Completed:** Added forward-only `202611280004_chat_security_review_remediation.sql` for narrow helper execution, notification conflict deduplication, trusted Group sender metadata, and dual-participant Direct entitlement.
+- **Verified host:** 4 security/social suites / 12 tests and 4 Groups suites / 23 tests pass; ESLint, web export, and diff check pass.
+- **Remaining:** Live PostgreSQL/Supabase execution, RLS/Realtime authorization with two accounts, notification failure testing, and Android verification.
+- **Exact next action:** Await deployment approval; apply `202611280002`, `202611280003`, and `202611280004` in chronological order to staging, then execute the staged security smoke tests.
+
+## Focus Lock Android repair — 2026-11-28
+- **Host work completed:** Focus Lock start/state/reconciliation, service/permission truth, blocking visibility acknowledgement, background UsageEvents processing, Settings/Focus Centre status/count, deep-link compatibility, and focused regression tests. Report: `docs/FOCUS_LOCK_ANDROID_IMPLEMENTATION_REPORT.md`.
+- **Verified:** Focus Lock targeted Jest 7/7 suites (41/41 tests), application-source ESLint (0 errors, 1 existing import warning), public Expo config, isolated Expo prebuild, generated Focus Lock source/template equality, and `git diff --check`.
+- **Remaining:** Native preferences are not user-scoped; full lint and full Jest terminate with exit 143; workspace generated Android tree remains stale and was not overwritten; no Kotlin compile, APK, Actions artifact, emulator, or physical-device validation.
+- **Exact next action:** Isolate the intended Focus Lock changes from the unrelated dirty worktree, then design and test a safe user-owned native preference migration (including service/alarm/boot/account-switch behavior) on an Android-SDK-equipped build environment before any production workflow dispatch.
+
+## Unified Focus Centre follow-up — 2026-11-28
+- **Current state:** The shared Focus Centre coordinator and compact setup controls are in the dirty worktree. Focus Lock start controls were removed from the mounted home view, but the legacy internal timer/active-session implementation has not yet been deleted wholesale.
+- **Exact next action:** Remove the remaining Focus Lock session state/handlers/`active_session` renderer, add deterministic mocked native Focus Centre tests (start once, failure→timer-only, pause/break, completion dedupe), then rerun TypeScript, focused Jest, full Jest, Expo prebuild, and Android Kotlin compilation in an Android SDK/CI environment.

@@ -79,7 +79,7 @@ export type AppStackParamList = {
     message: string;
     groupSyncWarning?: string;
   };
-  FocusLock: OptionalScreenParams;
+  FocusLock: (HeaderParams & { emergencyPkg?: string }) | undefined;
   Profile: OptionalScreenParams;
   Settings: (HeaderParams & { openDetail?: string }) | undefined;
   AppGuide: OptionalScreenParams;
@@ -114,6 +114,10 @@ export type AuthNavigation = NativeStackNavigationProp<RootStackParamList>;
 export type AppRoute<RouteName extends keyof AppStackParamList> = RouteProp<AppStackParamList, RouteName>;
 export type AppHeaderRoute = RouteProp<AppStackParamList, keyof AppStackParamList>;
 export type AppLinkingOptions = LinkingOptions<RootStackParamList>;
+
+export function normalizeFocusLockPath(path: string): string {
+  return path.replace(/^focus-lock(?=$|[/?#])/, 'focus/lock');
+}
 
 const APP_BACK_TARGETS: Partial<Record<AppStackRouteName, AppStackRouteName>> = {
   LibraryNotes: 'Library',

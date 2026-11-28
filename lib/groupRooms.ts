@@ -575,6 +575,10 @@ export type StudyGroupChatMessageRecord = {
     options: { id: string; label: string; votes: number }[];
   } | null;
   pinned: boolean;
+  reply_to_id?: string | null;
+  edited_at?: string | null;
+  deleted_at?: string | null;
+  reactions?: Record<string, string[]>;
   created_at: string;
 };
 
@@ -587,7 +591,7 @@ export async function getStudyGroupMessages(
   assertSupabaseConfigured();
   let query = supabase
     .from('study_group_messages')
-    .select('id, group_id, channel_id, user_id, sender_name, sender_initials, sender_role, message, attachment, poll, pinned, created_at')
+    .select('id, group_id, channel_id, user_id, sender_name, sender_initials, sender_role, message, attachment, poll, pinned, reply_to_id, edited_at, deleted_at, reactions, created_at')
     .eq('group_id', groupId)
     .eq('channel_id', channelId);
 
@@ -612,6 +616,7 @@ export async function sendStudyGroupMessage({
   senderRole = 'Member',
   attachment,
   poll,
+  replyToId,
 }: {
   groupId: string;
   channelId?: string;
@@ -619,6 +624,7 @@ export async function sendStudyGroupMessage({
   senderName: string;
   senderInitials: string;
   senderRole?: string;
+  replyToId?: string | null;
   attachment?: { name: string; size: string; pages?: number } | null;
   poll?: {
     question: string;
@@ -630,21 +636,51 @@ export async function sendStudyGroupMessage({
   const trimmed = message.trim();
   if (!trimmed) throw new Error('Message cannot be empty.');
 
+  const { data: messageId, error: sendError } = await supabase.rpc('send_study_group_message', {
+    group_id: groupId,
+    channel_id: channelId,
+    message: trimmed,
+    sender_name: senderName,
+    sender_initials: senderInitials,
+    sender_role: senderRole,
+    attachment: attachment ?? null,
+    poll: poll ?? null,
+    reply_to_id: replyToId ?? null,
+  });
+  if (sendError) throw new Error(`Could not send group message: ${sendError.message}`);
+  if (typeof messageId !== 'string') throw new Error('Could not send group message.');
+
   const { data, error } = await supabase
     .from('study_group_messages')
-    .insert({
-      group_id: groupId,
-      channel_id: channelId,
-      sender_name: senderName,
-      sender_initials: senderInitials,
-      sender_role: senderRole,
-      message: trimmed,
-      attachment: attachment ?? null,
-      poll: poll ?? null,
-    })
-    .select('id, group_id, channel_id, user_id, sender_name, sender_initials, sender_role, message, attachment, poll, pinned, created_at')
+    .select('id, group_id, channel_id, user_id, sender_name, sender_initials, sender_role, message, attachment, poll, pinned, reply_to_id, edited_at, deleted_at, reactions, created_at')
+    .eq('id', messageId)
     .single();
 
-  if (error) throw new Error(`Could not send group message: ${error.message}`);
+  if (error) throw new Error(`Could not load sent group message: ${error.message}`);
   return data as StudyGroupChatMessageRecord;
+}
+
+export async function updateStudyGroupMessage(
+  messageId: string,
+  action: 'edit' | 'delete' | 'pin',
+  newMessage?: string,
+) {
+  assertSupabaseConfigured();
+  const { data, error } = await supabase.rpc('update_study_group_message', {
+    message_id: messageId,
+    action_name: action,
+    new_message: newMessage ?? null,
+  });
+  if (error) throw new Error(`Could not update group message: ${error.message}`);
+  if (data !== true) throw new Error('Could not update this group message.');
+}
+
+export async function toggleStudyGroupMessageReaction(messageId: string, emoji: string) {
+  assertSupabaseConfigured();
+  const { data, error } = await supabase.rpc('toggle_study_group_message_reaction', {
+    message_id: messageId,
+    emoji,
+  });
+  if (error) throw new Error(`Could not update group reaction: ${error.message}`);
+  if (data !== true) throw new Error('Could not update group reaction.');
 }

@@ -15,7 +15,6 @@ export type FocusAppUsage = {
   limitMins?: number;
   suspendedUntilMs?: number;
   suspensionDuration?: string;
-  launches: number;
 };
 
 export type ReminderSuspensionInfo = {
@@ -78,6 +77,7 @@ export type PendingFocusCompletion = {
 
 export type BlockingStatus = {
   available: boolean;
+  accessibilityPermissionGranted?: boolean;
   accessibilityEnabled: boolean;
   usageAccessEnabled: boolean;
   exactAlarmEnabled?: boolean;
@@ -97,6 +97,7 @@ export type FocusLockEventName =
   | 'onSessionExpired'
   | 'onEmergencyAccessExpired'
   | 'onPermissionChanged'
+  | 'onServiceStateChanged'
   | 'onBlockingError';
 
 type FocusLockModule = {
@@ -104,6 +105,7 @@ type FocusLockModule = {
   getUsageStats(): Promise<FocusAppUsage[]>;
   getBlockingStatus(): Promise<BlockingStatus>;
   openAccessibilitySettings(): Promise<void>;
+  openAppInfoSettings?(): Promise<void>;
   requestAccessibilityPermission(): Promise<void>;
   openUsageAccessSettings(): Promise<void>;
   openExactAlarmSettings?(): Promise<void>;

@@ -1,7 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { AppState } from 'react-native';
-import type { FocusSessionMode, FocusSessionSetup } from '../components/FocusSessionSetupModal';
+import type { FocusLockSessionConfig, FocusSessionMode, FocusSessionSetup } from '../components/FocusSessionSetupModal';
 import { appendFocusHistory } from './focusHistory';
 import type { FocusSessionCategory, FocusTagType } from './focusHistory';
 import { getFocusedMilliseconds, getFocusedSeconds, shouldPromptToSaveFocusSession } from './focusTimerAccounting';
@@ -79,6 +79,8 @@ export type ActiveFocusSession = {
   groupId: string | null;
   sessionLabel: string;
   endRequested: boolean;
+  /** Configuration only; native enforcement remains authoritative on Android. */
+  focusLock?: FocusLockSessionConfig;
   pendingRecord?: CompletionRecord;
 };
 
@@ -122,11 +124,19 @@ export function isCompletionRecord(value: unknown): value is CompletionRecord {
 export function isValidFocusSessionSetup(value: unknown): value is FocusSessionSetup {
   if (!isRecord(value)) return false;
   if (!['timer', 'pomodoro', 'stopwatch'].includes(String(value.mode))) return false;
+  if (value.sessionId !== undefined && (typeof value.sessionId !== 'string' || value.sessionId.length === 0)) return false;
   if (!isNonNegativeFiniteNumber(value.durationMinutes) || value.durationMinutes <= 0) return false;
   if (value.selection !== null && value.selection !== 'manual' && value.selection !== 'schedule') return false;
   if (typeof value.tag !== 'string') return false;
   if (value.tagType !== undefined && value.tagType !== 'subject' && value.tagType !== 'activity') return false;
   if (value.startInBreak !== undefined && typeof value.startInBreak !== 'boolean') return false;
+  if (value.focusLock !== undefined) {
+    if (!isRecord(value.focusLock) || typeof value.focusLock.enabled !== 'boolean') return false;
+    if (value.focusLock.profileId !== undefined && typeof value.focusLock.profileId !== 'string') return false;
+    if (value.focusLock.strategy !== undefined && value.focusLock.strategy !== 'block' && value.focusLock.strategy !== 'allow') return false;
+    if (value.focusLock.strictLevel !== undefined && (!Number.isInteger(value.focusLock.strictLevel) || value.focusLock.strictLevel < 1 || value.focusLock.strictLevel > 3)) return false;
+    if (value.focusLock.selectedAppIds !== undefined && (!Array.isArray(value.focusLock.selectedAppIds) || !value.focusLock.selectedAppIds.every((id) => typeof id === 'string'))) return false;
+  }
   if (
     value.scheduleOccurrenceId !== undefined &&
     (typeof value.scheduleOccurrenceId !== 'string' || value.scheduleOccurrenceId.length === 0)
@@ -162,6 +172,7 @@ export function isActiveFocusSession(value: unknown): value is ActiveFocusSessio
     (value.groupId === null || typeof value.groupId === 'string') &&
     typeof value.sessionLabel === 'string' &&
     typeof value.endRequested === 'boolean' &&
+    (value.focusLock === undefined || (isRecord(value.focusLock) && typeof value.focusLock.enabled === 'boolean')) &&
     (value.pendingRecord === undefined || isCompletionRecord(value.pendingRecord));
 }
 
@@ -502,7 +513,7 @@ export function FocusSessionProvider({
 
     const scheduleId = task && 'title' in task ? task.id : null;
     return {
-      id: createFocusSessionId(),
+      id: setup.sessionId ?? createFocusSessionId(),
       userId,
       startedAt: new Date(now).toISOString(),
       mode: setup.mode,
@@ -533,6 +544,7 @@ export function FocusSessionProvider({
           ? 'Pomodoro'
           : `${setup.durationMinutes}-minute Focus`,
       endRequested: false,
+      ...(setup.focusLock ? { focusLock: setup.focusLock } : {}),
     };
   }, [storeState.settings?.shortBreakMinutes, userId]);
 

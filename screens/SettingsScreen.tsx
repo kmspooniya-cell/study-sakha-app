@@ -698,6 +698,18 @@ export function SettingsScreen() {
   }, [navigation, route.params?.openDetail]);
   const [searchQuery, setSearchQuery] = useState('');
   const [scrollOffsets, setScrollOffsets] = useState<Record<string, number>>({});
+  const handleScrollOffsetSave = useCallback(
+    (
+      key: string,
+      event: { nativeEvent?: { contentOffset?: { y?: number } | null } | null } | null | undefined,
+    ) => {
+      // Read nativeEvent synchronously before setState updater runs (RN Android pools/nullifies synthetic events).
+      const y = event?.nativeEvent?.contentOffset?.y;
+      if (typeof y !== 'number' || !Number.isFinite(y)) return;
+      setScrollOffsets((previous) => (previous[key] === y ? previous : { ...previous, [key]: y }));
+    },
+    [],
+  );
 
   // Local Form States for Level 3 Screens & Modals
   const [profileForm, setProfileForm] = useState({ name: '', email: '', state: '', attemptYear: '', bio: '' });
@@ -807,7 +819,11 @@ export function SettingsScreen() {
         ...previous,
         focuslock: {
           ...previous.focuslock,
-          masterEnabled: Boolean(status?.serviceRunning || snapshot?.sessionState === 'active_focus' || snapshot?.sessionState === 'active_strict' || snapshot?.sessionState === 'scheduled_lock'),
+          masterEnabled: Platform.OS === 'android' && (
+            status
+              ? Boolean(status.serviceRunning && status.activeSession?.status === 'active')
+              : snapshot?.sessionState === 'active_focus' || snapshot?.sessionState === 'active_strict' || snapshot?.sessionState === 'scheduled_lock'
+          ),
           blockedApps: snapshot?.selectedAppIds ?? previous.focuslock.blockedApps,
           defaultBlockDuration: snapshot?.totalSessionSecs
             ? Math.max(15, Math.round(snapshot.totalSessionSecs / 60))
@@ -1720,15 +1736,9 @@ export function SettingsScreen() {
     return (
       <ScrollView
         contentContainerStyle={styles.scrollContent}
-        contentOffset={{ x: 0, y: scrollOffsets.home ?? 0 }}
-        onScrollEndDrag={(event) => setScrollOffsets((previous) => ({
-          ...previous,
-          home: event.nativeEvent.contentOffset.y,
-        }))}
-        onMomentumScrollEnd={(event) => setScrollOffsets((previous) => ({
-          ...previous,
-          home: event.nativeEvent.contentOffset.y,
-        }))}
+        contentOffset={Platform.OS === 'android' ? undefined : { x: 0, y: scrollOffsets.home ?? 0 }}
+        onScrollEndDrag={(event) => handleScrollOffsetSave('home', event)}
+        onMomentumScrollEnd={(event) => handleScrollOffsetSave('home', event)}
         scrollEventThrottle={16}
       >
         {/* Student Profile Summary Card */}
@@ -1872,7 +1882,7 @@ export function SettingsScreen() {
                   marginTop: 4,
                 }}
               >
-                {fl.masterEnabled ? t('Armed', 'सक्रिय') : t('Paused', 'बंद')}
+                {fl.masterEnabled ? t('Active', 'सक्रिय') : t('Inactive', 'निष्क्रिय')}
               </Text>
             </TouchableOpacity>
           </View>
@@ -1988,18 +1998,13 @@ export function SettingsScreen() {
               </View>
               <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
                 <Text style={{ fontSize: fs(11), color: colors.textMuted }}>
-                  {fl.blockedApps.length} {t('apps blocked', 'ऐप ब्लॉक')}
+                  {fl.blockedApps.length} {t('apps configured', 'कॉन्फ़िगर ऐप')}
                 </Text>
-                <SSDSSwitch
-                  checked={fl.masterEnabled}
-                  onChange={(next) =>
-                    updateSetting(
-                      'focuslock.masterEnabled',
-                      next,
-                      next ? t('Focus Lock armed', 'फ़ोकस लॉक सक्रिय') : t('Focus Lock paused', 'फ़ोकस लॉक बंद')
-                    )
-                  }
-                />
+                <TouchableOpacity onPress={() => openCategory('focuslock')}>
+                  <Text style={{ fontSize: fs(11), fontWeight: '700', color: fl.masterEnabled ? colors.emerald : colors.textMuted }}>
+                    {fl.masterEnabled ? t('Active', 'सक्रिय') : t('Inactive', 'निष्क्रिय')}
+                  </Text>
+                </TouchableOpacity>
               </View>
             </View>
           </View>
@@ -2839,17 +2844,15 @@ export function SettingsScreen() {
             </View>
 
             <Section title={t('Blocking Controls (Primary Owner)', 'ब्लॉकिंग नियंत्रण')}>
-              <ToggleRow
-                label={t('Master Focus Lock', 'मास्टर फ़ोकस लॉक')}
-                desc={t('Enable or pause all distracting app blocking rules', 'सभी ऐप ब्लॉकिंग नियम चालू या बंद करें')}
-                value={fl.masterEnabled}
-                path="focuslock.masterEnabled"
-                simulated
-              />
               <NavRow
-                label={t('Manage Apps, Profiles & Modes in Focus Lock', 'फ़ोकस लॉक में ऐप और प्रोफ़ाइल प्रबंधित करें')}
-                desc={t('Authoritative Focus Lock configuration and native blocking controls', 'नेटिव ब्लॉकिंग और ऐप चयन का मुख्य नियंत्रण')}
-                valueText={`${fl.blockedApps.length} ${t('selected', 'चयनित')}`}
+                label={t('Master Focus Lock', 'मास्टर फ़ोकस लॉक')}
+                desc={t(
+                  focusLockNative
+                    ? 'Status follows the native session; Accessibility monitoring alone does not mean blocking is active.'
+                    : 'Android app blocking is unavailable on this platform.',
+                  'स्थिति नेटिव सत्र पर आधारित है; केवल Accessibility मॉनिटरिंग का अर्थ ब्लॉकिंग सक्रिय होना नहीं है।'
+                )}
+                valueText={fl.masterEnabled ? t('Active', 'सक्रिय') : t('Inactive', 'निष्क्रिय')}
                 icon={Smartphone}
                 onPress={() => navigation.navigate('FocusLock')}
                 last
@@ -2858,10 +2861,15 @@ export function SettingsScreen() {
 
             <Section title={t('Blocking Rules', 'ब्लॉकिंग नियम')}>
               <ToggleRow
-                label={t('Block During Focus Sessions', 'फ़ोकस सत्र के दौरान ब्लॉक करें')}
-                desc={t('Automatically engage Focus Lock whenever Focus Timer starts', 'फ़ोकस टाइमर शुरू होते ही ब्लॉकिंग स्वतः चालू करें')}
+                label={t('Automatic Focus Lock on Focus Timer', 'फ़ोकस टाइमर पर स्वचालित फ़ोकस लॉक')}
+                desc={t(
+                  'Automatic native session startup is not connected yet. Start blocking from the Focus Lock screen.',
+                  'स्वचालित नेटिव सत्र अभी उपलब्ध नहीं है। ब्लॉकिंग शुरू करने के लिए फ़ोकस लॉक स्क्रीन खोलें।'
+                )}
                 value={fl.blockDuringFocus}
                 path="focuslock.blockDuringFocus"
+                simulated
+                available={false}
               />
               <ToggleRow
                 label={t('Scheduled Daily Blocking', 'निर्धारित दैनिक ब्लॉकिंग')}
@@ -3677,15 +3685,9 @@ export function SettingsScreen() {
     return (
       <ScrollView
         contentContainerStyle={styles.scrollContent}
-        contentOffset={{ x: 0, y: scrollOffsets[`category:${categoryId}`] ?? 0 }}
-        onScrollEndDrag={(event) => setScrollOffsets((previous) => ({
-          ...previous,
-          [`category:${categoryId}`]: event.nativeEvent.contentOffset.y,
-        }))}
-        onMomentumScrollEnd={(event) => setScrollOffsets((previous) => ({
-          ...previous,
-          [`category:${categoryId}`]: event.nativeEvent.contentOffset.y,
-        }))}
+        contentOffset={Platform.OS === 'android' ? undefined : { x: 0, y: scrollOffsets[`category:${categoryId}`] ?? 0 }}
+        onScrollEndDrag={(event) => handleScrollOffsetSave(`category:${categoryId}`, event)}
+        onMomentumScrollEnd={(event) => handleScrollOffsetSave(`category:${categoryId}`, event)}
         scrollEventThrottle={16}
       >
         {/* Category Header with Breadcrumb & Reset Defaults */}
@@ -4409,15 +4411,9 @@ export function SettingsScreen() {
     return (
       <ScrollView
         contentContainerStyle={styles.scrollContent}
-        contentOffset={{ x: 0, y: scrollOffsets[`detail:${categoryId}:${detailId}`] ?? 0 }}
-        onScrollEndDrag={(event) => setScrollOffsets((previous) => ({
-          ...previous,
-          [`detail:${categoryId}:${detailId}`]: event.nativeEvent.contentOffset.y,
-        }))}
-        onMomentumScrollEnd={(event) => setScrollOffsets((previous) => ({
-          ...previous,
-          [`detail:${categoryId}:${detailId}`]: event.nativeEvent.contentOffset.y,
-        }))}
+        contentOffset={Platform.OS === 'android' ? undefined : { x: 0, y: scrollOffsets[`detail:${categoryId}:${detailId}`] ?? 0 }}
+        onScrollEndDrag={(event) => handleScrollOffsetSave(`detail:${categoryId}:${detailId}`, event)}
+        onMomentumScrollEnd={(event) => handleScrollOffsetSave(`detail:${categoryId}:${detailId}`, event)}
         scrollEventThrottle={16}
       >
         <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 8 }}>

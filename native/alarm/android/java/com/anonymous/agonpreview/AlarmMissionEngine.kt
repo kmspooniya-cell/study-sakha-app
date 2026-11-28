@@ -7,6 +7,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Color
 import android.graphics.Matrix
 import android.hardware.Sensor
 import android.hardware.SensorEvent
@@ -37,7 +38,11 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
+import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.atan2
+import kotlin.math.exp
+import kotlin.math.min
 import kotlin.math.sqrt
 
 class AlarmMissionEngine(private val reactContext: ReactApplicationContext) {
@@ -421,7 +426,7 @@ class AlarmMissionEngine(private val reactContext: ReactApplicationContext) {
       })
       return
     }
-    launchCamera(MODE_PHOTO_VERIFY, alarmId, thresholdPercent.coerceIn(50, 98), promise)
+    launchCamera(MODE_PHOTO_VERIFY, alarmId, thresholdPercent.coerceIn(35, 98), promise)
   }
 
   private fun launchCamera(mode: String, alarmId: String?, thresholdPercent: Int, promise: Promise) {
@@ -619,7 +624,18 @@ class AlarmMissionEngine(private val reactContext: ReactApplicationContext) {
     promise: Promise,
   ) {
     try {
-      val refJson = runCatching { JSONObject(referenceSignatureFile(alarmId).readText()) }.getOrNull()
+      var refJson = runCatching { JSONObject(referenceSignatureFile(alarmId).readText()) }.getOrNull()
+      val refImgFile = referenceImageFile(alarmId)
+      if (refJson != null && refJson.optInt("version", 1) < 2 && refImgFile.exists()) {
+        // Upgrade legacy v1 signatures on the fly from the stored reference bitmap.
+        val refBitmap = BitmapFactory.decodeFile(refImgFile.absolutePath)
+        if (refBitmap != null) {
+          val upgraded = computeImageSignature(refBitmap)
+          refBitmap.recycle()
+          refJson = upgraded
+          runCatching { referenceSignatureFile(alarmId).writeText(upgraded.toString()) }
+        }
+      }
       if (refJson == null) {
         promise.resolve(Arguments.createMap().apply {
           putBoolean("ok", false)
@@ -648,65 +664,231 @@ class AlarmMissionEngine(private val reactContext: ReactApplicationContext) {
     }
   }
 
+  private fun cropCenterBitmap(bitmap: Bitmap, fraction: Double = 0.72): Bitmap {
+    val w = bitmap.width
+    val h = bitmap.height
+    val cw = (w * fraction).toInt().coerceIn(16, w)
+    val ch = (h * fraction).toInt().coerceIn(16, h)
+    val left = ((w - cw) / 2).coerceAtLeast(0)
+    val top = ((h - ch) / 2).coerceAtLeast(0)
+    return Bitmap.createBitmap(bitmap, left, top, cw, ch)
+  }
+
   private fun computeImageSignature(bitmap: Bitmap): JSONObject {
-    // 16x16 normalized luminance grid + 8x8 RGB grid + 8x8 dHash
-    val lumaBmp = Bitmap.createScaledBitmap(bitmap, 16, 16, true)
+    // Focus on the central object region to reduce sensitivity to background changes.
+    val centerCrop = cropCenterBitmap(bitmap, 0.72)
+
+    // 1. 12x12 local-normalized center luminance grid (for shift-tolerant NCC).
+    val lumaBmp = Bitmap.createScaledBitmap(centerCrop, 12, 12, true)
     val lumaArr = JSONArray()
+    val rawLuma = DoubleArray(144)
     var lumaSum = 0.0
-    val rawLuma = DoubleArray(256)
-    for (y in 0 until 16) {
-      for (x in 0 until 16) {
+    for (y in 0 until 12) {
+      for (x in 0 until 12) {
         val c = lumaBmp.getPixel(x, y)
-        val r = (c shr 16) and 0xFF
-        val g = (c shr 8) and 0xFF
-        val b = c and 0xFF
-        val l = 0.299 * r + 0.587 * g + 0.114 * b
-        rawLuma[y * 16 + x] = l
+        val l = 0.299 * Color.red(c) + 0.587 * Color.green(c) + 0.114 * Color.blue(c)
+        rawLuma[y * 12 + x] = l
         lumaSum += l
       }
     }
     lumaBmp.recycle()
-    val meanLuma = lumaSum / 256.0
+    val meanLuma = lumaSum / 144.0
     var lumaStd = 0.0
     for (v in rawLuma) lumaStd += (v - meanLuma) * (v - meanLuma)
-    lumaStd = sqrt(lumaStd / 256.0).coerceAtLeast(1.0)
+    lumaStd = sqrt(lumaStd / 144.0).coerceAtLeast(1.0)
     for (v in rawLuma) {
       lumaArr.put(((v - meanLuma) / lumaStd).coerceIn(-3.0, 3.0))
     }
 
-    val colorBmp = Bitmap.createScaledBitmap(bitmap, 8, 8, true)
-    val rgbArr = JSONArray()
-    for (y in 0 until 8) {
-      for (x in 0 until 8) {
+    // 2. Center-weighted HSV color histogram (12 hue x 3 sat = 36 chromatic + 4 neutral = 40 bins).
+    // Illumination-invariant & shift/rotation/scale tolerant.
+    val colorBmp = Bitmap.createScaledBitmap(centerCrop, 32, 32, true)
+    val colorBins = DoubleArray(40)
+    val hsv = FloatArray(3)
+    var colorWeightSum = 0.0
+    for (y in 0 until 32) {
+      val dy = (y - 15.5) / 15.5
+      for (x in 0 until 32) {
+        val dx = (x - 15.5) / 15.5
+        val radialW = exp(-1.6 * (dx * dx + dy * dy))
         val c = colorBmp.getPixel(x, y)
-        rgbArr.put(((c shr 16) and 0xFF) / 255.0)
-        rgbArr.put(((c shr 8) and 0xFF) / 255.0)
-        rgbArr.put((c and 0xFF) / 255.0)
+        Color.RGBToHSV(Color.red(c), Color.green(c), Color.blue(c), hsv)
+        val hue = hsv[0] // 0..360
+        val sat = hsv[1] // 0..1
+        val valB = hsv[2] // 0..1
+        if (sat < 0.16f || valB < 0.10f) {
+          val nBin = ((valB * 4f).toInt()).coerceIn(0, 3)
+          colorBins[36 + nBin] += radialW
+        } else {
+          val hueIdx = ((hue / 30f).toInt()) % 12
+          val satIdx = if (sat < 0.40f) 0 else if (sat < 0.70f) 1 else 2
+          val nextHue = (hueIdx + 1) % 12
+          // Soften bin boundaries for minor white-balance / lighting shifts.
+          colorBins[hueIdx * 3 + satIdx] += radialW * 0.78
+          colorBins[nextHue * 3 + satIdx] += radialW * 0.22
+        }
+        colorWeightSum += radialW
       }
     }
     colorBmp.recycle()
+    val colorHistArr = JSONArray()
+    val cNorm = colorWeightSum.coerceAtLeast(1e-6)
+    for (b in colorBins) colorHistArr.put(b / cNorm)
 
-    val hashBmp = Bitmap.createScaledBitmap(bitmap, 9, 8, true)
+    // 3. 32x32 Edge / Gradient Orientation Histogram (8 unsigned bins, radial center-weighted).
+    // Captures object shape/texture independent of lighting and color.
+    val edgeBmp = Bitmap.createScaledBitmap(centerCrop, 32, 32, true)
+    val gray = DoubleArray(32 * 32)
+    for (y in 0 until 32) {
+      for (x in 0 until 32) {
+        val c = edgeBmp.getPixel(x, y)
+        gray[y * 32 + x] = 0.299 * Color.red(c) + 0.587 * Color.green(c) + 0.114 * Color.blue(c)
+      }
+    }
+    edgeBmp.recycle()
+    val hogBins = DoubleArray(8)
+    var hogSum = 0.0
+    for (y in 1 until 31) {
+      val dy = (y - 15.5) / 15.5
+      for (x in 1 until 31) {
+        val dx = (x - 15.5) / 15.5
+        val radialW = exp(-1.2 * (dx * dx + dy * dy))
+        val gx = gray[y * 32 + (x + 1)] - gray[y * 32 + (x - 1)]
+        val gy = gray[(y + 1) * 32 + x] - gray[(y - 1) * 32 + x]
+        val mag = sqrt(gx * gx + gy * gy) * radialW
+        if (mag > 4.0) {
+          var angle = atan2(gy, gx) * 180.0 / PI
+          if (angle < 0) angle += 180.0
+          val bin = ((angle / 22.5).toInt()).coerceIn(0, 7)
+          hogBins[bin] += mag
+          hogSum += mag
+        }
+      }
+    }
+    val hogArr = JSONArray()
+    val hNorm = hogSum.coerceAtLeast(1e-6)
+    for (b in hogBins) hogArr.put(b / hNorm)
+
+    // 4. Center-crop 8x8 dHash.
+    val hashBmp = Bitmap.createScaledBitmap(centerCrop, 9, 8, true)
     val dHashArr = JSONArray()
     for (y in 0 until 8) {
       for (x in 0 until 8) {
         val c1 = hashBmp.getPixel(x, y)
         val c2 = hashBmp.getPixel(x + 1, y)
-        val l1 = 0.299 * ((c1 shr 16) and 0xFF) + 0.587 * ((c1 shr 8) and 0xFF) + 0.114 * (c1 and 0xFF)
-        val l2 = 0.299 * ((c2 shr 16) and 0xFF) + 0.587 * ((c2 shr 8) and 0xFF) + 0.114 * (c2 and 0xFF)
+        val l1 = 0.299 * Color.red(c1) + 0.587 * Color.green(c1) + 0.114 * Color.blue(c1)
+        val l2 = 0.299 * Color.red(c2) + 0.587 * Color.green(c2) + 0.114 * Color.blue(c2)
         dHashArr.put(if (l1 > l2) 1 else 0)
       }
     }
     hashBmp.recycle()
+    centerCrop.recycle()
 
     return JSONObject().apply {
-      put("luma", lumaArr)
-      put("rgb", rgbArr)
+      put("version", 2)
+      put("luma12", lumaArr)
+      put("colorHist", colorHistArr)
+      put("hog", hogArr)
       put("dhash", dHashArr)
     }
   }
 
+  private fun computeShiftTolerantLumaNcc(a: JSONArray, b: JSONArray): Double {
+    val size = 12
+    if (a.length() < size * size || b.length() < size * size) return 0.0
+    var bestScore = 0.0
+    for (dy in -2..2) {
+      for (dx in -2..2) {
+        var dot = 0.0
+        var normA = 0.0
+        var normB = 0.0
+        for (y in 0 until size) {
+          val by = y + dy
+          if (by !in 0 until size) continue
+          val wy = 1.0 - 0.45 * abs((y - 5.5) / 5.5)
+          for (x in 0 until size) {
+            val bx = x + dx
+            if (bx !in 0 until size) continue
+            val wx = 1.0 - 0.45 * abs((x - 5.5) / 5.5)
+            val w = wx * wy
+            val va = a.optDouble(y * size + x)
+            val vb = b.optDouble(by * size + bx)
+            dot += w * va * vb
+            normA += w * va * va
+            normB += w * vb * vb
+          }
+        }
+        if (normA > 1e-6 && normB > 1e-6) {
+          val ncc = (dot / (sqrt(normA) * sqrt(normB))).coerceIn(0.0, 1.0)
+          if (ncc > bestScore) bestScore = ncc
+        }
+      }
+    }
+    return bestScore
+  }
+
+  private fun computeBhattacharyya(a: JSONArray, b: JSONArray): Double {
+    val len = min(a.length(), b.length())
+    if (len == 0) return 0.0
+    var sum = 0.0
+    for (i in 0 until len) {
+      val va = a.optDouble(i).coerceAtLeast(0.0)
+      val vb = b.optDouble(i).coerceAtLeast(0.0)
+      sum += sqrt(va * vb)
+    }
+    return sum.coerceIn(0.0, 1.0)
+  }
+
+  private fun computeShiftTolerantDHash(a: JSONArray, b: JSONArray): Double {
+    if (a.length() < 64 || b.length() < 64) return 0.0
+    var bestRatio = 0.0
+    for (dy in -1..1) {
+      for (dx in -1..1) {
+        var matches = 0
+        var total = 0
+        for (y in 0 until 8) {
+          val by = y + dy
+          if (by !in 0 until 8) continue
+          for (x in 0 until 8) {
+            val bx = x + dx
+            if (bx !in 0 until 8) continue
+            if (a.optInt(y * 8 + x) == b.optInt(by * 8 + bx)) matches++
+            total++
+          }
+        }
+        if (total > 0) {
+          val ratio = matches.toDouble() / total
+          if (ratio > bestRatio) bestRatio = ratio
+        }
+      }
+    }
+    return ((bestRatio - 0.5) * 2.0).coerceIn(0.0, 1.0)
+  }
+
   private fun computeSignatureSimilarity(a: JSONObject, b: JSONObject): Int {
+    if (a.optInt("version", 1) >= 2 && b.optInt("version", 1) >= 2) {
+      val lumaA = a.optJSONArray("luma12") ?: return 0
+      val lumaB = b.optJSONArray("luma12") ?: return 0
+      val colorA = a.optJSONArray("colorHist") ?: return 0
+      val colorB = b.optJSONArray("colorHist") ?: return 0
+      val hogA = a.optJSONArray("hog") ?: return 0
+      val hogB = b.optJSONArray("hog") ?: return 0
+      val hashA = a.optJSONArray("dhash") ?: return 0
+      val hashB = b.optJSONArray("dhash") ?: return 0
+
+      val lumaScore = computeShiftTolerantLumaNcc(lumaA, lumaB)
+      val colorScore = computeBhattacharyya(colorA, colorB)
+      val hogScore = computeBhattacharyya(hogA, hogB)
+      val dHashScore = computeShiftTolerantDHash(hashA, hashB)
+
+      // Balanced object-identity fusion:
+      // 35% center-weighted HSV histogram + 30% shift-tolerant structure NCC +
+      // 20% edge orientation (shape/texture) + 15% shift-tolerant dHash.
+      val combined = 0.35 * colorScore + 0.30 * lumaScore + 0.20 * hogScore + 0.15 * dHashScore
+      return (combined * 100.0).toInt().coerceIn(0, 100)
+    }
+
+    // Legacy v1 fallback if neither side has v2 fields.
     val lumaA = a.optJSONArray("luma") ?: return 0
     val lumaB = b.optJSONArray("luma") ?: return 0
     val rgbA = a.optJSONArray("rgb") ?: return 0
@@ -725,8 +907,7 @@ class AlarmMissionEngine(private val reactContext: ReactApplicationContext) {
       normA += va * va
       normB += vb * vb
     }
-    val cosineLuma = if (normA > 0 && normB > 0) (dot / (sqrt(normA) * sqrt(normB))).coerceIn(0.0, 1.0) else 0.0
-    val lumaScore = cosineLuma
+    val lumaScore = if (normA > 0 && normB > 0) (dot / (sqrt(normA) * sqrt(normB))).coerceIn(0.0, 1.0) else 0.0
 
     var rgbDiff = 0.0
     val rLen = minOf(rgbA.length(), rgbB.length())

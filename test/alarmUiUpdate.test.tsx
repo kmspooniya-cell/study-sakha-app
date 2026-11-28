@@ -46,7 +46,8 @@ describe('Alarm Module UI Update', () => {
     );
     expect(dashboardSection).not.toContain('+ Create Alarm');
     expect(dashboardSection).not.toContain('+ Add Smart Alarm');
-    const addAlarmMatches = dashboardSection.match(/>Add Alarm</g) ?? [];
+    const addAlarmMatches =
+      dashboardSection.match(/<SSDSButton[\s\S]*?>\s*Add Alarm\s*<\/SSDSButton>/g) ?? [];
     expect(addAlarmMatches).toHaveLength(2);
     expect(alarmModule).toContain('left: 18,');
   });
@@ -58,10 +59,12 @@ describe('Alarm Module UI Update', () => {
     expect(alarmScreen).toContain('<AppBottomNav active="Dashboard" />');
   });
 
-  it('5. makes Next Scheduled Alarm card and Settings Theme Library card white', () => {
+  it('5. uses SSDS theme-aware surfaces for the next alarm and settings theme cards', () => {
     expect(alarmModule).not.toContain("colors={['#191A2E', '#1E293B', '#0F3D3E']}");
     expect(alarmModule).not.toContain('colors={[...activeTheme.colors]} style={[styles.heroCard, styles.rowBetween]}');
-    expect(alarmModule).toContain("backgroundColor: '#FFFFFF'");
+    expect(alarmModule).toContain('SSDSBaseCard');
+    expect(alarmModule).toContain('backgroundColor: P.card');
+    expect(alarmModule).toContain('useSSDSTheme');
   });
 
   it('6. removes Next alarm in countdown and Test Ring button from Next Alarm card', () => {

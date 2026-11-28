@@ -21,12 +21,23 @@ Pressable,
 ScrollView,
 StatusBar,
 StyleSheet,
-Text,
-TextInput,
+TextInput as NativeTextInput,
 Vibration,
 View,
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import type { LucideIcon } from 'lucide-react-native';
+import {
+SSDSBaseCard,
+SSDSButton,
+SSDSIcon,
+SSDSSearchInput,
+SSDSSwitch,
+SSDSTextInput,
+SSDSText as Text,
+type SSDSIconProps,
+useSSDSTheme,
+} from '../../../lib/ssds';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
   ALARM_STORAGE_KEY,
@@ -59,6 +70,7 @@ import {
   clampPhotoThreshold,
   clampShakeTarget,
   clampStepsTarget,
+  DEFAULT_PHOTO_SIMILARITY_THRESHOLD,
   defaultShakeTargetForDifficulty,
   defaultStepsTargetForDifficulty,
   formatMissionFailure,
@@ -96,57 +108,57 @@ Rect,
 Stop,
 Text as SvgText,
 } from 'react-native-svg';
-import {
-AlarmClock,
-AlertTriangle,
-Award,
-BarChart3,
-BedDouble,
-Bell,
-BellOff,
-BellRing,
-BookOpen,
-Brain,
-Calculator,
-Camera,
-CheckCircle2,
-ChevronDown,
-ChevronLeft,
-Clock,
-Copy,
-Edit3,
-Eye,
-FileText,
-Flame,
-Footprints,
-History,
-Keyboard,
-Moon,
-MoreVertical,
-Music,
-Palette,
-Pause,
-Play,
-Plus,
-QrCode,
-RefreshCw,
-RotateCcw,
-Search,
-Settings,
-SkipForward,
-Smartphone,
-Sparkles,
-Sun,
-Timer,
-Trash2,
-User,
-UserPlus,
-Users,
-Vibrate,
-Volume2,
-X,
-Zap,
-} from 'lucide-react-native';
+import * as LucideIcons from 'lucide-react-native';
+
+function withSSDSIcon(icon: LucideIcon) {
+  return function AlarmSSDSIcon(props: Omit<SSDSIconProps, 'icon'>) {
+    return <SSDSIcon icon={icon} {...props} />;
+  };
+}
+
+const AlarmClock = withSSDSIcon(LucideIcons.AlarmClock);
+const Award = withSSDSIcon(LucideIcons.Award);
+const BarChart3 = withSSDSIcon(LucideIcons.BarChart3);
+const BedDouble = withSSDSIcon(LucideIcons.BedDouble);
+const Bell = withSSDSIcon(LucideIcons.Bell);
+const BellOff = withSSDSIcon(LucideIcons.BellOff);
+const BookOpen = withSSDSIcon(LucideIcons.BookOpen);
+const Brain = withSSDSIcon(LucideIcons.Brain);
+const Calculator = withSSDSIcon(LucideIcons.Calculator);
+const Camera = withSSDSIcon(LucideIcons.Camera);
+const CheckCircle2 = withSSDSIcon(LucideIcons.CheckCircle2);
+const ChevronDown = withSSDSIcon(LucideIcons.ChevronDown);
+const ChevronLeft = withSSDSIcon(LucideIcons.ChevronLeft);
+const Clock = withSSDSIcon(LucideIcons.Clock);
+const Copy = withSSDSIcon(LucideIcons.Copy);
+const Edit3 = withSSDSIcon(LucideIcons.Edit3);
+const Eye = withSSDSIcon(LucideIcons.Eye);
+const FileText = withSSDSIcon(LucideIcons.FileText);
+const Flame = withSSDSIcon(LucideIcons.Flame);
+const Footprints = withSSDSIcon(LucideIcons.Footprints);
+const History = withSSDSIcon(LucideIcons.History);
+const Keyboard = withSSDSIcon(LucideIcons.Keyboard);
+const MoreVertical = withSSDSIcon(LucideIcons.MoreVertical);
+const Music = withSSDSIcon(LucideIcons.Music);
+const Palette = withSSDSIcon(LucideIcons.Palette);
+const Pause = withSSDSIcon(LucideIcons.Pause);
+const Play = withSSDSIcon(LucideIcons.Play);
+const QrCode = withSSDSIcon(LucideIcons.QrCode);
+const RefreshCw = withSSDSIcon(LucideIcons.RefreshCw);
+const Settings = withSSDSIcon(LucideIcons.Settings);
+const SkipForward = withSSDSIcon(LucideIcons.SkipForward);
+const Smartphone = withSSDSIcon(LucideIcons.Smartphone);
+const Sparkles = withSSDSIcon(LucideIcons.Sparkles);
+const Sun = withSSDSIcon(LucideIcons.Sun);
+const Timer = withSSDSIcon(LucideIcons.Timer);
+const Trash2 = withSSDSIcon(LucideIcons.Trash2);
+const User = withSSDSIcon(LucideIcons.User);
+const UserPlus = withSSDSIcon(LucideIcons.UserPlus);
+const Users = withSSDSIcon(LucideIcons.Users);
+const Vibrate = withSSDSIcon(LucideIcons.Vibrate);
+const Volume2 = withSSDSIcon(LucideIcons.Volume2);
+const X = withSSDSIcon(LucideIcons.X);
+const Zap = withSSDSIcon(LucideIcons.Zap);
 // ============================================================================
 // 1. TYPES & DATA MODELS
 // ============================================================================
@@ -616,26 +628,47 @@ const m = Math.floor((totalSec % 3600) / 60);
 const s = totalSec % 60;
   return `${String(h).padStart(2, '0')}h ${String(m).padStart(2, '0')}m ${String(s).padStart(2, '0')}s`;
 }
-function getCategoryMeta(catId: AlarmCategoryId) {
-return ALARM_CATEGORIES.find((c) => c.id === catId) || ALARM_CATEGORIES[0];
+function getCategoryMeta(
+  catId: AlarmCategoryId,
+  colors?: ReturnType<typeof useSSDSTheme>['tokens']['colors'],
+) {
+const category = ALARM_CATEGORIES.find((c) => c.id === catId) || ALARM_CATEGORIES[0];
+if (!colors) return category;
+const categoryColors: Record<AlarmCategoryId, { color: string; bg: string }> = {
+  wakeup: { color: colors.accent, bg: colors.warningBackground },
+  study: { color: colors.secondary, bg: colors.secondaryLight },
+  revision: { color: colors.primary, bg: colors.primaryLight },
+  mocktest: { color: colors.danger, bg: colors.dangerBackground },
+  focus: { color: colors.secondaryDark, bg: colors.secondaryLight },
+  personal: { color: colors.info, bg: colors.infoBackground },
+  bedtime: { color: colors.primary, bg: colors.primaryLight },
+};
+return { ...category, ...categoryColors[catId] };
 }
-function getPalette(dark: boolean) {
+function getPalette(colors: ReturnType<typeof useSSDSTheme>['tokens']['colors']) {
 return {
-bg: dark ? '#020617' : '#F8FAFC',
-card: dark ? '#0F172A' : '#FFFFFF',
-cardAlt: dark ? '#1E293B' : '#F1F5F9',
-border: dark ? '#1E293B' : '#E2E8F0',
-borderSubtle: dark ? '#1E293B' : '#F1F5F9',
-text: dark ? '#F8FAFC' : '#0F172A',
-textSecondary: dark ? '#94A3B8' : '#64748B',
-textMuted: dark ? '#64748B' : '#94A3B8',
-teal: '#14B8A6',
-tealDark: '#0EA5A4',
-tealSoft: dark ? 'rgba(20,184,166,0.18)' : 'rgba(20,184,166,0.12)',
-rose: '#F43F5E',
-amber: '#F59E0B',
-indigo: '#6366F1',
-charcoal: '#333847',
+primary: colors.primary,
+secondary: colors.secondary,
+bg: colors.background,
+card: colors.surface,
+cardAlt: colors.surfaceSecondary,
+border: colors.border,
+borderSubtle: colors.borderSubtle,
+text: colors.textPrimary,
+textSecondary: colors.textSecondary,
+textMuted: colors.textMuted,
+textInverse: colors.textInverse,
+teal: colors.secondary,
+tealDark: colors.secondaryDark,
+tealSoft: colors.secondaryLight,
+rose: colors.danger,
+roseSoft: colors.dangerBackground,
+amber: colors.accent,
+warning: colors.warning,
+success: colors.success,
+info: colors.info,
+indigo: colors.info,
+charcoal: colors.backgroundTertiary,
 };
 }
 // ============================================================================
@@ -736,32 +769,13 @@ function WheelColumn({
 function CustomToggle({
 value,
 onChange,
-activeColor = '#14B8A6',
-dark = false,
 }: {
 value: boolean;
 onChange: (next: boolean) => void;
 activeColor?: string;
 dark?: boolean;
 }) {
-return (
-<Pressable
-onPress={() => onChange(!value)}
-accessibilityRole="switch"
-accessibilityState={{ checked: value }}
-style={[
-styles.toggleTrack,
-{ backgroundColor: value ? activeColor : dark ? '#334155' : '#E2E8F0' },
-]}
->
-<View
-style={[
-styles.toggleThumb,
-{ transform: [{ translateX: value ? 20 : 0 }] },
-]}
-/>
-</Pressable>
-);
+return <SSDSSwitch checked={value} onChange={onChange} />;
 }
 function FriendBuddyAvatar({
 type = 'circle',
@@ -1197,7 +1211,8 @@ const setDarkMode = (next: boolean) => {
 setLocalDark(next);
 if (onToggleDarkMode) onToggleDarkMode(next);
 };
-const P = useMemo(() => getPalette(darkMode), [darkMode]);
+const { tokens } = useSSDSTheme();
+const P = useMemo(() => getPalette(tokens.colors), [tokens.colors]);
 const [activeScreen, setActiveScreen] = useState<AlarmScreenId>(initialScreen);
 const [editingAlarm, setEditingAlarm] = useState<AlarmItem | null>(null);
 const [ringingAlarm, setRingingAlarm] = useState<AlarmItem | null>(null);
@@ -1400,7 +1415,7 @@ missionTimeoutSeconds: 0,
 perMission: {
   shakeTarget: 40,
   stepsTarget: 25,
-  photoSimilarityThreshold: 80,
+  photoSimilarityThreshold: DEFAULT_PHOTO_SIMILARITY_THRESHOLD,
   registeredQrCode: '',
 },
 motivationalMsg: 'Stay consistent. Every session counts!',
@@ -1982,16 +1997,16 @@ Wake up. Show up. Stay consistent.
 </Modal>
 <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 90, gap: 16 }}>
 {Platform.OS === 'android' && permStatus && (!permStatus.canScheduleExactAlarms || !permStatus.canUseFullScreenIntent || !permStatus.notificationsEnabled) && (
-<View style={[styles.snoozeBanner, { backgroundColor: '#FEF2F2', borderColor: '#FECACA' }]}>
+<View style={[styles.snoozeBanner, { backgroundColor: tokens.colors.dangerBackground, borderColor: tokens.colors.danger }]}>
 <View style={{ flex: 1, paddingRight: 10 }}>
-<Text style={{ fontSize: 12, fontWeight: '800', color: '#991B1B' }}>
+<Text variant="InputLabel" color="danger">
 {!permStatus.canScheduleExactAlarms
   ? 'Exact alarm permission needed'
   : !permStatus.notificationsEnabled
   ? 'Alarm notifications disabled'
   : 'Full-screen alarm permission needed'}
 </Text>
-<Text style={{ fontSize: 11, color: '#B91C1C', marginTop: 2 }}>
+<Text variant="HelperText" color="danger" style={{ marginTop: 2 }}>
 {!permStatus.canScheduleExactAlarms
   ? 'Enable Alarms & Reminders so alarms ring reliably when closed or locked.'
   : !permStatus.notificationsEnabled
@@ -2005,82 +2020,87 @@ Wake up. Show up. Stay consistent.
     else if (!permStatus.notificationsEnabled) void openNotificationSettings().catch(() => {});
     else void openFullScreenIntentSettings().catch(() => {});
   }}
-  style={[styles.snoozeDismissBtn, { backgroundColor: '#DC2626' }]}
+  style={[styles.snoozeDismissBtn, { backgroundColor: tokens.colors.danger }]}
 >
-<Text style={{ color: '#FFFFFF', fontSize: 11, fontWeight: '800' }}>Enable</Text>
+<Text variant="ButtonLabel" color="textInverse">Enable</Text>
 </Pressable>
 </View>
 )}
 {/* Active Snooze Banner */}
 {snoozedBanner && (
-<View style={styles.snoozeBanner}>
+<View style={[styles.snoozeBanner, { backgroundColor: tokens.colors.warningBackground, borderColor: tokens.colors.warning }]}>
 <View style={styles.rowCenter}>
-<Clock size={18} color="#F59E0B" />
+<Clock size={18} color={tokens.colors.warning} />
 <View style={{ marginLeft: 10 }}>
-<Text style={{ fontSize: 12, fontWeight: '800', color: '#92400E' }}>
+<Text variant="InputLabel" color="warning">
 Snoozed: {snoozedBanner.alarmTitle}
 </Text>
-<Text style={{ fontSize: 11, color: '#B45309' }}>
+<Text variant="HelperText" color="warning">
 Ringing again in {Math.floor(snoozedBanner.secondsLeft / 60)}m {snoozedBanner.secondsLeft % 60}s
 </Text>
 </View>
 </View>
-<Pressable onPress={() => setSnoozedBanner(null)} style={styles.snoozeDismissBtn}>
-<Text style={{ color: '#FFFFFF', fontSize: 11, fontWeight: '800' }}>Dismiss</Text>
+<Pressable onPress={() => setSnoozedBanner(null)} style={[styles.snoozeDismissBtn, { backgroundColor: tokens.colors.warning }]}>
+<Text variant="ButtonLabel" color="textInverse">Dismiss</Text>
 </Pressable>
 </View>
 )}
 {/* Next Alarm Hero Card */}
-<View style={[styles.heroCard, { backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: P.borderSubtle }]}>
+<SSDSBaseCard style={[styles.heroCard, { backgroundColor: P.card, borderWidth: 1, borderColor: P.borderSubtle }]}>
 {nextAlarm && nextFmt ? (
 <>
 <View style={styles.rowBetween}>
-<View style={[styles.nextBadge, { backgroundColor: 'rgba(20,184,166,0.12)', borderColor: 'rgba(20,184,166,0.3)' }]}>
-<View style={styles.tealDot} />
-<Text style={[styles.nextBadgeText, { color: '#0F766E' }]}>NEXT SCHEDULED ALARM</Text>
+<View style={[styles.nextBadge, { backgroundColor: P.tealSoft, borderColor: P.teal }]}>
+<View style={[styles.tealDot, { backgroundColor: P.teal }]} />
+<Text variant="Overline" color="secondary">NEXT SCHEDULED ALARM</Text>
 </View>
-<View style={[styles.heroCatPill, { backgroundColor: '#F1F5F9' }]}>
-<Text style={{ color: '#334155', fontSize: 11, fontWeight: '600' }}>
-{getCategoryMeta(nextAlarm.category).label}
+<View style={[styles.heroCatPill, { backgroundColor: P.cardAlt }]}>
+<Text variant="Caption" color="textSecondary">
+{getCategoryMeta(nextAlarm.category, tokens.colors).label}
 </Text>
 </View>
 </View>
 <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 6, marginTop: 12 }}>
-<Text style={[styles.heroTime, { color: '#0F172A' }]}>{nextFmt.timeStr}</Text>
-{!!nextFmt.period && <Text style={[styles.heroPeriod, { color: '#0D9488' }]}>{nextFmt.period}</Text>}
+<Text variant="StatisticValue" style={[styles.heroTime, { color: P.text }]}>{nextFmt.timeStr}</Text>
+{!!nextFmt.period && <Text variant="BodySecondary" style={[styles.heroPeriod, { color: P.teal }]}>{nextFmt.period}</Text>}
 </View>
-<Text style={{ color: '#0F172A', fontSize: 14, fontWeight: '700', marginTop: 4 }}>
+<Text variant="CardTitle" style={{ color: P.text, marginTop: 4 }}>
 {nextAlarm.title}
 </Text>
-<Text style={{ color: '#64748B', fontSize: 12, marginTop: 2 }}>
+<Text variant="CardSubtitle" color="textSecondary" style={{ marginTop: 2 }}>
 {formatAlarmOccurrenceLabel(nextAlarm, now) ?? 'Scheduled'} · {formatRepeatLabel(nextAlarm.days, nextAlarm.specificDate)}
 </Text>
 <View style={[styles.rowGap8, { marginTop: 14 }]}>
-<Pressable onPress={() => openEditAlarm(nextAlarm)} style={[styles.heroActionBtn, { flex: 1, backgroundColor: '#F1F5F9' }]}>
-<Edit3 size={14} color="#0F172A" />
-<Text style={[styles.heroActionText, { color: '#0F172A' }]}>Edit</Text>
+<Pressable onPress={() => openEditAlarm(nextAlarm)} style={[styles.heroActionBtn, { flex: 1, backgroundColor: P.cardAlt }]}>
+<Edit3 size={14} color={P.text} />
+<Text variant="ButtonLabel" color="textPrimary">Edit</Text>
 </Pressable>
-<Pressable onPress={() => toggleAlarmEnabled(nextAlarm.id)} style={[styles.heroActionBtn, { flex: 1, backgroundColor: '#F1F5F9' }]}>
-<BellOff size={14} color="#0F172A" />
-<Text style={[styles.heroActionText, { color: '#0F172A' }]}>Disable</Text>
+<Pressable onPress={() => toggleAlarmEnabled(nextAlarm.id)} style={[styles.heroActionBtn, { flex: 1, backgroundColor: P.cardAlt }]}>
+<BellOff size={14} color={P.text} />
+<Text variant="ButtonLabel" color="textPrimary">Disable</Text>
 </Pressable>
 </View>
 </>
 ) : (
 <View style={{ alignItems: 'center', paddingVertical: 14 }}>
-<AlarmClock size={36} color="#0D9488" />
-<Text style={{ color: '#0F172A', fontSize: 16, fontWeight: '800', marginTop: 8 }}>
+<AlarmClock size={36} color={P.teal} />
+<Text variant="CardTitle" style={{ color: P.text, marginTop: 8 }}>
 No Active Alarms
 </Text>
-<Text style={{ color: '#64748B', fontSize: 12, marginTop: 4, textAlign: 'center' }}>
+<Text variant="HelperText" color="textSecondary" style={{ marginTop: 4, textAlign: 'center' }}>
 Enable an alarm or create a new smart schedule.
 </Text>
-<Pressable onPress={() => openCreateAlarm()} style={styles.heroCreateBtn}>
-<Text style={{ color: '#FFFFFF', fontSize: 12, fontWeight: '800' }}>Add Alarm</Text>
-</Pressable>
+<SSDSButton
+  onPress={() => openCreateAlarm()}
+  size="small"
+  variant="primary"
+  style={styles.heroCreateBtn}
+>
+Add Alarm
+</SSDSButton>
 </View>
 )}
-</View>
+</SSDSBaseCard>
 {/* Bulk Actions */}
 <View style={styles.rowBetween}>
 <Text style={{ fontSize: 12, fontWeight: '800', color: P.text }}>
@@ -2102,7 +2122,7 @@ onPress={() => setDashboardCategory('all')}
 style={[
 styles.filterPill,
 {
-backgroundColor: dashboardCategory === 'all' ? (darkMode ? P.teal : '#0F172A') : P.cardAlt,
+backgroundColor: dashboardCategory === 'all' ? P.primary : P.cardAlt,
 },
 ]}
 >
@@ -2110,7 +2130,7 @@ backgroundColor: dashboardCategory === 'all' ? (darkMode ? P.teal : '#0F172A') :
 style={{
 fontSize: 12,
 fontWeight: '700',
-color: dashboardCategory === 'all' ? (darkMode ? '#020617' : '#FFFFFF') : P.textSecondary,
+color: dashboardCategory === 'all' ? P.textInverse : P.textSecondary,
 }}
 >
 All
@@ -2124,14 +2144,14 @@ key={cat.id}
 onPress={() => setDashboardCategory(cat.id)}
 style={[
 styles.filterPill,
-{ backgroundColor: active ? (darkMode ? P.teal : '#0F172A') : P.cardAlt },
+{ backgroundColor: active ? P.primary : P.cardAlt },
 ]}
 >
 <Text
 style={{
 fontSize: 12,
 fontWeight: '700',
-color: active ? (darkMode ? '#020617' : '#FFFFFF') : P.textSecondary,
+color: active ? P.textInverse : P.textSecondary,
 }}
 >
 {cat.label}
@@ -2142,7 +2162,7 @@ color: active ? (darkMode ? '#020617' : '#FFFFFF') : P.textSecondary,
 </ScrollView>
 {/* Alarm List or Empty State */}
 {filteredAlarms.length === 0 ? (
-<View style={[styles.emptyCard, { backgroundColor: P.card, borderColor: P.border }]}>
+<SSDSBaseCard style={[styles.emptyCard, { backgroundColor: P.card, borderColor: P.border }]}>
 <View style={[styles.emptyIconBox, { backgroundColor: P.tealSoft }]}>
 <AlarmClock size={28} color={P.teal} />
 </View>
@@ -2152,19 +2172,19 @@ No alarms in this category
 <Text style={{ fontSize: 12, color: P.textSecondary, textAlign: 'center', marginTop: 4 }}>
 Build a consistent study & wake-up routine by creating your first Smart Alarm.
 </Text>
-</View>
+</SSDSBaseCard>
 ) : (
 <View style={{ gap: 12 }}>
 {filteredAlarms.map((alarm) => {
 const { timeStr, period } = formatAlarmTime(alarm.hour, alarm.minute, settings.use24h);
-const cat = getCategoryMeta(alarm.category);
+const cat = getCategoryMeta(alarm.category, tokens.colors);
 const CatIcon = cat.icon;
 const isMenuOpen = openMenuId === alarm.id;
 const occurrenceLabel = alarm.enabled && !alarm.skippedOnce
   ? formatAlarmOccurrenceLabel(alarm, now)
   : null;
 return (
-<View
+<SSDSBaseCard
 key={alarm.id}
 style={[
 styles.alarmCard,
@@ -2183,9 +2203,9 @@ opacity: alarm.enabled && !alarm.skippedOnce ? 1 : 0.65,
 <Text style={[styles.miniBadgeText, { color: cat.color }]}>{cat.label}</Text>
 </View>
 {alarm.heavySleeper && (
-<View style={[styles.miniBadge, { backgroundColor: 'rgba(244,63,94,0.12)' }]}>
-<Zap size={11} color="#F43F5E" />
-<Text style={[styles.miniBadgeText, { color: '#F43F5E' }]}>Mission</Text>
+<View style={[styles.miniBadge, { backgroundColor: P.roseSoft }]}>
+<Zap size={11} color={P.rose} />
+<Text style={[styles.miniBadgeText, { color: P.rose }]}>Mission</Text>
 </View>
 )}
 {alarm.smartWakeup && (
@@ -2257,24 +2277,29 @@ style={{ padding: 6, marginLeft: 4 }}
 </Text>
 </Pressable>
 <Pressable onPress={() => deleteAlarm(alarm.id)} style={styles.menuRow}>
-<Trash2 size={14} color="#F43F5E" />
-<Text style={[styles.menuText, { color: '#F43F5E' }]}>Delete Alarm</Text>
+<Trash2 size={14} color={P.rose} />
+<Text style={[styles.menuText, { color: P.rose }]}>Delete Alarm</Text>
 </Pressable>
 </View>
 )}
-</View>
+</SSDSBaseCard>
 );
 })}
 </View>
 )}
 </ScrollView>
 {/* Floating Add Alarm Button */}
-<Pressable onPress={() => openCreateAlarm()} style={styles.fabWrap}>
-<LinearGradient colors={['#0EA5A4', '#14B8A6']} style={styles.fabGradient}>
-<Plus size={19} color="#FFFFFF" />
-<Text style={{ color: '#FFFFFF', fontSize: 14, fontWeight: '800' }}>Add Alarm</Text>
-</LinearGradient>
-</Pressable>
+<SSDSButton
+  onPress={() => openCreateAlarm()}
+  size="large"
+  variant="primary"
+  leadingIcon={LucideIcons.Plus}
+  style={{ borderRadius: 999 }}
+  containerStyle={[styles.fabWrap, { shadowColor: P.primary }]}
+  accessibilityLabel="Add Alarm"
+>
+Add Alarm
+</SSDSButton>
 </View>
 );
 };
@@ -2292,7 +2317,7 @@ const selectedHourIndex = settings.use24h
   ? editingAlarm.hour
   : ((editingAlarm.hour % 12) === 0 ? 11 : (editingAlarm.hour % 12) - 1);
 const selectedPeriodIndex = editingAlarm.hour >= 12 ? 1 : 0;
-const selectedCategory = getCategoryMeta(editingAlarm.category);
+const selectedCategory = getCategoryMeta(editingAlarm.category, tokens.colors);
 const SelectedCategoryIcon = selectedCategory.icon;
 const toggleDay = (d: string) => {
 const exists = editingAlarm.days.includes(d);
@@ -2316,14 +2341,14 @@ return (
 <View style={{ flex: 1 }}>
 <View style={[styles.header, { backgroundColor: P.card, borderBottomColor: P.borderSubtle }]}>
 <Pressable onPress={() => setActiveScreen('dashboard')} style={{ padding: 6 }}>
-<Text style={{ fontSize: 13, fontWeight: '700', color: P.textSecondary }}>Cancel</Text>
+<Text variant="ButtonLabel" color="textSecondary">Cancel</Text>
 </Pressable>
 <Text style={[styles.headerTitle, { color: P.text }]}>
 {editingAlarm.id ? 'Edit Smart Alarm' : 'Create Smart Alarm'}
 </Text>
-<Pressable onPress={() => setShowSaveConfirm(true)} style={styles.headerSaveBtn}>
-<Text style={{ color: '#FFFFFF', fontSize: 12, fontWeight: '800' }}>Save</Text>
-</Pressable>
+<SSDSButton onPress={() => setShowSaveConfirm(true)} size="small" variant="primary" style={styles.headerSaveBtn}>
+Save
+</SSDSButton>
 </View>
 <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 28, gap: 16 }}>
 {/* A. Time Selection (Vertical Scrolling Wheel Picker) */}
@@ -2434,7 +2459,7 @@ styles.dayCircle,
 { backgroundColor: active ? P.teal : P.cardAlt },
 ]}
 >
-<Text style={{ fontSize: 11, fontWeight: '800', color: active ? '#FFFFFF' : P.textSecondary }}>
+<Text style={{ fontSize: 11, fontWeight: '800', color: active ? P.textInverse : P.textSecondary }}>
 {d.slice(0, 2)}
 </Text>
 </Pressable>
@@ -2484,11 +2509,11 @@ dark={darkMode}
 </View>
 </View>
 {/* D. Heavy Sleeper Mode */}
-<View style={[styles.sectionCard, { backgroundColor: P.card, borderColor: 'rgba(244,63,94,0.35)' }]}>
+<View style={[styles.sectionCard, { backgroundColor: P.card, borderColor: P.rose }]}>
 <View style={styles.rowBetween}>
 <View style={styles.rowCenter}>
-<View style={[styles.shortcutIconBox, { backgroundColor: 'rgba(244,63,94,0.14)' }]}>
-<Zap size={16} color="#F43F5E" />
+<View style={[styles.shortcutIconBox, { backgroundColor: P.roseSoft }]}>
+<Zap size={16} color={P.rose} />
 </View>
 <View style={{ marginLeft: 10 }}>
 <Text style={{ fontSize: 14, fontWeight: '800', color: P.text }}>Heavy Sleeper Mode</Text>
@@ -2498,7 +2523,7 @@ dark={darkMode}
 <CustomToggle
 value={editingAlarm.heavySleeper}
 onChange={(v) => updateField('heavySleeper', v)}
-activeColor="#F43F5E"
+activeColor={P.rose}
 dark={darkMode}
 />
 </View>
@@ -2514,8 +2539,8 @@ onPress={() => toggleMission(m.id)}
 style={[
 styles.missionSelectRow,
 {
-borderColor: sel ? '#F43F5E' : P.borderSubtle,
-backgroundColor: sel ? 'rgba(244,63,94,0.08)' : P.card,
+borderColor: sel ? P.rose : P.borderSubtle,
+backgroundColor: sel ? P.roseSoft : P.card,
 },
 ]}
 >
@@ -2523,10 +2548,10 @@ backgroundColor: sel ? 'rgba(244,63,94,0.08)' : P.card,
 <View
 style={[
 styles.shortcutIconBox,
-{ backgroundColor: sel ? '#F43F5E' : P.cardAlt },
+{ backgroundColor: sel ? P.rose : P.cardAlt },
 ]}
 >
-<Icon size={16} color={sel ? '#FFFFFF' : P.textSecondary} />
+<Icon size={16} color={sel ? P.textInverse : P.textSecondary} />
 </View>
 <View style={{ marginLeft: 10, flex: 1 }}>
 <Text style={{ fontSize: 12, fontWeight: '700', color: P.text }}>{m.name}</Text>
@@ -2534,7 +2559,7 @@ styles.shortcutIconBox,
 </View>
 </View>
 <View style={[styles.smallChipBtn, { backgroundColor: P.cardAlt }]}>
-<Text style={{ fontSize: 10, fontWeight: '700', color: sel ? '#F43F5E' : P.textSecondary }}>
+<Text style={{ fontSize: 10, fontWeight: '700', color: sel ? P.rose : P.textSecondary }}>
 {sel ? 'Selected' : m.badge}
 </Text>
 </View>
@@ -2556,14 +2581,14 @@ onPress={() => {
 }}
 style={[
 styles.segBtn,
-{ backgroundColor: editingAlarm.missionDifficulty === d ? '#F43F5E' : P.cardAlt },
+{ backgroundColor: editingAlarm.missionDifficulty === d ? P.rose : P.cardAlt },
 ]}
 >
 <Text
 style={{
 fontSize: 11,
 fontWeight: '700',
-color: editingAlarm.missionDifficulty === d ? '#FFFFFF' : P.textSecondary,
+color: editingAlarm.missionDifficulty === d ? P.textInverse : P.textSecondary,
 }}
 >
 {d}
@@ -2585,7 +2610,7 @@ onPress={() => updateField('missionCount', cnt)}
 style={[
 styles.segBtn,
 {
-  backgroundColor: activeCount === cnt ? '#F43F5E' : P.cardAlt,
+  backgroundColor: activeCount === cnt ? P.rose : P.cardAlt,
   opacity: disabled ? 0.4 : 1,
 },
 ]}
@@ -2594,7 +2619,7 @@ styles.segBtn,
 style={{
 fontSize: 12,
 fontWeight: '800',
-color: activeCount === cnt ? '#FFFFFF' : P.textSecondary,
+color: activeCount === cnt ? P.textInverse : P.textSecondary,
 }}
 >
 {cnt}
@@ -2613,7 +2638,7 @@ onChange={(v) => {
     updateField('missionCount', clampMissionCount(editingAlarm.missionCount, editingAlarm.missions, false));
   }
 }}
-activeColor="#F43F5E"
+activeColor={P.rose}
 dark={darkMode}
 />
 </View>
@@ -2622,7 +2647,7 @@ dark={darkMode}
 <CustomToggle
 value={editingAlarm.randomMission}
 onChange={(v) => updateField('randomMission', v)}
-activeColor="#F43F5E"
+activeColor={P.rose}
 dark={darkMode}
 />
 </View>
@@ -2631,7 +2656,7 @@ dark={darkMode}
 <CustomToggle
 value={editingAlarm.missionBeforeSnooze}
 onChange={(v) => updateField('missionBeforeSnooze', v)}
-activeColor="#F43F5E"
+activeColor={P.rose}
 dark={darkMode}
 />
 </View>
@@ -2648,9 +2673,9 @@ dark={darkMode}
     <Pressable
       key={opt.val}
       onPress={() => updateField('missionRetryLimit', opt.val)}
-      style={[styles.segBtn, { backgroundColor: active ? '#F43F5E' : P.cardAlt }]}
+      style={[styles.segBtn, { backgroundColor: active ? P.rose : P.cardAlt }]}
     >
-      <Text style={{ fontSize: 11, fontWeight: '700', color: active ? '#FFFFFF' : P.textSecondary }}>
+      <Text style={{ fontSize: 11, fontWeight: '700', color: active ? P.textInverse : P.textSecondary }}>
         {opt.label}
       </Text>
     </Pressable>
@@ -2670,9 +2695,9 @@ dark={darkMode}
     <Pressable
       key={opt.val}
       onPress={() => updateField('missionTimeoutSeconds', opt.val)}
-      style={[styles.segBtn, { backgroundColor: active ? '#F43F5E' : P.cardAlt }]}
+      style={[styles.segBtn, { backgroundColor: active ? P.rose : P.cardAlt }]}
     >
-      <Text style={{ fontSize: 11, fontWeight: '700', color: active ? '#FFFFFF' : P.textSecondary }}>
+      <Text style={{ fontSize: 11, fontWeight: '700', color: active ? P.textInverse : P.textSecondary }}>
         {opt.label}
       </Text>
     </Pressable>
@@ -2786,9 +2811,9 @@ dark={darkMode}
           setMissionSetupBusy(false);
         }
       }}
-      style={[styles.smallChipBtn, { backgroundColor: '#F43F5E' }]}
+      style={[styles.smallChipBtn, { backgroundColor: P.rose }]}
     >
-      <Text style={{ color: '#FFFFFF', fontSize: 11, fontWeight: '800' }}>
+      <Text style={{ color: P.textInverse, fontSize: 11, fontWeight: '800' }}>
         {missionSetupBusy ? 'Scanning...' : editingAlarm.perMission?.registeredQrCode ? 'Replace QR / Barcode' : 'Scan & Register QR / Barcode'}
       </Text>
     </Pressable>
@@ -2870,9 +2895,9 @@ dark={darkMode}
           setMissionSetupBusy(false);
         }
       }}
-      style={[styles.smallChipBtn, { backgroundColor: '#F43F5E' }]}
+      style={[styles.smallChipBtn, { backgroundColor: P.rose }]}
     >
-      <Text style={{ color: '#FFFFFF', fontSize: 11, fontWeight: '800' }}>
+      <Text style={{ color: P.textInverse, fontSize: 11, fontWeight: '800' }}>
         {missionSetupBusy ? 'Opening Camera...' : editingAlarm.perMission?.referencePhotoUri ? 'Replace Photo' : 'Capture Reference Photo'}
       </Text>
     </Pressable>
@@ -2905,15 +2930,17 @@ dark={darkMode}
     )}
   </View>
   <View style={styles.rowGap8}>
-    {[70, 80, 85, 90].map((pct) => {
-      const cur = clampPhotoThreshold(editingAlarm.perMission?.photoSimilarityThreshold ?? 80);
+    {[50, 65, 75, 85].map((pct) => {
+      const cur = clampPhotoThreshold(
+        editingAlarm.perMission?.photoSimilarityThreshold ?? DEFAULT_PHOTO_SIMILARITY_THRESHOLD,
+      );
       return (
         <Pressable
           key={pct}
           onPress={() => updateField('perMission', { ...editingAlarm.perMission, photoSimilarityThreshold: pct })}
-          style={[styles.segBtn, { backgroundColor: cur === pct ? '#F43F5E' : P.card }]}
+          style={[styles.segBtn, { backgroundColor: cur === pct ? P.rose : P.card }]}
         >
-          <Text style={{ fontSize: 11, fontWeight: '700', color: cur === pct ? '#FFFFFF' : P.textSecondary }}>
+          <Text style={{ fontSize: 11, fontWeight: '700', color: cur === pct ? P.textInverse : P.textSecondary }}>
             {pct}%
           </Text>
         </Pressable>
@@ -2935,14 +2962,14 @@ key={sc}
 onPress={() => setSoundFilterCat(sc)}
 style={[
 styles.filterPill,
-{ backgroundColor: soundFilterCat === sc ? P.teal : P.cardAlt },
+{ backgroundColor: soundFilterCat === sc ? P.primary : P.cardAlt },
 ]}
 >
 <Text
 style={{
 fontSize: 11,
 fontWeight: '700',
-color: soundFilterCat === sc ? '#FFFFFF' : P.textSecondary,
+color: soundFilterCat === sc ? P.textInverse : P.textSecondary,
 }}
 >
 {sc}
@@ -2975,7 +3002,7 @@ style={[styles.soundPreviewBtn, { backgroundColor: playing ? P.teal : P.card }]}
 accessibilityRole="button"
 accessibilityLabel={playing ? `Pause ${s.name}` : `Play ${s.name}`}
 >
-{playing ? <Pause size={12} color="#FFFFFF" /> : <Play size={12} color={P.teal} />}
+{playing ? <Pause size={12} color={P.textInverse} /> : <Play size={12} color={P.teal} />}
 </Pressable>
 </View>
 <Text numberOfLines={1} style={{ fontSize: 12, fontWeight: '700', color: P.text, marginTop: 8 }}>
@@ -3039,7 +3066,7 @@ styles.segBtn,
 style={{
 fontSize: 12,
 fontWeight: '700',
-color: editingAlarm.snoozeDuration === m ? '#FFFFFF' : P.textSecondary,
+color: editingAlarm.snoozeDuration === m ? P.textInverse : P.textSecondary,
 }}
 >
 {m}m
@@ -3070,7 +3097,7 @@ styles.segBtn,
 style={{
 fontSize: 11,
 fontWeight: '700',
-color: editingAlarm.smartWindow === w ? '#FFFFFF' : P.textSecondary,
+color: editingAlarm.smartWindow === w ? P.textInverse : P.textSecondary,
 }}
 >
 {w} min
@@ -3107,7 +3134,7 @@ dark={darkMode}
 {/* Category Selection Modal */}
 <Modal visible={showCategoryModal} transparent animationType="slide" onRequestClose={() => setShowCategoryModal(false)}>
 <View style={styles.modalBackdrop}>
-<View style={[styles.bottomSheet, { backgroundColor: P.card }]}>
+<SSDSBaseCard style={[styles.bottomSheet, { backgroundColor: P.card }]}>
 <View style={styles.rowBetween}>
 <Text style={{ fontSize: 16, fontWeight: '800', color: P.text }}>Select Category</Text>
 <Pressable onPress={() => setShowCategoryModal(false)} accessibilityLabel="Close category selector">
@@ -3115,7 +3142,8 @@ dark={darkMode}
 </Pressable>
 </View>
 <View style={{ gap: 8 }}>
-{ALARM_CATEGORIES.map((c) => {
+{ALARM_CATEGORIES.map((category) => {
+const c = getCategoryMeta(category.id, tokens.colors);
 const Icon = c.icon;
 const sel = editingAlarm.category === c.id;
 return (
@@ -3146,7 +3174,7 @@ backgroundColor: sel ? P.tealSoft : P.cardAlt,
 );
 })}
 </View>
-</View>
+</SSDSBaseCard>
 </View>
 </Modal>
 {/* Specific Date Picker (Reused from Study Planner) */}
@@ -3189,7 +3217,7 @@ formatDate={formatAlarmSpecificDate}
 {/* Confirmation Summary Modal */}
 <Modal visible={showSaveConfirm} transparent animationType="slide">
 <View style={styles.modalBackdrop}>
-<View style={[styles.bottomSheet, { backgroundColor: P.card }]}>
+<SSDSBaseCard style={[styles.bottomSheet, { backgroundColor: P.card }]}>
 <View style={styles.rowBetween}>
 <Text style={{ fontSize: 16, fontWeight: '800', color: P.text }}>Confirm Alarm Summary</Text>
 <Pressable onPress={() => setShowSaveConfirm(false)}>
@@ -3214,20 +3242,22 @@ Repeat: {formatRepeatLabel(editingAlarm.days, editingAlarm.specificDate)}
 </Text>
 </View>
 <View style={styles.rowGap10}>
-<Pressable
+<SSDSButton
 onPress={() => setShowSaveConfirm(false)}
-style={[styles.footerBtn, { backgroundColor: P.cardAlt }]}
+size="medium"
+variant="outline"
 >
-<Text style={{ color: P.text, fontWeight: '700', fontSize: 13 }}>Back</Text>
-</Pressable>
-<Pressable
+Back
+</SSDSButton>
+<SSDSButton
 onPress={() => commitSaveAlarm(false)}
-style={[styles.footerBtn, { backgroundColor: P.teal }]}
+size="medium"
+variant="primary"
 >
-<Text style={{ color: '#FFFFFF', fontWeight: '800', fontSize: 13 }}>Confirm & Save</Text>
-</Pressable>
+Confirm & Save
+</SSDSButton>
 </View>
-</View>
+</SSDSBaseCard>
 </View>
 </Modal>
 </View>
@@ -3266,7 +3296,7 @@ return (
 );
 }
 const { timeStr, period } = formatAlarmTime(ringingAlarm.hour, ringingAlarm.minute, settings.use24h);
-const cat = getCategoryMeta(ringingAlarm.category);
+const cat = getCategoryMeta(ringingAlarm.category, tokens.colors);
 const ringScale = pulseAnim.interpolate({ inputRange: [0, 1], outputRange: [0.85, 1.45] });
 const ringOpacity = pulseAnim.interpolate({ inputRange: [0, 1], outputRange: [0.45, 0] });
 return (
@@ -3385,13 +3415,13 @@ contentContainerStyle={{ padding: 20, gap: 18, flexGrow: 1, justifyContent: 'spa
 >
 <View style={{ gap: 16, marginTop: 10 }}>
 <View style={styles.rowBetween}>
-<View style={[styles.miniBadge, { backgroundColor: 'rgba(245,158,11,0.16)', paddingVertical: 6, paddingHorizontal: 10 }]}>
-<Sun size={14} color="#D97706" />
-<Text style={{ fontSize: 12, fontWeight: '700', color: '#D97706' }}>Alarm Dismissed</Text>
+<View style={[styles.miniBadge, { backgroundColor: tokens.colors.warningBackground, paddingVertical: 6, paddingHorizontal: 10 }]}>
+<Sun size={14} color={P.warning} />
+<Text style={{ fontSize: 12, fontWeight: '700', color: P.warning }}>Alarm Dismissed</Text>
 </View>
-<View style={[styles.miniBadge, { backgroundColor: 'rgba(249,115,22,0.16)', paddingVertical: 6, paddingHorizontal: 10 }]}>
-<Flame size={14} color="#EA580C" />
-<Text style={{ fontSize: 12, fontWeight: '700', color: '#EA580C' }}>{studyStreak} Day Streak</Text>
+<View style={[styles.miniBadge, { backgroundColor: tokens.colors.warningBackground, paddingVertical: 6, paddingHorizontal: 10 }]}>
+<Flame size={14} color={P.warning} />
+<Text style={{ fontSize: 12, fontWeight: '700', color: P.warning }}>{studyStreak} Day Streak</Text>
 </View>
 </View>
 <View>
@@ -3425,29 +3455,33 @@ You showed up on time for {dismissedAlarm?.title || 'your study routine'}.
 </View>
 </View>
 <View style={{ gap: 10, marginBottom: 12 }}>
-<Pressable
+<SSDSButton
 onPress={() => {
     showToast(`Launched ${primaryCta}`);
 if (onOpenStudyPlanner) onOpenStudyPlanner();
 else setActiveScreen('dashboard');
 }}
-style={[styles.tealPrimaryBtn, { backgroundColor: P.teal }]}
+size="large"
+variant="primary"
+fullWidth
 >
-<Text style={{ color: '#FFFFFF', fontSize: 14, fontWeight: '800' }}>{primaryCta}</Text>
-</Pressable>
+{primaryCta}
+</SSDSButton>
 <View style={styles.rowGap10}>
-<Pressable
+<SSDSButton
 onPress={() => (onOpenStudyPlanner ? onOpenStudyPlanner() : setActiveScreen('dashboard'))}
-style={[styles.footerBtn, { backgroundColor: P.card, borderWidth: 1, borderColor: P.border }]}
+size="small"
+variant="outline"
 >
-<Text style={{ color: P.text, fontSize: 12, fontWeight: '700' }}>Open Study Planner</Text>
-</Pressable>
-<Pressable
+Open Study Planner
+</SSDSButton>
+<SSDSButton
 onPress={() => setActiveScreen('dashboard')}
-style={[styles.footerBtn, { backgroundColor: P.card, borderWidth: 1, borderColor: P.border }]}
+size="small"
+variant="outline"
 >
-<Text style={{ color: P.text, fontSize: 12, fontWeight: '700' }}>Alarm Dashboard</Text>
-</Pressable>
+Alarm Dashboard
+</SSDSButton>
 </View>
 </View>
 </ScrollView>
@@ -3487,7 +3521,7 @@ dark
 <View style={[styles.rowGap10, { marginTop: 14 }]}>
 <View style={styles.sleepTimeBox}>
 <Text style={{ fontSize: 10, color: '#C7D2FE', fontWeight: '700' }}>BEDTIME</Text>
-<TextInput
+<NativeTextInput
 value={bedtimeConfig.bedtime}
 onChangeText={(t) => setBedtimeConfig((b) => ({ ...b, bedtime: t }))}
 style={{ fontSize: 20, fontWeight: '900', color: '#FFFFFF', marginTop: 4 }}
@@ -3495,7 +3529,7 @@ style={{ fontSize: 20, fontWeight: '900', color: '#FFFFFF', marginTop: 4 }}
 </View>
 <View style={styles.sleepTimeBox}>
 <Text style={{ fontSize: 10, color: '#99F6E4', fontWeight: '700' }}>WAKE-UP</Text>
-<TextInput
+<NativeTextInput
 value={bedtimeConfig.wakeup}
 onChangeText={(t) => setBedtimeConfig((b) => ({ ...b, wakeup: t }))}
 style={{ fontSize: 20, fontWeight: '900', color: '#FFFFFF', marginTop: 4 }}
@@ -3537,9 +3571,9 @@ style={[styles.heroActionBtn, { paddingHorizontal: 12 }]}
 {/* Metrics */}
 <View style={styles.rowGap8}>
 {[
-{ label: 'Avg Sleep', val: '7h 28m', color: '#6366F1' },
-{ label: 'Consistency', val: '89%', color: '#14B8A6' },
-{ label: 'Streak', val: '6 Days', color: '#F59E0B' },
+{ label: 'Avg Sleep', val: '7h 28m', color: P.info },
+{ label: 'Consistency', val: '89%', color: P.secondary },
+{ label: 'Streak', val: '6 Days', color: P.warning },
 ].map((m) => (
 <View key={m.label} style={[styles.metricTile, { backgroundColor: P.card, borderColor: P.borderSubtle }]}>
 <Text style={{ fontSize: 10, fontWeight: '600', color: P.textSecondary }}>{m.label}</Text>
@@ -3570,7 +3604,7 @@ Note: Sleep insights are schedule-based estimates for routine planning, not medi
 </Text>
 </View>
 <View style={{ alignItems: 'flex-end' }}>
-<Text style={{ fontSize: 12, fontWeight: '800', color: '#6366F1' }}>{s.hours}h</Text>
+<Text style={{ fontSize: 12, fontWeight: '800', color: P.info }}>{s.hours}h</Text>
 <Text style={{ fontSize: 10, color: P.teal }}>Score {s.quality}</Text>
 </View>
 </View>
@@ -3611,17 +3645,17 @@ return (
 <Text style={[styles.headerSub, { color: P.textSecondary }]}>Live wake-up & study consistency</Text>
 </View>
 </View>
-<Award size={20} color="#F59E0B" />
+<Award size={20} color={P.warning} />
 </View>
 <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 24, gap: 16 }}>
 <View style={styles.statsGrid}>
 {[
-      { label: 'Success Rate', val: `${analytics.successRate}%`, color: '#14B8A6' },
-      { label: 'Wake Streak', val: `${analytics.streak}d`, color: '#F59E0B' },
-{ label: 'Avg Wake-up', val: analytics.avgWakeup, color: '#6366F1' },
-{ label: 'Successful', val: String(analytics.successful), color: '#10B981' },
-{ label: 'Missed', val: String(analytics.missed), color: '#F43F5E' },
-{ label: 'Snoozes', val: String(analytics.totalSnoozes), color: '#0EA5E9' },
+{ label: 'Success Rate', val: `${analytics.successRate}%`, color: P.success },
+{ label: 'Wake Streak', val: `${analytics.streak}d`, color: P.warning },
+{ label: 'Avg Wake-up', val: analytics.avgWakeup, color: P.info },
+{ label: 'Successful', val: String(analytics.successful), color: P.success },
+{ label: 'Missed', val: String(analytics.missed), color: P.rose },
+{ label: 'Snoozes', val: String(analytics.totalSnoozes), color: P.info },
 ].map((m) => (
 <View key={m.label} style={[styles.statsTile, { backgroundColor: P.card, borderColor: P.borderSubtle }]}>
 <Text style={{ fontSize: 10, fontWeight: '600', color: P.textSecondary }}>{m.label}</Text>
@@ -3684,16 +3718,12 @@ return (
 </View>
 </View>
 <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 40, gap: 12 }}>
-<View style={[styles.searchBox, { backgroundColor: P.card, borderColor: P.border }]}>
-<Search size={16} color={P.textMuted} />
-<TextInput
+<SSDSSearchInput
 value={historySearch}
 onChangeText={setHistorySearch}
 placeholder="Search alarms, tasks, missions..."
-placeholderTextColor={P.textMuted}
-style={{ flex: 1, marginLeft: 8, fontSize: 13, color: P.text }}
+style={{ backgroundColor: P.card, borderColor: P.border }}
 />
-</View>
 <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}>
 {['All', 'Successful', 'Missed', 'Snoozed', 'Skipped', 'Study', 'Personal'].map((f) => (
 <Pressable
@@ -3701,14 +3731,14 @@ key={f}
 onPress={() => setHistoryFilter(f)}
 style={[
 styles.filterPill,
-{ backgroundColor: historyFilter === f ? (darkMode ? P.teal : '#0F172A') : P.cardAlt },
+{ backgroundColor: historyFilter === f ? P.primary : P.cardAlt },
 ]}
 >
 <Text
 style={{
 fontSize: 12,
 fontWeight: '700',
-color: historyFilter === f ? (darkMode ? '#020617' : '#FFFFFF') : P.textSecondary,
+color: historyFilter === f ? P.textInverse : P.textSecondary,
 }}
 >
 {f}
@@ -3719,14 +3749,14 @@ color: historyFilter === f ? (darkMode ? '#020617' : '#FFFFFF') : P.textSecondar
 {filtered.map((item) => {
 const statusColor =
 item.status === 'Successful'
-? '#10B981'
+? P.success
 : item.status === 'Missed'
-? '#F43F5E'
+? P.rose
 : item.status === 'Snoozed'
-? '#F59E0B'
+? P.warning
 : P.textSecondary;
 return (
-<View key={item.id} style={[styles.alarmCard, { backgroundColor: P.card, borderColor: P.borderSubtle }]}>
+<SSDSBaseCard key={item.id} style={[styles.alarmCard, { backgroundColor: P.card, borderColor: P.borderSubtle }]}>
 <View style={styles.rowBetweenStart}>
 <View style={{ flex: 1 }}>
 <Text style={{ fontSize: 13, fontWeight: '800', color: P.text }}>{item.label}</Text>
@@ -3754,7 +3784,7 @@ Task: {item.linkedTask}
 </View>
 )}
 </View>
-</View>
+</SSDSBaseCard>
 );
 })}
 </ScrollView>
@@ -3851,7 +3881,7 @@ accessibilityLabel={`Select ${t.name} theme`}
 testID={`alarm-theme-card-${t.id}`}
 style={[
 styles.themeCardWrap,
-{ borderColor: selected ? '#2DD4BF' : 'transparent' },
+{ borderColor: selected ? P.secondary : 'transparent' },
 ]}
 >
 <LinearGradient colors={[...t.colors]} style={styles.themeCardInner}>
@@ -3924,22 +3954,24 @@ return (
 </View>
 </View>
 <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 24, gap: 14 }}>
-<Pressable onPress={() => setActiveScreen('themes')}>
-<View style={[styles.heroCard, styles.rowBetween, { backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: P.borderSubtle }]}>
+<SSDSBaseCard
+  interactive
+  onPress={() => setActiveScreen('themes')}
+  style={[styles.heroCard, styles.rowBetween, { backgroundColor: P.card, borderWidth: 1, borderColor: P.borderSubtle }]}
+>
 <View>
-<View style={[styles.themeGroupPill, { alignSelf: 'flex-start', marginBottom: 6, backgroundColor: 'rgba(20,184,166,0.12)' }]}>
-<Text style={{ color: '#0F766E', fontSize: 9, fontWeight: '800' }}>PREMIUM PERSONALIZATION</Text>
+<View style={[styles.themeGroupPill, { alignSelf: 'flex-start', marginBottom: 6, backgroundColor: P.tealSoft }]}>
+<Text style={{ color: P.teal, fontSize: 9, fontWeight: '800' }}>PREMIUM PERSONALIZATION</Text>
 </View>
-<Text style={{ color: '#0F172A', fontSize: 15, fontWeight: '800' }}>
+<Text style={{ color: P.text, fontSize: 15, fontWeight: '800' }}>
 Theme Library ({ALARM_THEMES.length} Styles)
 </Text>
-<Text style={{ color: '#64748B', fontSize: 11, marginTop: 2 }}>
+<Text style={{ color: P.textSecondary, fontSize: 11, marginTop: 2 }}>
 Current: {activeTheme.name}
 </Text>
 </View>
-<Palette size={26} color="#0F766E" />
-</View>
-</Pressable>
+<Palette size={26} color={P.teal} />
+</SSDSBaseCard>
 <View style={[styles.sectionCard, { backgroundColor: P.card, borderColor: P.borderSubtle }]}>
 <Text style={[styles.sectionLabel, { color: P.textMuted }]}>NOTIFICATIONS</Text>
 <View style={styles.rowBetween}>
@@ -3950,39 +3982,40 @@ Current: {activeTheme.name}
 <Text style={{ fontSize: 12, fontWeight: '700', color: P.text }}>Missed Study Task Alerts</Text>
 <CustomToggle value={settings.notifyMissed} onChange={(v) => setS('notifyMissed', v)} dark={darkMode} />
 </View>
-<Pressable
+<SSDSButton
 onPress={() => setShowResetConfirm(true)}
-style={[styles.footerBtn, { backgroundColor: 'rgba(244,63,94,0.12)', marginTop: 4 }]}
+size="medium"
+variant="destructive"
+leadingIcon={LucideIcons.RotateCcw}
+style={{ marginTop: 4 }}
 >
-<RotateCcw size={14} color="#F43F5E" />
-<Text style={{ color: '#F43F5E', fontSize: 12, fontWeight: '800' }}>Reset Default Settings</Text>
-</Pressable>
+Reset Default Settings
+</SSDSButton>
 </View>
 </ScrollView>
 <Modal visible={showResetConfirm} transparent animationType="fade">
 <View style={[styles.modalBackdrop, { justifyContent: 'center', padding: 24 }]}>
-<View style={[styles.bottomSheet, { backgroundColor: P.card, borderRadius: 24 }]}>
+<SSDSBaseCard style={[styles.bottomSheet, { backgroundColor: P.card, borderRadius: 24 }]}>
 <Text style={{ fontSize: 15, fontWeight: '800', color: P.text }}>Reset Alarm Settings?</Text>
 <Text style={{ fontSize: 12, color: P.textSecondary }}>
 This restores sound, snooze, and display preferences to factory defaults.
 </Text>
 <View style={styles.rowGap10}>
-<Pressable onPress={() => setShowResetConfirm(false)} style={[styles.footerBtn, { backgroundColor: P.cardAlt }]}>
-<Text style={{ color: P.text, fontWeight: '700', fontSize: 12 }}>Cancel</Text>
-</Pressable>
-<Pressable
+<SSDSButton onPress={() => setShowResetConfirm(false)} size="small" variant="outline">Cancel</SSDSButton>
+<SSDSButton
 onPress={() => {
 setSettings(DEFAULT_SETTINGS);
 setActiveThemeId('starry_sky');
 setShowResetConfirm(false);
 showToast('Settings restored to defaults');
 }}
-style={[styles.footerBtn, { backgroundColor: '#F43F5E' }]}
+size="small"
+variant="destructive"
 >
-<Text style={{ color: '#FFFFFF', fontWeight: '800', fontSize: 12 }}>Reset</Text>
-</Pressable>
+Reset
+</SSDSButton>
 </View>
-</View>
+</SSDSBaseCard>
 </View>
 </Modal>
 </View>
@@ -4028,12 +4061,13 @@ return (
 <Users size={42} color={P.textMuted} />
 <Text style={{ fontSize: 18, fontWeight: '800', color: P.text, marginTop: 16, textAlign: 'center' }}>Friends Unavailable</Text>
 <Text style={{ fontSize: 13, color: P.textSecondary, marginTop: 6, textAlign: 'center' }}>{friendsError}</Text>
-<Pressable
+<SSDSButton
 onPress={() => void loadFriendsDashboard()}
-style={[styles.inviteMainBtn, { backgroundColor: darkMode ? P.teal : '#333847' }]}
+size="medium"
+variant="primary"
 >
-<Text style={{ color: darkMode ? '#020617' : '#FFFFFF', fontSize: 14, fontWeight: '800' }}>Retry</Text>
-</Pressable>
+Retry
+</SSDSButton>
 </View>
 ) : (
 <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 24, gap: 14 }}>
@@ -4047,17 +4081,15 @@ Shared only with accepted friends (24h HH:MM)
 </Text>
 </View>
 <View style={styles.rowGap8}>
-<TextInput
+<SSDSTextInput
 value={targetWakeInput}
 onChangeText={setTargetWakeInput}
 placeholder="06:00"
-placeholderTextColor={P.textMuted}
 maxLength={5}
-style={[styles.inputBox, { width: 72, paddingVertical: 6, textAlign: 'center', backgroundColor: P.cardAlt, borderColor: P.border, color: P.text }]}
+style={{ width: 76 }}
+inputStyle={{ textAlign: 'center' }}
 />
-<Pressable onPress={() => void handleSaveTargetWakeTime()} style={[styles.smallChipBtn, { backgroundColor: darkMode ? P.teal : '#0F172A' }]}>
-<Text style={{ fontSize: 11, fontWeight: '800', color: darkMode ? '#020617' : '#FFFFFF' }}>Save</Text>
-</Pressable>
+<SSDSButton onPress={() => void handleSaveTargetWakeTime()} size="small" variant="primary">Save</SSDSButton>
 </View>
 </View>
 </View>
@@ -4095,9 +4127,7 @@ Activity & Alerts {unreadNotifCount > 0 ? `(${unreadNotifCount} new)` : ''}
 <Text style={{ fontSize: 11, color: P.textSecondary }}>{req.exam_id ? req.exam_id.toUpperCase() : 'Study Sakha Learner'}</Text>
 </View>
 <View style={styles.rowGap8}>
-<Pressable onPress={() => void handleRespondFriendRequest(req.request_id, 'accept')} style={[styles.smallChipBtn, { backgroundColor: '#10B981' }]}>
-<Text style={{ fontSize: 11, fontWeight: '800', color: '#FFFFFF' }}>Accept</Text>
-</Pressable>
+<SSDSButton onPress={() => void handleRespondFriendRequest(req.request_id, 'accept')} size="small" variant="primary">Accept</SSDSButton>
 <Pressable onPress={() => void handleRespondFriendRequest(req.request_id, 'reject')} style={[styles.smallChipBtn, { backgroundColor: P.card }]}>
 <Text style={{ fontSize: 11, fontWeight: '700', color: P.textSecondary }}>Decline</Text>
 </Pressable>
@@ -4140,9 +4170,7 @@ Members: {sq.members.map((m) => `${m.display_name} (${m.status})`).join(', ')}
 </Text>
 {sq.my_status === 'invited' && (
 <View style={[styles.rowGap8, { marginTop: 4 }]}>
-<Pressable onPress={() => void handleRespondSquadInvite(sq.squad_id, true)} style={[styles.smallChipBtn, { backgroundColor: '#10B981' }]}>
-<Text style={{ fontSize: 11, fontWeight: '800', color: '#FFFFFF' }}>Join Squad</Text>
-</Pressable>
+<SSDSButton onPress={() => void handleRespondSquadInvite(sq.squad_id, true)} size="small" variant="primary">Join Squad</SSDSButton>
 <Pressable onPress={() => void handleRespondSquadInvite(sq.squad_id, false)} style={[styles.smallChipBtn, { backgroundColor: P.card }]}>
 <Text style={{ fontSize: 11, fontWeight: '700', color: P.textSecondary }}>Decline</Text>
 </Pressable>
@@ -4165,14 +4193,13 @@ Members: {sq.members.map((m) => `${m.display_name} (${m.status})`).join(', ')}
 <Text style={{ fontSize: 13, color: P.textSecondary, marginTop: 6, textAlign: 'center' }}>
 Search for real Study Sakha learners by name or email to build your wake-up circle.
 </Text>
-<Pressable
+<SSDSButton
 onPress={() => setShowInviteFriendModal(true)}
-style={[styles.inviteMainBtn, { backgroundColor: darkMode ? P.teal : '#333847' }]}
+size="medium"
+variant="primary"
 >
-<Text style={{ color: darkMode ? '#020617' : '#FFFFFF', fontSize: 14, fontWeight: '800' }}>
 Find Friends
-</Text>
-</Pressable>
+</SSDSButton>
 </View>
 ) : (
 <>
@@ -4192,21 +4219,21 @@ Wake Up Together · {targetWakeInput}
 Send cheers or wake-up nudges to your accepted friends.
 </Text>
 <View style={[styles.rowGap8, { marginTop: 14 }]}>
-<Pressable
+<SSDSButton
 onPress={() => {
 setSquadTimeInput(targetWakeInput);
 setSquadSelectedIds(friends.map((f) => f.id));
 setShowCreateSquadModal(true);
 }}
-style={[styles.heroActionBtn, { flex: 1, backgroundColor: '#14B8A6' }]}
+size="small"
+variant="primary"
+leadingIcon={LucideIcons.AlarmClock}
 >
-<AlarmClock size={14} color="#020617" />
-<Text style={{ color: '#020617', fontSize: 12, fontWeight: '800' }}>Create Squad</Text>
-</Pressable>
-<Pressable onPress={() => setShowInviteFriendModal(true)} style={[styles.heroActionBtn, { paddingHorizontal: 14 }]}>
-<UserPlus size={14} color="#FFFFFF" />
-<Text style={styles.heroActionText}>Add Friend</Text>
-</Pressable>
+Create Squad
+</SSDSButton>
+<SSDSButton onPress={() => setShowInviteFriendModal(true)} size="small" variant="outline" leadingIcon={LucideIcons.UserPlus}>
+Add Friend
+</SSDSButton>
 </View>
 </LinearGradient>
 
@@ -4246,30 +4273,15 @@ return (
 </View>
 </View>
 <View style={styles.rowCenter}>
-<Pressable
+<SSDSButton
 disabled={f.nudged}
 onPress={() => void handleCheerOrNudgeFriend(f.id, actionKind)}
-style={[
-styles.smallChipBtn,
-styles.rowCenter,
-{
-gap: 4,
-backgroundColor: f.nudged ? P.tealSoft : darkMode ? P.teal : '#0F172A',
-opacity: f.nudged ? 0.75 : 1,
-},
-]}
->
-<BellRing size={13} color={f.nudged ? P.teal : darkMode ? '#020617' : '#FFFFFF'} />
-<Text
-style={{
-fontSize: 11,
-fontWeight: '700',
-color: f.nudged ? P.teal : darkMode ? '#020617' : '#FFFFFF',
-}}
+size="small"
+variant={f.nudged ? 'secondary' : 'primary'}
+leadingIcon={LucideIcons.BellRing}
 >
 {f.nudged ? (actionKind === 'cheer' ? 'Cheered' : 'Nudged') : actionKind === 'nudge' ? 'Nudge' : 'Cheer'}
-</Text>
-</Pressable>
+</SSDSButton>
 <Pressable onPress={() => void handleRemoveFriend(f.id)} style={{ padding: 6, marginLeft: 2 }} accessibilityLabel={`Remove ${f.name}`}>
 <X size={16} color={P.textMuted} />
 </Pressable>
@@ -4316,9 +4328,9 @@ return (
 {showGlobalBottomNav ? globalBottomNav : null}
 {/* Toast Pill */}
 {!!toastMsg && (
-<View style={[styles.toastPill, { top: Math.max(insets.top + 8, 16), backgroundColor: darkMode ? '#FFFFFF' : '#0F172A' }]}>
-<CheckCircle2 size={15} color="#14B8A6" />
-<Text style={{ color: darkMode ? '#020617' : '#FFFFFF', fontSize: 12, fontWeight: '700' }}>
+<View style={[styles.toastPill, { top: Math.max(insets.top + 8, 16), backgroundColor: P.cardAlt, borderColor: P.border }]}>
+<CheckCircle2 size={15} color={P.success} />
+<Text style={{ color: P.text, fontSize: 12, fontWeight: '700' }}>
 {toastMsg}
 </Text>
 </View>
@@ -4326,7 +4338,7 @@ return (
 {/* Find & Add Real Study Friends Modal */}
 <Modal visible={showInviteFriendModal} transparent animationType="slide" onRequestClose={() => setShowInviteFriendModal(false)}>
 <View style={styles.modalBackdrop}>
-<View style={[styles.bottomSheet, { backgroundColor: P.card, maxHeight: '85%' }]}>
+<SSDSBaseCard style={[styles.bottomSheet, { backgroundColor: P.card, maxHeight: '85%' }]}>
 <View style={styles.rowBetween}>
 <Text style={{ fontSize: 16, fontWeight: '800', color: P.text }}>Find Study Friends</Text>
 <Pressable onPress={() => setShowInviteFriendModal(false)}>
@@ -4336,13 +4348,12 @@ return (
 <Text style={{ fontSize: 12, color: P.textSecondary }}>
 Search by display name or exact email to send a friend request.
 </Text>
-<TextInput
+<SSDSTextInput
 value={inviteInput}
 onChangeText={(text) => void handleSearchUsers(text)}
 placeholder="Search name or email (min 2 chars)..."
-placeholderTextColor={P.textMuted}
 autoCapitalize="none"
-style={[styles.inputBox, { backgroundColor: P.cardAlt, borderColor: P.border, color: P.text }]}
+style={{ width: '100%' }}
 />
 <ScrollView contentContainerStyle={{ gap: 8 }}>
 {userSearchLoading ? (
@@ -4373,10 +4384,10 @@ disabled={isDisabled}
 onPress={() => void handleSendFriendRequest(u.user_id)}
 style={[
 styles.smallChipBtn,
-{ backgroundColor: isDisabled ? 'rgba(16,185,129,0.16)' : darkMode ? P.teal : '#333847' },
+{ backgroundColor: isDisabled ? P.tealSoft : P.primary },
 ]}
 >
-<Text style={{ fontSize: 11, fontWeight: '700', color: isDisabled ? '#10B981' : darkMode ? '#020617' : '#FFFFFF' }}>
+<Text style={{ fontSize: 11, fontWeight: '700', color: isDisabled ? P.success : P.textInverse }}>
 {label}
 </Text>
 </Pressable>
@@ -4385,34 +4396,32 @@ styles.smallChipBtn,
 })
 )}
 </ScrollView>
-</View>
+</SSDSBaseCard>
 </View>
 </Modal>
 
 {/* Create Wake-Up Squad Modal */}
 <Modal visible={showCreateSquadModal} transparent animationType="slide" onRequestClose={() => setShowCreateSquadModal(false)}>
 <View style={styles.modalBackdrop}>
-<View style={[styles.bottomSheet, { backgroundColor: P.card, maxHeight: '85%' }]}>
+<SSDSBaseCard style={[styles.bottomSheet, { backgroundColor: P.card, maxHeight: '85%' }]}>
 <View style={styles.rowBetween}>
 <Text style={{ fontSize: 16, fontWeight: '800', color: P.text }}>Create Wake-Up Squad</Text>
 <Pressable onPress={() => setShowCreateSquadModal(false)}>
 <X size={20} color={P.textSecondary} />
 </Pressable>
 </View>
-<TextInput
+<SSDSTextInput
 value={squadNameInput}
 onChangeText={setSquadNameInput}
 placeholder="Squad name (e.g. 6 AM Polity Circle)"
-placeholderTextColor={P.textMuted}
-style={[styles.inputBox, { backgroundColor: P.cardAlt, borderColor: P.border, color: P.text }]}
+style={{ width: '100%' }}
 />
-<TextInput
+<SSDSTextInput
 value={squadTimeInput}
 onChangeText={setSquadTimeInput}
 placeholder="Target time (HH:MM)"
-placeholderTextColor={P.textMuted}
 maxLength={5}
-style={[styles.inputBox, { backgroundColor: P.cardAlt, borderColor: P.border, color: P.text }]}
+style={{ width: '100%' }}
 />
 <Text style={[styles.sectionLabel, { color: P.textMuted }]}>INVITE ACCEPTED FRIENDS</Text>
 <ScrollView contentContainerStyle={{ gap: 8 }}>
@@ -4430,10 +4439,10 @@ style={[styles.rowBetween, { backgroundColor: P.cardAlt, padding: 10, borderRadi
 );
 })}
 </ScrollView>
-<Pressable onPress={() => void handleCreateSquad()} style={[styles.inviteMainBtn, { alignSelf: 'center', marginTop: 10, backgroundColor: darkMode ? P.teal : '#0F172A' }]}>
-<Text style={{ color: darkMode ? '#020617' : '#FFFFFF', fontSize: 14, fontWeight: '800' }}>Create & Send Invites</Text>
-</Pressable>
-</View>
+<SSDSButton onPress={() => void handleCreateSquad()} size="medium" variant="primary" fullWidth>
+Create & Send Invites
+</SSDSButton>
+</SSDSBaseCard>
 </View>
 </Modal>
 </SafeAreaView>
@@ -4464,7 +4473,6 @@ borderBottomWidth: 1,
 headerTitle: { fontSize: 17, fontWeight: '800' },
 headerSub: { fontSize: 11, marginTop: 1 },
 headerSaveBtn: {
-backgroundColor: '#14B8A6',
 paddingHorizontal: 14,
 paddingVertical: 8,
 borderRadius: 12,
@@ -4518,10 +4526,6 @@ borderRadius: 12,
 heroActionText: { color: '#FFFFFF', fontSize: 12, fontWeight: '600' },
 heroCreateBtn: {
 marginTop: 12,
-backgroundColor: '#14B8A6',
-paddingHorizontal: 18,
-paddingVertical: 10,
-borderRadius: 14,
 },
 shortcutIconBox: {
 width: 32,
@@ -4575,38 +4579,15 @@ paddingHorizontal: 14,
 paddingVertical: 10,
 },
 menuText: { fontSize: 12, fontWeight: '700' },
-toggleTrack: {
-width: 48,
-height: 28,
-borderRadius: 999,
-padding: 4,
-justifyContent: 'center',
-},
-toggleThumb: {
-width: 20,
-height: 20,
-borderRadius: 10,
-backgroundColor: '#FFFFFF',
-elevation: 2,
-},
 fabWrap: {
 position: 'absolute',
 left: 18,
 bottom: 18,
 borderRadius: 999,
 elevation: 8,
-shadowColor: '#14B8A6',
 shadowOpacity: 0.35,
 shadowRadius: 10,
 shadowOffset: { width: 0, height: 4 },
-},
-fabGradient: {
-flexDirection: 'row',
-alignItems: 'center',
-gap: 6,
-paddingHorizontal: 20,
-paddingVertical: 13,
-borderRadius: 999,
 },
 headerMenuBackdrop: {
 flex: 1,
@@ -4642,12 +4623,9 @@ alignItems: 'center',
 justifyContent: 'space-between',
 padding: 12,
 borderRadius: 18,
-backgroundColor: '#FFFBEB',
 borderWidth: 1,
-borderColor: '#FDE68A',
 },
 snoozeDismissBtn: {
-backgroundColor: '#F59E0B',
 paddingHorizontal: 10,
 paddingVertical: 6,
 borderRadius: 10,
@@ -4959,14 +4937,6 @@ borderRadius: 18,
 padding: 12,
 borderWidth: 1,
 },
-searchBox: {
-flexDirection: 'row',
-alignItems: 'center',
-borderWidth: 1,
-borderRadius: 16,
-paddingHorizontal: 14,
-paddingVertical: 10,
-},
 themeGrid: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', rowGap: 10 },
 themeCardWrap: {
 width: '48.2%',
@@ -4994,14 +4964,6 @@ flexDirection: 'row',
 flexWrap: 'wrap',
 gap: 18,
 justifyContent: 'center',
-},
-inviteMainBtn: {
-marginTop: 26,
-width: '100%',
-maxWidth: 290,
-paddingVertical: 16,
-borderRadius: 18,
-alignItems: 'center',
 },
 toastPill: {
 position: 'absolute',

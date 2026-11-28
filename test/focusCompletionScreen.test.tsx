@@ -32,9 +32,22 @@ const mockRoute: { params: AppStackParamList['FocusCompletion'] } = {
   },
 };
 let mockScheme: 'light' | 'dark' = 'light';
-let mockMode: 'light' | 'dark' | 'system' = 'light';
+let mockThemeMode: 'light' | 'dark' | 'system' = 'light';
+let mockRecordedFocusSessionIds = ['session-1'];
 
-jest.mock('../lib/ssds', () => require('./ssdsScreenMocks'));
+jest.mock('../lib/ssds', () => {
+  const mocks = jest.requireActual<typeof import('./ssdsScreenMocks')>('./ssdsScreenMocks');
+  return {
+    ...mocks,
+    useSSDSTheme: () => ({
+      ...mocks.useSSDSTheme(),
+      tokens: {
+        ...mocks.useSSDSTheme().tokens,
+        isDark: mockScheme === 'dark',
+      },
+    }),
+  };
+});
 jest.mock('@react-navigation/native', () => ({
   useNavigation: () => mockNavigation,
   useRoute: () => mockRoute,
@@ -50,18 +63,12 @@ jest.mock('../lib/store', () => ({
   useStore: () => ({
     state: {
       user: { id: 'user-1' },
-      settings: { dailyGoalMin: 120 },
+      settings: { dailyGoalMin: 120, themeMode: mockThemeMode },
       studyLog: { '2026-11-19': 42 },
-      recordedFocusSessionIds: ['session-1'],
+      recordedFocusSessionIds: mockRecordedFocusSessionIds,
     },
     streak: 3,
     dispatch: mockDispatch,
-  }),
-}));
-jest.mock('../lib/theme', () => ({
-  useTheme: () => ({
-    mode: mockMode,
-    scheme: mockScheme,
   }),
 }));
 jest.mock('../components/Shell', () => {
@@ -109,7 +116,8 @@ describe('focus completion screen', () => {
       message: 'Good Effort! Your Focus Session Has Been Saved.',
     };
     mockScheme = 'light';
-    mockMode = 'light';
+    mockThemeMode = 'light';
+    mockRecordedFocusSessionIds = ['session-1'];
   });
 
   it.each(['light', 'dark'] as const)('renders session details in %s mode', (scheme) => {
@@ -121,7 +129,17 @@ describe('focus completion screen', () => {
     expect(view.getByText('Review Polity')).toBeTruthy();
     expect(view.getAllByText('Saved Early')).toHaveLength(2);
     expect(view.queryByText('Goal Met')).toBeNull();
+    expect(view.getByText('Study time added to your log')).toBeTruthy();
+    expect(view.getByText('stopwatch')).toBeTruthy();
     view.unmount();
+  });
+
+  it('only shows study-time credit after the session is recorded', () => {
+    mockRecordedFocusSessionIds = [];
+    const view = render(<FocusCompletionScreen />);
+
+    expect(view.queryByText('Study time added to your log')).toBeNull();
+    expect(view.getByText('42m')).toBeTruthy();
   });
 
   it('resumes with the uncompleted duration and selected subject', () => {
@@ -189,12 +207,35 @@ describe('focus completion screen', () => {
     expect(mockNavigation.popTo).toHaveBeenCalledWith('DashboardRoot');
   });
 
+  it('does not render a success state for an interrupted session', () => {
+    mockRoute.params.session = {
+      ...initialSession,
+      status: 'interrupted' as never,
+    };
+    const view = render(<FocusCompletionScreen />);
+
+    expect(view.getByText('This focus session could not be opened.')).toBeTruthy();
+    expect(view.queryByText('Goal Met')).toBeNull();
+  });
+
   it('routes statistics to the existing screen', () => {
     const view = render(<FocusCompletionScreen />);
 
     fireEvent.press(view.getByText('View Statistics'));
 
     expect(mockNavigation.navigate).toHaveBeenCalledWith('Statistics');
+  });
+
+  it('cycles the StoreProvider theme setting without changing the route', () => {
+    mockThemeMode = 'dark';
+    const view = render(<FocusCompletionScreen />);
+
+    fireEvent.press(view.getByLabelText('Toggle Theme'));
+
+    expect(mockDispatch).toHaveBeenCalledWith({
+      type: 'settings',
+      patch: { themeMode: 'system' },
+    });
   });
 
   it('saves the selected focus quality to the session history', () => {

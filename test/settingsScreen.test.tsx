@@ -92,4 +92,37 @@ describe('SettingsScreen', () => {
     fireEvent.press(view.getByLabelText('Back to previous Settings screen'));
     expect(view.getByText(/Account & Profile/)).toBeTruthy();
   });
+
+  it('safely handles null nativeEvent/contentOffset on scroll and repeated category navigation', async () => {
+    const { ScrollView } = require('react-native');
+    const view = render(
+      <ThemeProvider mode="light">
+        <SSDSThemeProvider><SettingsScreen /></SSDSThemeProvider>
+      </ThemeProvider>,
+    );
+
+    await waitFor(() => {
+      expect(view.getByText(/Account & Profile/)).toBeTruthy();
+    }, { timeout: 5000 });
+
+    const homeScroll = view.UNSAFE_getByType(ScrollView);
+    expect(() => {
+      fireEvent(homeScroll, 'scrollEndDrag', { nativeEvent: null });
+      fireEvent(homeScroll, 'momentumScrollEnd', { nativeEvent: { contentOffset: null } });
+      fireEvent(homeScroll, 'scrollEndDrag', null);
+      fireEvent(homeScroll, 'momentumScrollEnd', { nativeEvent: { contentOffset: { x: 0, y: 120 } } });
+    }).not.toThrow();
+
+    // Repeated category navigation & scroll events should remain stable
+    for (let i = 0; i < 3; i += 1) {
+      fireEvent.press(view.getByText('Study Planner & Goals'));
+      const catScroll = view.UNSAFE_getByType(ScrollView);
+      expect(() => {
+        fireEvent(catScroll, 'scrollEndDrag', { nativeEvent: null });
+        fireEvent(catScroll, 'momentumScrollEnd', { nativeEvent: { contentOffset: { x: 0, y: 64 } } });
+      }).not.toThrow();
+      fireEvent.press(view.getByLabelText('Back to previous Settings screen'));
+      expect(view.getByText(/Account & Profile/)).toBeTruthy();
+    }
+  });
 });

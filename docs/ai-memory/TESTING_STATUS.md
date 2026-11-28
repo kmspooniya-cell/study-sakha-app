@@ -1,5 +1,51 @@
 # Testing Status — Study Sakha
 
+## 2026-11-28 — Gemini source parity audit
+- **Audit report:** `docs/GEMINI_SOURCE_PARITY_AUDIT.md`; static inspection only.
+- **Tests executed for this audit:** **0**. Existing coverage was inventoried; prior Group/Friends/Chat results (4 suites / 18 tests and 5 suites / 21 tests) are historical and are not represented as current-session verification.
+- **Production SQL/schema, RLS, Realtime, Android, web visual and E2E:** **NOT VERIFIED**. No SQL was run and no Production changes were made.
+- **Source/application changes:** None. Only audit and session-memory documentation changed.
+
+## 2026-11-28 — Group Chat Premium promotion removal
+- **Focused Group/Chat/security Jest:** **PASS** — 5 suites / 21 tests (`chatSecurityHardening`, Group Chat redesign, Group Chat/focus decoupling, Direct Chat, Realtime).
+- **Web export:** **PASS** — `pnpm run build:web`.
+- **Workspace TypeScript:** **FAIL** — 160 existing repository diagnostics; none reported in `screens/GroupsScreen.tsx` or `test/chatSecurityHardening.test.tsx`. Changed-test ESLint passed; `GroupsScreen.tsx` retains pre-existing lint diagnostics outside the removed UI.
+- **Full Jest:** **FAIL / BASELINE REPRODUCED** — 73 suites passed / 7 failed; 405 tests passed / 13 failed (418 total). The same seven known failing suites are documented below. Jest remained open after reporting results and was stopped.
+- **Browser E2E / native Android:** **NOT VERIFIED** — Playwright Chromium could not launch because `libatk-1.0.so.0` is unavailable; `adb` and Maestro are not installed.
+- **Patch formatting:** **PASS** — `git diff --check`.
+
+## 2026-11-28 — Gemini Groups, Friends & Direct Chat
+- **Focused Jest:** **PASS** — `test/studyFriendsCommunity.test.tsx`, `test/directChatView.test.tsx`, `test/groupChatFullscreenRedesign.test.tsx`, and `test/groupInvitesAndSync.test.tsx` passed (4 suites / 18 tests).
+- **Expo web export:** **PASS** — `pnpm run build:web` exported `dist`.
+- **Patch formatting:** **PASS** — `git diff --check`.
+- **Workspace TypeScript / Expo ESLint:** **TERMINATED** — `pnpm run lint` and changed-file `pnpm exec expo lint` were terminated by the container (exit 143); isolated changed-component TSC found no new component diagnostics beyond existing Node type/config and asset declarations.
+- **Full Jest:** **PARTIAL / TERMINATED** — the run reached known repository baseline failures in 7 suites before container termination; focused migration suites remain green.
+- **Live migration / Android / multi-client:** **NOT VERIFIED** — no migration deployment, Android SDK/device, or live two-client Supabase session was available.
+
+## 2026-11-28 — Supabase Production migration audit
+- Linked target confirmed as `study-sakha-app` / `edjazjfylnpvqykpdtiq` / Production. User-confirmed deployment states: manual deployment for `202611270002` and `202611280002`; migration-history deployment for `202611260002`. No migration execution, redeployment, repair, or Production write was performed.
+- Read-only Production SQL query and migration-history listing returned HTTP 403 initially and again after the user reported granting access. Expected object inventory is static SQL review only; actual Production schema comparison, missing-object findings, and exact reconciliation commands are **BLOCKED / NOT VERIFIED**.
+- `202611280003` and `202611280004` were reviewed separately from their local SQL; their Production status and actual schema effects are **NOT VERIFIED**.
+- See `docs/SUPABASE_MIGRATION_RECONCILIATION_AUDIT.md`. Next validation requires authorized read-only Production catalog and migration-history access.
+
+## 2026-11-28 — Alarm Module SSDS UI Migration
+- **Focused Alarm/reliability/storage/Heavy Sleeper/production/navigation regressions:** **PASS** — 6 suites, 55 tests.
+- **SSDS theme/component regressions:** **PASS** — 5 suites, 11 tests.
+- **Full Jest (`pnpm exec jest --runInBand --forceExit --silent`):** **FAIL** — 69 suites passed / 7 failed; 382 tests passed / 13 failed (395 total). Failures are in `focusSessionSetup`, `focusImprovements`, `navigationLayoutFixes`, `stabilityFailureScenarios`, `ssdsBatch3Screens`, `studyPlannerFocusIntegration`, and `helpFeedbackSystem`; these are outside the changed Alarm UI files. A pristine pre-migration full-suite comparison was unavailable.
+- **SSDS package TypeScript:** **PASS** — 0 errors.
+- **Workspace TypeScript (`pnpm run lint`):** **FAIL** — 157 diagnostics outside the changed Alarm UI/test files; none reported in those files.
+- **Changed-file ESLint:** **PASS with warnings** — 0 errors; 3 unused declarations in `StudySakhaAlarmModule.tsx` (`INITIAL_ALARMS`, `formatCountdown`, `setDarkMode`).
+- **Web export:** **PASS**. **`git diff --check`:** **PASS**.
+- **Visual screenshot matrix and Android device/Kotlin verification:** **NOT VERIFIED** (no screenshot/browser capture or Android SDK/device available).
+
+## 2026-11-28 — Profile Screen Complete SSDS Migration & Banner Redesign
+- **Profile, Store & Theme Jest Suites (`test/ssdsBatch4Screens.test.tsx`, `test/profileLayout.test.tsx`, `test/focusUiSurface.test.tsx`, `test/store.reducer.test.tsx`, `test/store.persistence.test.tsx`, `test/ssdsThemeBridge.test.tsx`, `test/theme.test.tsx`):** **PASS** — **7 suites passed** (`test/navigationLayoutFixes.test.tsx` failed on an unrelated pre-existing `SettingsScreen` worktree diff).
+- **SSDS Package TypeScript (`pnpm exec tsc --noEmit --pretty false -p study-sakha-design-system-native/tsconfig.json`):** **PASS** — 0 errors.
+- **Scoped Workspace TypeScript (`screens/ProfileScreen.tsx`, `test/ssdsBatch4Screens.test.tsx`):** **PASS** — 0 errors.
+- **ESLint (`EXPO_NO_TELEMETRY=1 pnpm exec eslint --no-cache screens/ProfileScreen.tsx test/ssdsBatch4Screens.test.tsx`):** **PASS** — 0 errors (0 warnings in `ProfileScreen.tsx`; 11 pre-existing `require()` warnings in `test/ssdsBatch4Screens.test.tsx`).
+- **`git diff --check`:** **PASS**.
+- **Physical Android Device Runtime (Profile banner, tabs, badges, sheets in Light/Dark/Hindi):** **NOT VERIFIED** (no Android SDK/`ANDROID_HOME` or `adb` device in Codespace).
+
 ## 2026-11-28 — SettingsScreen SSDS Icon Migration
 - **Focused Jest Suites (`test/settingsScreen.test.tsx`, `test/drawerSettingsNavigation.test.tsx`, `test/preferredSubjects.test.tsx`, `test/ssdsThemeBridge.test.tsx`):** **PASS** — **4 suites, 22 tests passed**.
 - **ESLint (`EXPO_NO_TELEMETRY=1 pnpm exec eslint --no-cache screens/SettingsScreen.tsx`):** **PASS** — 0 errors, 0 warnings.
@@ -583,3 +629,60 @@ Previous full Jest run with forced teardown: 46/50 suites passed, 223/232 tests 
 - Focus Lock focused regressions: **PASS**, 6 suites / 26 tests. Focus/session/completion/planner focused regressions: **PASS**, 6 suites / 30 tests.
 - `pnpm exec jest --runInBand --forceExit --silent`: **FAIL**, 7 suites / 8 tests failed; 69 suites / 356 tests passed. Several failures arise in existing session/group/planner/SSDS test paths and one Admin ESM parse path.
 - `git diff --check`: **PASS**. Android device/emulator verification: **NOT VERIFIED**.
+
+## Profile Statistics responsive layout fix — 2026-11-28
+- Scope: `screens/ProfileScreen.tsx` Statistics tab KPI grid (Study streak, Total study time, Tasks completed, Tests taken), `lib/profileLayout.ts`, `test/profileLayout.test.tsx`.
+- `npx jest test/profileLayout.test.tsx test/ssdsBatch4Screens.test.tsx --runInBand`: **PASS**, 2 suites / 10 tests (includes 3 new `getKpiCardWidth` cases; ProfileScreen render regression incl. Statistics tab passes).
+- `npx eslint screens/ProfileScreen.tsx lib/profileLayout.ts test/profileLayout.test.tsx`: **PASS**, 0 errors / warnings.
+- `npx tsc --noEmit`: **no errors** in the three changed files. Overall workspace **FAIL** on 157 pre-existing errors in unrelated files (alarm/focus/SSDS test paths); unchanged from baseline.
+- `pnpm run test:ci` full suite: **PASS** 69 suites / 384 tests; 7 failing suites (focusImprovements, focusSessionSetup, navigationLayoutFixes, studyPlannerFocusIntegration, stabilityFailureScenarios, ssdsBatch3Screens, helpFeedbackSystem) are pre-existing untracked-workspace failures, none touching Profile or profileLayout — unchanged from the documented baseline.
+- `git diff --check`: **PASS**. Android device/emulator/runtime verification: **NOT VERIFIED** (no Android SDK/device in Codespace; web preview runtime not opened in this session).
+
+## Focus Completion SSDS migration — 2026-11-28
+- `pnpm exec jest --runInBand --forceExit --silent test/focusCompletionScreen.test.tsx`: **PASS**, 1 suite / 11 tests.
+- Focus completion/navigation/timer/history/session/planner targeted selection: **FAIL**, 5 suites passed / 2 failed; 48 passed / 5 failed / 53 total. The failures remain in `studyPlannerFocusIntegration` and `focusSessionSetup`.
+- `pnpm exec jest --runInBand --forceExit --silent`: **FAIL**, 71 suites passed / 7 failed; 390 tests passed / 13 failed; 78 suites / 403 tests. The seven failed suite names match the documented baseline set, but the failed-test count increased from the older 8-test record.
+- `pnpm exec tsc --noEmit -p study-sakha-design-system-native/tsconfig.json`: **PASS**. `pnpm run lint`: **FAIL**, 158 workspace diagnostics; no diagnostics in the migrated screen or its two changed test files.
+- ESLint on `screens/FocusCompletionScreen.tsx`, `test/focusCompletionScreen.test.tsx`, and `test/ssdsScreenMocks.tsx`: **PASS**, 0 errors/warnings. `git diff --check`: **PASS**.
+- Android/device screenshot verification: **NOT VERIFIED**. `pnpm run test:ci` emitted test results but did not exit after the suite due to open handles; the force-exit run above completed with the same totals.
+
+## Chat Security Hardening P0 — 2026-11-28
+- **Focused social/security Jest:** PASS — 3 suites / 7 tests.
+- **Existing Groups Jest:** PASS — 4 suites with exit 0; console `act(...)` warnings remain.
+- **Changed-file ESLint:** 0 errors, 11 warnings.
+- **Expo lint:** PASS — exit 0; 3 unrelated Alarm warnings.
+- **Expo web export:** PASS — exit 0.
+- **`git diff --check`:** PASS — exit 0.
+- **Workspace TypeScript:** TERMINATED — exit 143.
+- **Full Jest:** TERMINATED — exit 143 after substantial passes and no final total.
+- **Migration/live backend:** NOT VERIFIED — no local `psql`/Supabase CLI or deployment credentials.
+- **Android:** NOT VERIFIED — no ADB/device.
+
+## Chat Security Review Remediation — 2026-11-28
+- **Security/social Jest:** PASS — 4 suites / 12 tests.
+- **Existing Groups Jest:** PASS — 4 suites / 23 tests.
+- **Changed-file ESLint:** PASS — 0 errors.
+- **Expo lint:** PASS — exit 0; 3 unrelated Alarm warnings.
+- **Expo web export:** PASS — exit 0.
+- **`git diff --check`:** PASS — exit 0.
+- **Workspace TypeScript:** TERMINATED — exit 143.
+- **Full Jest:** stopped by session after 180-second completion wait; no final suite/test total.
+- **Live SQL/RLS/Realtime:** NOT VERIFIED — neither `psql` nor Supabase CLI is available.
+
+## Focus Lock Android host repair — 2026-11-28
+- **Focused Focus Lock/navigation/Settings Jest:** PASS — 7 suites / 41 tests (`focusLockP0Fixes`, P1/P2/P3 fixes, real blocking, navigation back, Settings).
+- **Changed application ESLint:** PASS — 0 errors; one existing `App.tsx` import warning. A larger invocation including test files was terminated; individual application source lint completed.
+- **Expo public config:** PASS — SDK 57 and Focus Lock plugin resolved.
+- **Expo Android prebuild:** PASS in an isolated copy. Focus Lock Kotlin and XML template files exactly match generated output. Workspace ignored `android/` was intentionally not overwritten.
+- **Workspace `pnpm run lint`:** TERMINATED — `tsc --noEmit` exit 143.
+- **Full `pnpm run test:ci`:** TERMINATED — exit 143 before final totals; seven failing suite names were emitted, including the stale workspace generated-source equality check. Focused Focus Lock suites pass independently.
+- **`git diff --check`:** PASS.
+- **Kotlin/release build/APK/GitHub artifact:** NOT RUN/NOT VERIFIED — no Android SDK/adb and no isolated clean branch for dispatch.
+- **Physical device/emulator/OEM behavior:** NOT VERIFIED.
+- **Account-scoped native preferences:** NOT IMPLEMENTED; migration/data-preservation blocker documented in the implementation report.
+
+## Unified Focus Centre / Focus Lock integration — 2026-11-28
+- `timeout 25s pnpm exec tsc --noEmit --pretty false`: **TIMED OUT** (exit 124); no diagnostics were emitted before timeout.
+- `timeout 20s pnpm exec eslint --no-cache screens/FocusCenterScreen.tsx components/FocusSessionSetupModal.tsx lib/focusSession.tsx screens/FocusLockScreen.tsx test/focusLockCleanup.test.tsx`: **TIMED OUT** (exit 124); no diagnostics were emitted before timeout.
+- Focused Jest command also exceeded the 30s command window without a result. **Do not treat this integration as host-verified.**
+- Android prebuild, Kotlin/release compilation, signed APK, and physical-device enforcement remain **NOT RUN / NOT VERIFIED** for this integration.

@@ -41,7 +41,7 @@ export type FocusSettingsSheetProps = {
   onToggleMotion: (enabled: boolean) => void;
   focusDurationMinutes: number;
   onResetTimer: () => void;
-  blockedAppsCount: number;
+  blockedAppsCount: number | null;
   onManageBlockedApps: () => void;
 };
 
@@ -363,7 +363,7 @@ export function FocusSettingsSheet({
                 >
                   <View style={styles.rowCopy}>
                     <Text style={styles.settingTitle}>
-                      Blocked Apps ({blockedAppsCount})
+                      Apps configured to block ({blockedAppsCount ?? 'Unavailable'})
                     </Text>
                     <Text style={styles.settingDescription}>
                       Manage distracting apps blocked during Focus Mode

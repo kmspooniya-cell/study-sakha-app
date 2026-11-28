@@ -4,15 +4,12 @@ import {
   Alert,
   Animated,
   Easing,
-  Image,
   KeyboardAvoidingView,
   Modal,
   Platform,
   Pressable,
   ScrollView,
   StyleSheet,
-  Text,
-  TextInput,
   TouchableOpacity,
   View,
   useWindowDimensions,
@@ -23,9 +20,32 @@ import { File, Paths } from 'expo-file-system';
 import { useNavigation } from '@react-navigation/native';
 import type { AppNavigation } from '../lib/navigation';
 import { Shell, useLayout } from '../components/Shell';
-import { getProfileContentMaxWidth } from '../lib/profileLayout';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import {
+  getExamCardWidth,
+  getKpiCardWidth,
+  getProfileContentMaxWidth,
+} from '../lib/profileLayout';
 import { dayKey, getDisplayName, useStore } from '../lib/store';
-import { SSDSAvatar, useSSDSTheme } from '../lib/ssds';
+import {
+  SSDSAvatar,
+  SSDSBadge,
+  SSDSButton,
+  SSDSCard,
+  SSDSDivider,
+  SSDSIcon,
+  SSDSIconButton,
+  SSDSProgressBar,
+  SSDSRow,
+  SSDSSegmentedControl,
+  SSDSStack,
+  SSDSSurface,
+  SSDSSwitch,
+  SSDSText,
+  SSDSTextInput,
+  SSDSToast,
+  useSSDSTheme,
+} from '../lib/ssds';
 import { EXAM_ID_BY_FOCUS } from '../lib/examCatalog';
 import Svg, { Circle } from 'react-native-svg';
 import {
@@ -33,39 +53,39 @@ import {
   ArrowUpRight,
   Award,
   BadgeCheck,
-  BarChart3,
-  Bell,
   BookOpen,
   Cake,
   Camera,
+  ChartNoAxesCombined,
+  Check,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
   Clock,
   Contrast,
+  FileText,
   Flame,
   GraduationCap,
   HelpCircle,
-  Home,
-  Layers,
   LogOut,
   Mail,
   MapPin,
-  Menu,
-  Moon,
+  Medal,
   Pencil,
   Phone,
   Plus,
   Repeat,
   ShieldCheck,
   Sparkles,
-  Sun,
+  Sunrise,
+  Target,
   TrendingUp,
   Trophy,
-  User,
   UserCheck,
-  Users,
+  UserRound,
   X,
+  Zap,
+  type LucideIcon,
 } from 'lucide-react-native';
 
 // ============================================================================
@@ -96,15 +116,13 @@ interface ProfileState {
 interface AnimatedBottomSheetProps {
   visible: boolean;
   onClose: () => void;
-  isDark: boolean;
   maxHeightRatio?: number;
   children: React.ReactNode;
 }
 
 // ============================================================================
-// CONSTANTS & THEME TOKENS
+// CONSTANTS & HELPERS
 // ============================================================================
-
 
 const AnimatedCircle = Animated.createAnimatedComponent(Circle);
 
@@ -119,126 +137,19 @@ const EXAM_OPTIONS: ExamOption[] = [
   { id: 'NEET', label: 'NEET', desc: 'Medical Entrance' },
 ];
 
-const LIGHT_THEME = {
-  appBg: '#F7F9FC',
-  headerBg: 'rgba(247, 249, 252, 0.92)',
-  headerBorder: 'rgba(226, 232, 240, 0.6)',
-  cardBg: '#FFFFFF',
-  cardBorder: 'rgba(226, 232, 240, 0.75)',
-  cardBorderStrong: 'rgba(226, 232, 240, 0.85)',
-  divider: '#F1F5F9',
-  textPrimary: '#0F172A',
-  textSecondary: '#64748B',
-  textMuted: '#94A3B8',
-  iconDefault: '#475569',
-  iconMuted: '#94A3B8',
-  subtleBg: '#F1F5F9',
-  inputBg: '#F8FAFC',
-  inputBorder: '#E2E8F0',
-  segmentedBg: 'rgba(226, 232, 240, 0.7)',
-  blueSoftBg: '#EFF6FF',
-  blueSoftText: '#2563EB',
-  amberSoftBg: '#FFFBEB',
-  amberCardBg: 'rgba(255, 251, 235, 0.75)',
-  amberCardBorder: 'rgba(253, 230, 138, 0.65)',
-  amberText: '#D97706',
-  indigoCardBg: 'rgba(238, 242, 255, 0.75)',
-  indigoCardBorder: 'rgba(199, 210, 254, 0.65)',
-  indigoText: '#4F46E5',
-  emeraldSoftBg: '#ECFDF5',
-  emeraldText: '#059669',
-  tealSoftBg: '#F0FDFA',
-  violetSoftBg: '#F5F3FF',
-  violetText: '#7C3AED',
-  slateDashedBg: '#F8FAFC',
-  slateDashedBorder: '#E2E8F0',
-  barInactive: '#F1F5F9',
-  barFri: '#BFDBFE',
-  barSat: '#93C5FD',
-  goalTrack: '#F1F5F9',
-  goalStroke: '#2563EB',
-  ctaPrimaryBg: '#0F172A',
-  ctaPrimaryText: '#FFFFFF',
-  roseBg: '#FFF1F2',
-  roseBorder: 'rgba(254, 205, 211, 0.7)',
-  roseText: '#E11D48',
-  navBg: 'rgba(255, 255, 255, 0.95)',
-  navBorder: 'rgba(226, 232, 240, 0.7)',
-  sheetBg: '#FFFFFF',
-  sheetHandle: '#CBD5E1',
-  toastBg: '#0F172A',
-  toastText: '#FFFFFF',
-  switchTrackOff: '#E2E8F0',
-  focusInactiveBg: '#F8FAFC',
-  focusInactiveBorder: 'rgba(226, 232, 240, 0.85)',
-  focusActiveBg: '#EFF6FF',
-  focusActiveText: '#1D4ED8',
+const BADGE_ICON_MAP: Record<string, LucideIcon> = {
+  b1: Sunrise,
+  b2: Zap,
+  b3: BookOpen,
+  b4: Target,
+  b5: Trophy,
+  b6: FileText,
 };
 
-const DARK_THEME = {
-  appBg: '#0B0F19',
-  headerBg: 'rgba(11, 15, 25, 0.92)',
-  headerBorder: 'rgba(30, 41, 59, 0.7)',
-  cardBg: '#0F172A',
-  cardBorder: '#1E293B',
-  cardBorderStrong: '#1E293B',
-  divider: 'rgba(30, 41, 59, 0.85)',
-  textPrimary: '#FFFFFF',
-  textSecondary: '#94A3B8',
-  textMuted: '#64748B',
-  iconDefault: '#CBD5E1',
-  iconMuted: '#64748B',
-  subtleBg: '#1E293B',
-  inputBg: 'rgba(30, 41, 59, 0.8)',
-  inputBorder: '#334155',
-  segmentedBg: 'rgba(30, 41, 59, 0.8)',
-  blueSoftBg: 'rgba(23, 37, 84, 0.6)',
-  blueSoftText: '#60A5FA',
-  amberSoftBg: 'rgba(69, 26, 3, 0.5)',
-  amberCardBg: 'rgba(69, 26, 3, 0.3)',
-  amberCardBorder: 'rgba(146, 64, 14, 0.45)',
-  amberText: '#FBBF24',
-  indigoCardBg: 'rgba(30, 27, 75, 0.35)',
-  indigoCardBorder: 'rgba(55, 48, 163, 0.45)',
-  indigoText: '#818CF8',
-  emeraldSoftBg: 'rgba(2, 44, 34, 0.55)',
-  emeraldText: '#34D399',
-  tealSoftBg: 'rgba(4, 47, 46, 0.55)',
-  violetSoftBg: 'rgba(46, 16, 101, 0.5)',
-  violetText: '#A78BFA',
-  slateDashedBg: 'rgba(30, 41, 59, 0.6)',
-  slateDashedBorder: '#334155',
-  barInactive: '#1E293B',
-  barFri: 'rgba(30, 58, 138, 0.7)',
-  barSat: '#1E40AF',
-  goalTrack: '#1E293B',
-  goalStroke: '#60A5FA',
-  ctaPrimaryBg: '#FFFFFF',
-  ctaPrimaryText: '#0F172A',
-  roseBg: 'rgba(76, 5, 25, 0.35)',
-  roseBorder: 'rgba(136, 19, 55, 0.55)',
-  roseText: '#FB7185',
-  navBg: 'rgba(2, 6, 23, 0.94)',
-  navBorder: 'rgba(30, 41, 59, 0.8)',
-  sheetBg: '#0F172A',
-  sheetHandle: '#334155',
-  toastBg: '#FFFFFF',
-  toastText: '#0F172A',
-  switchTrackOff: '#334155',
-  focusInactiveBg: 'rgba(30, 41, 59, 0.7)',
-  focusInactiveBorder: '#334155',
-  focusActiveBg: 'rgba(23, 37, 84, 0.55)',
-  focusActiveText: '#93C5FD',
-};
+function getBadgeIcon(badgeId?: string): LucideIcon {
+  return (badgeId && BADGE_ICON_MAP[badgeId]) || Medal;
+}
 
-// ============================================================================
-// HELPER UTILITIES
-// ============================================================================
-
-/**
- * Formats ISO YYYY-MM-DD dates into DD/MM/YYYY to match the original UI.
- * Preserves already formatted strings gracefully.
- */
 function formatDisplayDate(input: string): string {
   const trimmed = input.trim();
   if (!trimmed) return '';
@@ -249,9 +160,6 @@ function formatDisplayDate(input: string): string {
   return trimmed;
 }
 
-/**
- * Computes up to 2 uppercase initials from the user's full name.
- */
 function getInitials(name: string): string {
   return (
     name
@@ -267,13 +175,9 @@ function getInitials(name: string): string {
 // REUSABLE ANIMATED BOTTOM SHEET COMPONENT
 // ============================================================================
 
-/**
- * Mirrors the original HTML sheet backdrop fade + panel cubic-bezier slide-up animation.
- */
 const AnimatedBottomSheet: React.FC<AnimatedBottomSheetProps> = ({
   visible,
   onClose,
-  isDark,
   maxHeightRatio = 0.9,
   children,
 }) => {
@@ -283,7 +187,7 @@ const AnimatedBottomSheet: React.FC<AnimatedBottomSheetProps> = ({
   const [mounted, setMounted] = useState(visible);
   const backdropOpacity = useRef(new Animated.Value(0)).current;
   const translateY = useRef(new Animated.Value(screenHeight)).current;
-  const theme = isDark ? DARK_THEME : LIGHT_THEME;
+  const { tokens } = useSSDSTheme();
 
   useEffect(() => {
     if (visible) {
@@ -291,12 +195,12 @@ const AnimatedBottomSheet: React.FC<AnimatedBottomSheetProps> = ({
       Animated.parallel([
         Animated.timing(backdropOpacity, {
           toValue: 1,
-          duration: 250,
+          duration: tokens.motion.reducedMotion ? 0 : 250,
           useNativeDriver: true,
         }),
         Animated.timing(translateY, {
           toValue: 0,
-          duration: 320,
+          duration: tokens.motion.reducedMotion ? 0 : 320,
           easing: Easing.bezier(0.22, 1, 0.36, 1),
           useNativeDriver: true,
         }),
@@ -305,12 +209,12 @@ const AnimatedBottomSheet: React.FC<AnimatedBottomSheetProps> = ({
       Animated.parallel([
         Animated.timing(backdropOpacity, {
           toValue: 0,
-          duration: 220,
+          duration: tokens.motion.reducedMotion ? 0 : 220,
           useNativeDriver: true,
         }),
         Animated.timing(translateY, {
           toValue: screenHeightRef.current,
-          duration: 260,
+          duration: tokens.motion.reducedMotion ? 0 : 260,
           easing: Easing.in(Easing.cubic),
           useNativeDriver: true,
         }),
@@ -318,7 +222,7 @@ const AnimatedBottomSheet: React.FC<AnimatedBottomSheetProps> = ({
         setMounted(false);
       });
     }
-  }, [visible, mounted, backdropOpacity, translateY]);
+  }, [visible, mounted, backdropOpacity, translateY, tokens.motion.reducedMotion]);
 
   if (!mounted) return null;
 
@@ -333,10 +237,7 @@ const AnimatedBottomSheet: React.FC<AnimatedBottomSheetProps> = ({
       <View style={styles.sheetOverlayRoot}>
         <Pressable style={StyleSheet.absoluteFill} onPress={onClose}>
           <Animated.View
-            style={[
-              styles.sheetBackdrop,
-              { opacity: backdropOpacity },
-            ]}
+            style={[styles.sheetBackdrop, { opacity: backdropOpacity }]}
           />
         </Pressable>
 
@@ -349,18 +250,19 @@ const AnimatedBottomSheet: React.FC<AnimatedBottomSheetProps> = ({
             style={[
               styles.sheetPanel,
               {
-                backgroundColor: theme.sheetBg,
-                borderTopColor: theme.cardBorder,
+                backgroundColor: tokens.colors.surfaceElevated,
+                borderTopColor: tokens.colors.border,
+                borderTopLeftRadius: tokens.radius['2xl'],
+                borderTopRightRadius: tokens.radius['2xl'],
                 maxHeight: screenHeight * maxHeightRatio,
                 transform: [{ translateY }],
               },
             ]}
           >
-            {/* Drag Handle */}
             <View
               style={[
                 styles.sheetHandle,
-                { backgroundColor: theme.sheetHandle },
+                { backgroundColor: tokens.colors.borderStrong },
               ]}
             />
             {children}
@@ -377,13 +279,38 @@ const AnimatedBottomSheet: React.FC<AnimatedBottomSheetProps> = ({
 
 export default function StudySakhaProfileScreen() {
   const nav = useNavigation<AppNavigation>();
-  const { width: profileViewportWidth } = useWindowDimensions();
+  const {
+    width: profileViewportWidth,
+    height: profileViewportHeight,
+  } = useWindowDimensions();
   const profileContentMaxWidth = getProfileContentMaxWidth(profileViewportWidth);
   const isCompactPhone = profileViewportWidth < 380;
+  // Statistics KPI grid: one full-width column on narrow phones, two balanced
+  // columns once the viewport fits two readable cards.
+  const kpiCardWidth = getKpiCardWidth(profileViewportWidth);
   const { isMobile } = useLayout();
+  const insets = useSafeAreaInsets();
+  // Switch Exam Focus sheet grid: two columns on narrow mobile screens, three
+  // columns only when the viewport is wide enough for every card to keep a
+  // comfortable minimum width. Card width accounts for sheet padding and
+  // safe-area insets so cards never crush exam names/descriptions.
+  const examCardWidth = getExamCardWidth(profileViewportWidth, {
+    paddingLeft: Math.max(20, insets.left),
+    paddingRight: Math.max(20, insets.right),
+  });
+  const focusSheetBodyStyle = useMemo(
+    () => ({
+      paddingLeft: Math.max(20, insets.left),
+      paddingRight: Math.max(20, insets.right),
+      paddingTop: 16,
+      paddingBottom: Math.max(Platform.OS === 'ios' ? 32 : 24, insets.bottom),
+    }),
+    [insets],
+  );
   const { state, badges, todayMinutes, streak, dispatch, saveProfile, signOut } = useStore();
   const { tokens } = useSSDSTheme();
   const isDark = tokens.isDark;
+
   const profile = useMemo<ProfileState>(() => ({
     name: getDisplayName(state.user),
     email: state.user?.email ?? '',
@@ -395,9 +322,9 @@ export default function StudySakhaProfileScreen() {
     dailyGoal: Math.max(1, state.settings.dailyGoalMin),
     photoUri: state.user?.photoUri,
   }), [state.settings.dailyGoalMin, state.user, todayMinutes]);
+
   const [activeTab, setActiveTab] = useState<TabKey>('overview');
   const [activeSheet, setActiveSheet] = useState<SheetKey>(null);
-  const [notesVisible, setNotesVisible] = useState<boolean>(false);
 
   // Edit Profile form draft state
   const [draftName, setDraftName] = useState<string>('');
@@ -415,27 +342,27 @@ export default function StudySakhaProfileScreen() {
   const toastTranslateY = useRef(new Animated.Value(8)).current;
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  // Animations (rings, pulse dot, dark switch, bars)
+  // Animations (ring, pulse dot, today bar)
   const heroRingOffsetAnim = useRef(new Animated.Value(HERO_RING_CIRCUMFERENCE * 0.5)).current;
   const pulseAnim = useRef(new Animated.Value(1)).current;
-  const switchKnobAnim = useRef(new Animated.Value(0)).current;
   const todayBarAnim = useRef(new Animated.Value(36)).current;
-  const nudgeBarAnim = useRef(new Animated.Value(50)).current;
 
-  const theme = isDark ? DARK_THEME : LIGHT_THEME;
-
-  // Derived metrics (exact formulas from original JS)
   const initials = useMemo(() => getInitials(profile.name), [profile.name]);
   const earnedBadges = badges.filter((badge) => badge.earned).length;
   const previewBadges = badges.filter((badge) => badge.id !== 'b3').slice(0, 3);
   const totalStudyMins = useMemo(
     () => Math.round(Object.values(state.studyLog).reduce((total, minutes) => total + minutes, 0)),
-    [state.studyLog]
+    [state.studyLog],
   );
   const highestTestPercentile = state.results.reduce(
     (highest, result) => Math.max(highest, result.percentile),
-    0
+    0,
   );
+  const completedTasksCount = useMemo(
+    () => (state.plannerTasks ?? []).filter((task) => task.completedOn === task.targetDate).length,
+    [state.plannerTasks],
+  );
+
   const weeklyData = useMemo(() => {
     const now = new Date();
     const startOfWeek = new Date(now);
@@ -446,7 +373,7 @@ export default function StudySakhaProfileScreen() {
       const key = dayKey(date);
       const minutes = Math.round(state.studyLog[key] ?? 0);
       return {
-        key,
+        key: `${key}-${index}`,
         label: key === dayKey(now) ? 'Today' : ['S', 'M', 'T', 'W', 'T', 'F', 'S'][date.getDay()],
         today: key === dayKey(now),
         minutes,
@@ -473,67 +400,51 @@ export default function StudySakhaProfileScreen() {
     return { pct, missing };
   }, [profile]);
 
-  // Emerald status dot pulse animation (matches Tailwind animate-pulse)
   useEffect(() => {
+    if (tokens.motion.reducedMotion) {
+      pulseAnim.setValue(1);
+      return;
+    }
     const loop = Animated.loop(
       Animated.sequence([
         Animated.timing(pulseAnim, {
-          toValue: 0.4,
-          duration: 900,
+          toValue: 0.45,
+          duration: 1000,
           useNativeDriver: true,
         }),
         Animated.timing(pulseAnim, {
           toValue: 1,
-          duration: 900,
+          duration: 1000,
           useNativeDriver: true,
         }),
-      ])
+      ]),
     );
     loop.start();
     return () => loop.stop();
-  }, [pulseAnim]);
+  }, [pulseAnim, tokens.motion.reducedMotion]);
 
-  // Animate hero profile completion ring & nudge bar whenever completion changes
   useEffect(() => {
     const targetOffset =
       HERO_RING_CIRCUMFERENCE - (HERO_RING_CIRCUMFERENCE * completionData.pct) / 100;
 
-    Animated.parallel([
-      Animated.timing(heroRingOffsetAnim, {
-        toValue: targetOffset,
-        duration: 500,
-        easing: Easing.bezier(0.22, 1, 0.36, 1),
-        useNativeDriver: false,
-      }),
-      Animated.timing(nudgeBarAnim, {
-        toValue: completionData.pct,
-        duration: 500,
-        easing: Easing.bezier(0.22, 1, 0.36, 1),
-        useNativeDriver: false,
-      }),
-    ]).start();
-  }, [completionData.pct, heroRingOffsetAnim, nudgeBarAnim]);
-
-  // Animate dark mode toggle knob
-  useEffect(() => {
-    Animated.timing(switchKnobAnim, {
-      toValue: isDark ? 20 : 0,
-      duration: 200,
-      useNativeDriver: true,
+    Animated.timing(heroRingOffsetAnim, {
+      toValue: targetOffset,
+      duration: tokens.motion.reducedMotion ? 0 : 450,
+      easing: Easing.bezier(0.22, 1, 0.36, 1),
+      useNativeDriver: false,
     }).start();
-  }, [isDark, switchKnobAnim]);
+  }, [completionData.pct, heroRingOffsetAnim, tokens.motion.reducedMotion]);
 
   useEffect(() => {
     const today = weeklyData.find((day) => day.today);
     Animated.timing(todayBarAnim, {
       toValue: today?.height ?? 10,
-      duration: 500,
+      duration: tokens.motion.reducedMotion ? 0 : 450,
       easing: Easing.bezier(0.22, 1, 0.36, 1),
       useNativeDriver: false,
     }).start();
-  }, [todayBarAnim, weeklyData]);
+  }, [todayBarAnim, tokens.motion.reducedMotion, weeklyData]);
 
-  // Cleanup toast timer on unmount
   useEffect(() => {
     return () => {
       if (toastTimerRef.current) {
@@ -628,7 +539,7 @@ export default function StudySakhaProfileScreen() {
     } catch (error) {
       Alert.alert(
         'Unable to update exam focus',
-        error instanceof Error ? error.message : 'Please try again.'
+        error instanceof Error ? error.message : 'Please try again.',
       );
     } finally {
       setSavingProfile(false);
@@ -668,12 +579,15 @@ export default function StudySakhaProfileScreen() {
       setActiveSheet(null);
       showToast('Profile updated successfully');
       if (result.emailChangePending) {
-        Alert.alert('Check your email', 'A confirmation link was sent before the new email address can be used.');
+        Alert.alert(
+          'Check your email',
+          'A confirmation link was sent before the new email address can be used.',
+        );
       }
     } catch (error) {
       Alert.alert(
         'Profile not saved',
-        error instanceof Error ? error.message : 'Unable to save profile changes.'
+        error instanceof Error ? error.message : 'Unable to save profile changes.',
       );
     } finally {
       setSavingProfile(false);
@@ -697,17 +611,21 @@ export default function StudySakhaProfileScreen() {
         setDraftPhotoUri(`data:${asset.mimeType ?? 'image/jpeg'};base64,${asset.base64}`);
       } else {
         const extension = asset.fileName?.split('.').pop()?.toLowerCase();
-        const safeExtension = extension && ['jpg', 'jpeg', 'png', 'webp', 'heic'].includes(extension)
-          ? extension
-          : 'jpg';
-        const destination = new File(Paths.document, `study-sakha-profile-${Date.now()}.${safeExtension}`);
+        const safeExtension =
+          extension && ['jpg', 'jpeg', 'png', 'webp', 'heic'].includes(extension)
+            ? extension
+            : 'jpg';
+        const destination = new File(
+          Paths.document,
+          `study-sakha-profile-${Date.now()}.${safeExtension}`,
+        );
         await new File(asset.uri).copy(destination);
         setDraftPhotoUri(destination.uri);
       }
     } catch (error) {
       Alert.alert(
         'Unable to select profile photo',
-        error instanceof Error ? error.message : 'Please try another image.'
+        error instanceof Error ? error.message : 'Please try another image.',
       );
     }
   };
@@ -725,7 +643,7 @@ export default function StudySakhaProfileScreen() {
           } catch (error) {
             Alert.alert(
               'Unable to sign out',
-              error instanceof Error ? error.message : 'Please try again.'
+              error instanceof Error ? error.message : 'Please try again.',
             );
           }
         },
@@ -733,16 +651,23 @@ export default function StudySakhaProfileScreen() {
     ]);
   };
 
-  // Interpolated animated widths/heights
-  const animatedNudgeWidth = nudgeBarAnim.interpolate({
-    inputRange: [0, 100],
-    outputRange: ['0%', '100%'],
-  });
-
   const animatedTodayBarHeight = todayBarAnim.interpolate({
     inputRange: [0, 100],
     outputRange: ['0%', '100%'],
   });
+
+  // Banner palette tokens (Blue-Teal-Amber restrained academic header)
+  const bannerGradientColors: [string, string, string] = isDark
+    ? [tokens.colors.surfaceElevated, tokens.colors.primaryLight, tokens.colors.secondaryLight]
+    : [tokens.colors.primaryDark, tokens.colors.primary, tokens.colors.secondary];
+
+  const bannerFg = isDark ? tokens.colors.textPrimary : '#FFFFFF';
+  const bannerSubFg = isDark ? tokens.colors.textSecondary : 'rgba(255, 255, 255, 0.82)';
+  const bannerGlassBg = isDark ? 'rgba(255, 255, 255, 0.06)' : 'rgba(255, 255, 255, 0.14)';
+  const bannerGlassBorder = isDark ? tokens.colors.border : 'rgba(255, 255, 255, 0.22)';
+  const bannerDividerColor = isDark ? tokens.colors.divider : 'rgba(255, 255, 255, 0.16)';
+  const bannerRingTrack = isDark ? tokens.colors.borderStrong : 'rgba(255, 255, 255, 0.24)';
+  const bannerRingStroke = isDark ? tokens.colors.secondary : '#73C7C0';
 
   // ============================================================================
   // RENDER
@@ -750,90 +675,7 @@ export default function StudySakhaProfileScreen() {
 
   return (
     <Shell active="Profile" title="" scroll={false} contentPadding={0}>
-      <View style={[styles.safeArea, { backgroundColor: theme.appBg }]}>
-      <View style={[styles.appContainer, { backgroundColor: theme.appBg }]}>
-        {/* ==================== TOP APP HEADER ==================== */}
-        <View
-          style={[
-            styles.header,
-            {
-              backgroundColor: theme.headerBg,
-              borderBottomColor: theme.headerBorder,
-            },
-          ]}
-        >
-          <View style={styles.headerLeft}>
-            <TouchableOpacity
-              activeOpacity={0.7}
-              onPress={() => showToast('Navigation drawer opened')}
-              style={styles.headerIconBtn}
-            >
-              <Menu size={20} color={theme.iconDefault} />
-            </TouchableOpacity>
-
-            <View style={styles.brandRow}>
-              <LinearGradient
-                colors={['#FBBF24', '#F97316']}
-                start={{ x: 0, y: 0 }}
-                end={{ x: 1, y: 1 }}
-                style={styles.brandLogoBox}
-              >
-                <Text style={styles.brandOwlEmoji}>🦉</Text>
-              </LinearGradient>
-              <View style={styles.brandTextRow}>
-                <Text style={[styles.brandStudyText, { color: theme.textPrimary }]}>
-                  Study
-                </Text>
-                <Text style={styles.brandSakhaText}> Sakha</Text>
-              </View>
-            </View>
-          </View>
-
-          <View style={styles.headerRight}>
-            <TouchableOpacity
-              activeOpacity={0.7}
-              onPress={handleToggleDarkMode}
-              accessibilityLabel="Toggle Theme"
-              style={styles.headerIconBtn}
-            >
-              {isDark ? (
-                <Sun size={18} color="#FBBF24" />
-              ) : (
-                <Moon size={18} color={theme.iconDefault} />
-              )}
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              activeOpacity={0.7}
-              onPress={() => showToast('2 unread exam updates')}
-              style={styles.headerIconBtn}
-            >
-              <Bell size={18} color={theme.iconDefault} />
-              <View
-                style={[
-                  styles.notifBadge,
-                  { borderColor: theme.appBg },
-                ]}
-              >
-                <Text style={styles.notifBadgeText}>2</Text>
-              </View>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              activeOpacity={0.75}
-              onPress={() => setNotesVisible(true)}
-              accessibilityLabel="UX Design Notes"
-              style={[
-                styles.headerIconBtn,
-                { backgroundColor: theme.blueSoftBg },
-              ]}
-            >
-              <Sparkles size={18} color={theme.blueSoftText} />
-            </TouchableOpacity>
-          </View>
-        </View>
-
-        {/* ==================== SCROLLABLE MAIN CONTENT ==================== */}
+      <View style={[styles.safeArea, { backgroundColor: tokens.colors.background }]}>
         <ScrollView
           style={styles.scrollView}
           contentContainerStyle={[
@@ -842,39 +684,40 @@ export default function StudySakhaProfileScreen() {
           ]}
           showsVerticalScrollIndicator={false}
         >
-          {/* 1. SMART HERO PROFILE CARD */}
+          {/* 1. SSDS HERO PROFILE BANNER */}
           <View
+            testID="profile-hero-banner"
             style={[
               styles.heroCard,
+              tokens.shadows.elevation2,
               {
                 width: '100%',
                 maxWidth: profileContentMaxWidth,
                 alignSelf: 'center',
                 padding: isCompactPhone ? 14 : 20,
-                backgroundColor: isDark ? '#0F172A' : '#1E3A8A',
+                borderRadius: tokens.radius['2xl'],
+                borderWidth: 1,
+                borderColor: isDark ? tokens.colors.border : tokens.colors.primaryDark,
+                backgroundColor: isDark ? tokens.colors.surface : tokens.colors.primary,
               },
             ]}
           >
-            {/* Hero Gradient Background (native LinearGradient avoids Android Svg absoluteFill clipping) */}
             <LinearGradient
-              colors={isDark ? ['#090D16', '#172554', '#1D4ED8'] : ['#0F172A', '#1E3A8A', '#2563EB']}
+              colors={bannerGradientColors}
               start={{ x: 0, y: 0 }}
               end={{ x: 1, y: 1 }}
               style={StyleSheet.absoluteFill}
               pointerEvents="none"
             />
 
-            {/* Subtle geometric ring accents */}
-            <View style={styles.heroRingOuter} pointerEvents="none" />
-            <View style={styles.heroRingInner} pointerEvents="none" />
-
             {/* Top Row: Avatar + Identity + Quick Edit */}
             <View style={styles.heroTopRow}>
               <View style={[styles.heroIdentityGroup, { gap: isCompactPhone ? 12 : 14 }]}>
-                {/* Avatar with Profile Completion SVG Ring */}
                 <TouchableOpacity
                   activeOpacity={0.85}
                   onPress={() => handleOpenSheet('edit')}
+                  accessibilityRole="button"
+                  accessibilityLabel="Change profile photo"
                   style={styles.heroAvatarWrapper}
                 >
                   <Svg width={68} height={68} viewBox="0 0 68 68">
@@ -883,7 +726,7 @@ export default function StudySakhaProfileScreen() {
                       cy={34}
                       r={31}
                       fill="none"
-                      stroke="rgba(255,255,255,0.2)"
+                      stroke={bannerRingTrack}
                       strokeWidth={3}
                     />
                     <AnimatedCircle
@@ -891,7 +734,7 @@ export default function StudySakhaProfileScreen() {
                       cy={34}
                       r={31}
                       fill="none"
-                      stroke="#38BDF8"
+                      stroke={bannerRingStroke}
                       strokeWidth={3}
                       strokeLinecap="round"
                       strokeDasharray={HERO_RING_CIRCUMFERENCE}
@@ -905,50 +748,105 @@ export default function StudySakhaProfileScreen() {
                     name={profile.name || initials}
                     source={profile.photoUri ? { uri: profile.photoUri } : undefined}
                     size={58}
-                    style={{ position: 'absolute', top: 5, left: 5 }}
+                    style={styles.heroAvatarInner}
                   />
 
-                  <View style={styles.heroCameraBadge}>
-                    <Camera size={12} color="#0F172A" />
+                  <View
+                    style={[
+                      styles.heroCameraBadge,
+                      {
+                        backgroundColor: tokens.colors.surface,
+                        borderColor: tokens.colors.border,
+                      },
+                    ]}
+                  >
+                    <SSDSIcon icon={Camera} size={12} color="primary" />
                   </View>
                 </TouchableOpacity>
 
                 <View style={styles.heroTextCol}>
                   <View style={styles.heroNameRow}>
-                    <Text style={styles.heroName} numberOfLines={2}>
+                    <SSDSText
+                      variant="SectionTitle"
+                      color={bannerFg}
+                      maxLines={2}
+                      style={styles.heroName}
+                    >
                       {profile.name}
-                    </Text>
-                    <View style={styles.adminPill}>
-                      <Text style={styles.adminPillText}>
+                    </SSDSText>
+                    <View
+                      style={[
+                        styles.rolePill,
+                        {
+                          backgroundColor: bannerGlassBg,
+                          borderColor: bannerGlassBorder,
+                        },
+                      ]}
+                    >
+                      <SSDSText
+                        variant="Overline"
+                        color={isDark ? tokens.colors.primary : '#FFFFFF'}
+                        style={styles.rolePillText}
+                      >
                         {state.user?.role === 'admin' ? 'ADMIN' : 'LEARNER'}
-                      </Text>
+                      </SSDSText>
                     </View>
                   </View>
 
-                  <Text style={styles.heroEmail} numberOfLines={2}>
-                    {profile.email}
-                  </Text>
+                  {!!profile.email && (
+                    <SSDSText
+                      variant="Caption"
+                      color={bannerSubFg}
+                      maxLines={2}
+                      style={styles.heroEmail}
+                    >
+                      {profile.email}
+                    </SSDSText>
+                  )}
 
-                  {/* Interactive Exam Focus Pill */}
+                  {/* Interactive Exam Focus Selector */}
                   <TouchableOpacity
                     activeOpacity={0.8}
                     onPress={() => handleOpenSheet('focus')}
-                    style={styles.heroFocusPill}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Focus: ${profile.focus}. Tap to switch exam`}
+                    style={[
+                      styles.heroFocusPill,
+                      {
+                        backgroundColor: bannerGlassBg,
+                        borderColor: bannerGlassBorder,
+                      },
+                    ]}
                   >
                     <Animated.View
                       style={[
                         styles.focusPulseDot,
-                        { opacity: pulseAnim },
+                        {
+                          backgroundColor: tokens.colors.secondary,
+                          opacity: pulseAnim,
+                        },
                       ]}
                     />
-                    <Text
+                    <SSDSText
+                      variant="Caption"
+                      color={bannerFg}
+                      maxLines={1}
                       style={styles.heroFocusText}
-                      numberOfLines={2}
                     >
                       Focus:{' '}
-                      <Text style={styles.heroFocusBold}>{profile.focus}</Text>
-                    </Text>
-                    <ChevronDown size={14} color="#BFDBFE" />
+                      <SSDSText
+                        variant="Caption"
+                        color={bannerFg}
+                        style={styles.heroFocusBold}
+                      >
+                        {profile.focus}
+                      </SSDSText>
+                    </SSDSText>
+                    <SSDSIcon
+                      icon={ChevronDown}
+                      size={14}
+                      color={isDark ? tokens.colors.textSecondary : '#FFFFFF'}
+                    />
                   </TouchableOpacity>
                 </View>
               </View>
@@ -956,180 +854,218 @@ export default function StudySakhaProfileScreen() {
               <TouchableOpacity
                 activeOpacity={0.8}
                 onPress={() => handleOpenSheet('edit')}
+                accessibilityRole="button"
                 accessibilityLabel="Edit Profile"
-                style={styles.heroQuickEditBtn}
+                hitSlop={8}
+                style={[
+                  styles.heroQuickEditBtn,
+                  {
+                    backgroundColor: bannerGlassBg,
+                    borderColor: bannerGlassBorder,
+                  },
+                ]}
               >
-                <Pencil size={16} color="#FFFFFF" />
+                <SSDSIcon
+                  icon={Pencil}
+                  size={16}
+                  color={isDark ? tokens.colors.textPrimary : '#FFFFFF'}
+                />
               </TouchableOpacity>
             </View>
 
             {/* Glanceable Micro-Metrics Strip */}
-            <View style={[styles.heroMetricsStrip, { gap: isCompactPhone ? 6 : 8 }]}>
+            <View
+              style={[
+                styles.heroMetricsStrip,
+                {
+                  borderTopColor: bannerDividerColor,
+                  gap: isCompactPhone ? 6 : 8,
+                },
+              ]}
+            >
               <TouchableOpacity
                 activeOpacity={0.75}
                 onPress={() => handleSwitchTab('stats')}
-                style={[styles.heroMetricItem, { paddingHorizontal: isCompactPhone ? 4 : 8 }]}
+                style={[
+                  styles.heroMetricItem,
+                  {
+                    backgroundColor: bannerGlassBg,
+                    borderColor: bannerGlassBorder,
+                    paddingHorizontal: isCompactPhone ? 4 : 8,
+                  },
+                ]}
               >
                 <View style={styles.heroMetricValueRow}>
-                  <Text style={styles.heroFireEmoji}>🔥</Text>
-                  <Text style={styles.heroMetricValue} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.85}>
+                  <SSDSIcon
+                    icon={Flame}
+                    size={14}
+                    color={isDark ? tokens.colors.accent : '#FDE68A'}
+                  />
+                  <SSDSText
+                    variant="CardTitle"
+                    color={bannerFg}
+                    truncate
+                    style={styles.heroMetricValue}
+                  >
                     {streak} {streak === 1 ? 'day' : 'days'}
-                  </Text>
+                  </SSDSText>
                 </View>
-                <Text style={styles.heroMetricLabel} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.78}>Study Streak</Text>
+                <SSDSText
+                  variant="Caption"
+                  color={bannerSubFg}
+                  truncate
+                  style={styles.heroMetricLabel}
+                >
+                  Study Streak
+                </SSDSText>
               </TouchableOpacity>
 
               <TouchableOpacity
                 activeOpacity={0.75}
                 onPress={() => handleSwitchTab('stats')}
-                style={[styles.heroMetricItem, { paddingHorizontal: isCompactPhone ? 4 : 8 }]}
+                style={[
+                  styles.heroMetricItem,
+                  {
+                    backgroundColor: bannerGlassBg,
+                    borderColor: bannerGlassBorder,
+                    paddingHorizontal: isCompactPhone ? 4 : 8,
+                  },
+                ]}
               >
                 <View style={styles.heroMetricValueRow}>
-                  <Clock size={14} color="#7DD3FC" />
-                  <Text style={styles.heroMetricValue} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.85}>
+                  <SSDSIcon
+                    icon={Clock}
+                    size={14}
+                    color={isDark ? tokens.colors.secondary : '#99F6E4'}
+                  />
+                  <SSDSText
+                    variant="CardTitle"
+                    color={bannerFg}
+                    truncate
+                    style={styles.heroMetricValue}
+                  >
                     {profile.studyMins} min
-                  </Text>
+                  </SSDSText>
                 </View>
-                <Text style={styles.heroMetricLabel} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.78}>Today&apos;s Study</Text>
+                <SSDSText
+                  variant="Caption"
+                  color={bannerSubFg}
+                  truncate
+                  style={styles.heroMetricLabel}
+                >
+                  Today&apos;s Study
+                </SSDSText>
               </TouchableOpacity>
 
               <TouchableOpacity
                 activeOpacity={0.75}
                 onPress={() => handleOpenSheet('badges')}
-                style={[styles.heroMetricItem, { paddingHorizontal: isCompactPhone ? 4 : 8 }]}
+                style={[
+                  styles.heroMetricItem,
+                  {
+                    backgroundColor: bannerGlassBg,
+                    borderColor: bannerGlassBorder,
+                    paddingHorizontal: isCompactPhone ? 4 : 8,
+                  },
+                ]}
               >
                 <View style={styles.heroMetricValueRow}>
-                  <Award size={14} color="#6EE7B7" />
-                  <Text style={styles.heroMetricValue} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.85}>
+                  <SSDSIcon
+                    icon={Award}
+                    size={14}
+                    color={isDark ? tokens.colors.primary : '#DBEAFE'}
+                  />
+                  <SSDSText
+                    variant="CardTitle"
+                    color={bannerFg}
+                    truncate
+                    style={styles.heroMetricValue}
+                  >
                     {earnedBadges} / {badges.length}
-                  </Text>
+                  </SSDSText>
                 </View>
-                <Text style={styles.heroMetricLabel} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.78}>Badges</Text>
+                <SSDSText
+                  variant="Caption"
+                  color={bannerSubFg}
+                  truncate
+                  style={styles.heroMetricLabel}
+                >
+                  Badges
+                </SSDSText>
               </TouchableOpacity>
             </View>
           </View>
 
-          {/* 2. SMART PROFILE COMPLETION NUDGE (Auto-hides at 100%) */}
+          {/* 2. PROFILE COMPLETION CARD (Auto-hides at 100%) */}
           {completionData.pct < 100 && (
-            <View
-              style={[
-                styles.nudgeCard,
-              { width: '100%', maxWidth: profileContentMaxWidth, alignSelf: 'center' },
-                {
-                  backgroundColor: theme.cardBg,
-                  borderColor: theme.cardBorderStrong,
-                },
-              ]}
+            <SSDSCard
+              testID="profile-completion-card"
+              variant="outlined"
+              compact
+              style={{
+                width: '100%',
+                maxWidth: profileContentMaxWidth,
+                alignSelf: 'center',
+              }}
             >
-              <View style={styles.nudgeLeft}>
-                <View
-                  style={[
-                    styles.nudgeIconBox,
-                    { backgroundColor: theme.blueSoftBg },
-                  ]}
-                >
-                  <UserCheck size={20} color={theme.blueSoftText} />
-                </View>
-
-                <View style={styles.nudgeTextWrap}>
-                  <Text
-                    style={[styles.nudgeTitle, { color: theme.textPrimary }]}
-                    numberOfLines={1}
-                  >
-                    Profile {completionData.pct}% complete
-                  </Text>
-                  <Text
-                    style={[styles.nudgeSubtitle, { color: theme.textSecondary }]}
-                    numberOfLines={1}
-                  >
-                    Add {completionData.missing.join(', ')} for localized exam alerts
-                  </Text>
+              <View style={styles.nudgeRow}>
+                <View style={styles.nudgeLeft}>
                   <View
                     style={[
-                      styles.nudgeTrack,
-                      { backgroundColor: theme.subtleBg },
+                      styles.nudgeIconBox,
+                      { backgroundColor: tokens.colors.primaryLight },
                     ]}
                   >
-                    <Animated.View
-                      style={[
-                        styles.nudgeFillWrap,
-                        { width: animatedNudgeWidth },
-                      ]}
-                    >
-                      <LinearGradient
-                        colors={['#3B82F6', '#0EA5A4']}
-                        start={{ x: 0, y: 0 }}
-                        end={{ x: 1, y: 0 }}
-                        style={styles.nudgeFillGradient}
-                      />
-                    </Animated.View>
+                    <SSDSIcon icon={UserCheck} size={20} color="primary" />
+                  </View>
+
+                  <View style={styles.nudgeTextWrap}>
+                    <SSDSText variant="CardTitle" style={styles.nudgeTitle}>
+                      Profile {completionData.pct}% complete
+                    </SSDSText>
+                    <SSDSText variant="Caption" color="textSecondary" style={styles.nudgeSubtitle}>
+                      Add {completionData.missing.join(', ')} for localized exam alerts
+                    </SSDSText>
+                    <SSDSProgressBar
+                      value={completionData.pct}
+                      color="secondary"
+                      height={6}
+                      showLabel={false}
+                      style={styles.nudgeProgressBar}
+                    />
                   </View>
                 </View>
-              </View>
 
-              <TouchableOpacity
-                activeOpacity={0.85}
-                onPress={() => handleOpenSheet('edit')}
-                style={[
-                  styles.nudgeFinishBtn,
-                  { backgroundColor: theme.ctaPrimaryBg },
-                ]}
-              >
-                <Text
-                  style={[
-                    styles.nudgeFinishText,
-                    { color: theme.ctaPrimaryText },
-                  ]}
+                <SSDSButton
+                  variant="primary"
+                  size="small"
+                  onPress={() => handleOpenSheet('edit')}
+                  accessibilityLabel="Finish profile"
                 >
                   Finish
-                </Text>
-              </TouchableOpacity>
-            </View>
+                </SSDSButton>
+              </View>
+            </SSDSCard>
           )}
 
-          {/* 3. MODERN SEGMENTED TAB BAR */}
+          {/* 3. SSDS SEGMENTED TAB BAR */}
           <View
-            style={[
-              styles.segmentedBar,
-              { width: '100%', maxWidth: profileContentMaxWidth, alignSelf: 'center' },
-              { backgroundColor: theme.segmentedBg },
-            ]}
+            style={{
+              width: '100%',
+              maxWidth: profileContentMaxWidth,
+              alignSelf: 'center',
+            }}
           >
-            {(
-              [
-                { key: 'overview', label: 'Overview' },
-                { key: 'stats', label: 'Statistics' },
-                { key: 'account', label: 'Account' },
-              ] as { key: TabKey; label: string }[]
-            ).map((tab) => {
-              const isActive = activeTab === tab.key;
-              return (
-                <TouchableOpacity
-                  key={tab.key}
-                  activeOpacity={0.8}
-                  onPress={() => handleSwitchTab(tab.key)}
-                  style={[
-                    styles.segmentedTabBtn,
-                    isActive && [
-                      styles.segmentedTabBtnActive,
-                      { backgroundColor: theme.cardBg },
-                    ],
-                  ]}
-                >
-                  <Text
-                    style={[
-                      styles.segmentedTabText,
-                      {
-                        color: isActive ? theme.textPrimary : theme.textSecondary,
-                        fontWeight: isActive ? '700' : '600',
-                      },
-                    ]}
-                  >
-                    {tab.label}
-                  </Text>
-                </TouchableOpacity>
-              );
-            })}
+            <SSDSSegmentedControl<TabKey>
+              fullWidth
+              value={activeTab}
+              onChange={handleSwitchTab}
+              options={[
+                { value: 'overview', label: 'Overview' },
+                { value: 'stats', label: 'Statistics' },
+                { value: 'account', label: 'Account' },
+              ]}
+            />
           </View>
 
           {/* ==================== TAB CONTENT (KEPT MOUNTED TO PREVENT FLICKER) ==================== */}
@@ -1146,242 +1082,163 @@ export default function StudySakhaProfileScreen() {
               collapsable={false}
               style={[styles.tabStack, activeTab !== 'overview' && styles.hiddenTab]}
             >
-                {/* Your Badges Preview Card */}
-                <View
-                  style={[
-                    styles.card,
-                    {
-                      backgroundColor: theme.cardBg,
-                      borderColor: theme.cardBorder,
-                    },
-                  ]}
-                >
-                  <View style={styles.cardHeaderRow}>
-                    <View style={styles.cardHeaderLeft}>
-                      <View
-                        style={[
-                          styles.smallIconBadge,
-                          { backgroundColor: theme.amberSoftBg },
-                        ]}
-                      >
-                        <Trophy size={16} color="#F59E0B" />
-                      </View>
-                      <Text
-                        style={[styles.cardTitle, { color: theme.textPrimary }]}
-                      >
-                        Your Badges
-                      </Text>
-                    </View>
-
-                    <TouchableOpacity
-                      activeOpacity={0.7}
-                      onPress={() => handleOpenSheet('badges')}
-                      style={styles.inlineLinkBtn}
+              {/* Your Badges Preview Card */}
+              <SSDSCard variant="outlined">
+                <View style={styles.cardHeaderRow}>
+                  <View style={styles.cardHeaderLeft}>
+                    <View
+                      style={[
+                        styles.smallIconBadge,
+                        { backgroundColor: tokens.colors.accentSoft },
+                      ]}
                     >
-                      <Text
-                        style={[
-                          styles.inlineLinkText,
-                          { color: theme.blueSoftText },
-                        ]}
-                      >
-                        View all
-                      </Text>
-                      <ChevronRight size={14} color={theme.blueSoftText} />
-                    </TouchableOpacity>
+                      <SSDSIcon icon={Trophy} size={16} color="accent" />
+                    </View>
+                    <SSDSText variant="CardTitle">Your Badges</SSDSText>
                   </View>
 
-                  <View style={styles.badgeGrid3}>
-                    <TouchableOpacity
-                      activeOpacity={0.8}
-                      onPress={() => handleOpenSheet('badges')}
-                      style={[
-                        styles.badgeMiniCard,
-                        {
-                          backgroundColor: theme.amberCardBg,
-                          borderColor: theme.amberCardBorder,
-                        },
-                      ]}
-                    >
-                      <Text style={styles.badgeEmoji}>🔥</Text>
-                      <Text
-                        style={[
-                          styles.badgeMiniTitle,
-                          { color: theme.textPrimary },
-                        ]}
-                      >
-                        {previewBadges[0]?.name ?? 'Badge'}
-                      </Text>
-                      <Text
-                        style={[
-                          styles.badgeMiniStatus,
-                          { color: theme.amberText },
-                        ]}
-                      >
-                        {previewBadges[0]?.earned ? 'Earned' : 'Locked'}
-                      </Text>
-                    </TouchableOpacity>
+                  <SSDSButton
+                    variant="text"
+                    size="small"
+                    trailingIcon={ChevronRight}
+                    onPress={() => handleOpenSheet('badges')}
+                  >
+                    View all
+                  </SSDSButton>
+                </View>
 
-                    <TouchableOpacity
-                      activeOpacity={0.8}
-                      onPress={() => handleOpenSheet('badges')}
-                      style={[
-                        styles.badgeMiniCard,
-                        {
-                          backgroundColor: theme.indigoCardBg,
-                          borderColor: theme.indigoCardBorder,
-                        },
-                      ]}
-                    >
-                      <Text style={styles.badgeEmoji}>⚡</Text>
-                      <Text
-                        style={[
-                          styles.badgeMiniTitle,
-                          { color: theme.textPrimary },
-                        ]}
-                      >
-                        {previewBadges[1]?.name ?? 'Badge'}
-                      </Text>
-                      <Text
-                        style={[
-                          styles.badgeMiniStatus,
-                          { color: theme.indigoText },
-                        ]}
-                      >
-                        {previewBadges[1]?.earned ? 'Earned' : 'Locked'}
-                      </Text>
-                    </TouchableOpacity>
+                <View style={styles.badgeGrid3}>
+                  {previewBadges.map((badge, index) => {
+                    const BadgeIcon = getBadgeIcon(badge.id);
+                    const isEarned = badge.earned;
+                    const tintBg = !isEarned
+                      ? tokens.colors.surfaceSecondary
+                      : index === 0
+                        ? tokens.colors.accentSoft
+                        : index === 1
+                          ? tokens.colors.primaryLight
+                          : tokens.colors.secondaryLight;
+                    const tintBorder = !isEarned
+                      ? tokens.colors.border
+                      : index === 0
+                        ? tokens.colors.accent
+                        : index === 1
+                          ? tokens.colors.primary
+                          : tokens.colors.secondary;
+                    const iconColor = !isEarned
+                      ? 'textTertiary'
+                      : index === 0
+                        ? 'accent'
+                        : index === 1
+                          ? 'primary'
+                          : 'secondary';
 
-                    <TouchableOpacity
-                      activeOpacity={0.8}
-                      onPress={() => handleOpenSheet('badges')}
-                      style={[
-                        styles.badgeMiniCard,
-                        !previewBadges[2]?.earned && styles.badgeMiniLocked,
-                        {
-                          backgroundColor: previewBadges[2]?.earned
-                            ? theme.amberCardBg
-                            : theme.slateDashedBg,
-                          borderColor: previewBadges[2]?.earned
-                            ? theme.amberCardBorder
-                            : theme.slateDashedBorder,
-                        },
-                      ]}
-                    >
-                      <Text
+                    return (
+                      <TouchableOpacity
+                        key={badge.id}
+                        activeOpacity={0.8}
+                        onPress={() => handleOpenSheet('badges')}
+                        accessibilityRole="button"
+                        accessibilityLabel={`${badge.name} badge, ${isEarned ? 'Earned' : 'Locked'}`}
                         style={[
-                          styles.badgeEmoji,
-                          !previewBadges[2]?.earned && styles.lockedEmoji,
-                        ]}
-                      >
-                        🎯
-                      </Text>
-                      <Text
-                        style={[
-                          styles.badgeMiniTitle,
+                          styles.badgeMiniCard,
+                          !isEarned && styles.badgeMiniLocked,
                           {
-                            color: previewBadges[2]?.earned
-                              ? theme.textPrimary
-                              : theme.textSecondary,
+                            backgroundColor: tintBg,
+                            borderColor: tintBorder,
+                            borderRadius: tokens.radius.lg,
                           },
                         ]}
                       >
-                        {previewBadges[2]?.name ?? 'Badge'}
-                      </Text>
-                      {previewBadges[2]?.earned ? (
-                        <Text
+                        <View
                           style={[
-                            styles.badgeMiniStatus,
-                            { color: theme.amberText },
+                            styles.badgeIconCircle,
+                            {
+                              backgroundColor: isEarned
+                                ? tokens.colors.surface
+                                : tokens.colors.surfaceTertiary,
+                            },
                           ]}
                         >
-                          Earned
-                        </Text>
-                      ) : (
-                        <Text style={styles.badgeMiniLockedStatus}>
-                          {streak} / 30 streak days
-                        </Text>
-                      )}
-                    </TouchableOpacity>
+                          <SSDSIcon icon={BadgeIcon} size={18} color={iconColor} />
+                        </View>
+                        <SSDSText
+                          variant="Caption"
+                          color={isEarned ? 'textPrimary' : 'textSecondary'}
+                          align="center"
+                          maxLines={2}
+                          style={styles.badgeMiniTitle}
+                        >
+                          {badge.name}
+                        </SSDSText>
+                        <SSDSText
+                          variant="Caption"
+                          color={isEarned ? iconColor : 'textTertiary'}
+                          align="center"
+                          maxLines={2}
+                          style={styles.badgeMiniStatus}
+                        >
+                          {isEarned
+                            ? 'Earned'
+                            : badge.id === 'b4'
+                              ? `${streak} / 30 streak days`
+                              : 'Locked'}
+                        </SSDSText>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </View>
+              </SSDSCard>
+
+              {/* Quick Actions Bento */}
+              <View style={styles.bentoGrid2}>
+                <SSDSCard
+                  variant="outlined"
+                  interactive
+                  onPress={() => handleOpenSheet('focus')}
+                  accessibilityLabel="Switch Focus"
+                  style={styles.bentoFlexCard}
+                >
+                  <View
+                    style={[
+                      styles.bentoIconBox,
+                      { backgroundColor: tokens.colors.secondaryLight },
+                    ]}
+                  >
+                    <SSDSIcon icon={Repeat} size={16} color="secondary" />
                   </View>
-                </View>
+                  <SSDSText variant="CardTitle" style={styles.bentoActionTitle}>
+                    Switch Focus
+                  </SSDSText>
+                  <SSDSText variant="Caption" color="textSecondary">
+                    UPSC, RAS, SSC...
+                  </SSDSText>
+                </SSDSCard>
 
-                {/* Quick Actions Bento */}
-                <View style={styles.bentoGrid2}>
-                  <TouchableOpacity
-                    activeOpacity={0.8}
-                    onPress={() => handleOpenSheet('focus')}
+                <SSDSCard
+                  variant="outlined"
+                  interactive
+                  onPress={() => nav.navigate('StudyPlanner')}
+                  accessibilityLabel="AI Study Plan"
+                  style={styles.bentoFlexCard}
+                >
+                  <View
                     style={[
-                      styles.bentoActionCard,
-                      {
-                        backgroundColor: theme.cardBg,
-                        borderColor: theme.cardBorder,
-                      },
+                      styles.bentoIconBox,
+                      { backgroundColor: tokens.colors.primaryLight },
                     ]}
                   >
-                    <View
-                      style={[
-                        styles.bentoIconBox,
-                        { backgroundColor: theme.tealSoftBg },
-                      ]}
-                    >
-                      <Repeat size={16} color="#0EA5A4" />
-                    </View>
-                    <Text
-                      style={[
-                        styles.bentoActionTitle,
-                        { color: theme.textPrimary },
-                      ]}
-                    >
-                      Switch Focus
-                    </Text>
-                    <Text
-                      style={[
-                        styles.bentoActionSub,
-                        { color: theme.textSecondary },
-                      ]}
-                    >
-                      UPSC, RAS, SSC...
-                    </Text>
-                  </TouchableOpacity>
-
-                  <TouchableOpacity
-                    activeOpacity={0.8}
-                    onPress={() => nav.navigate('StudyPlanner')}
-                    style={[
-                      styles.bentoActionCard,
-                      {
-                        backgroundColor: theme.cardBg,
-                        borderColor: theme.cardBorder,
-                      },
-                    ]}
-                  >
-                    <View
-                      style={[
-                        styles.bentoIconBox,
-                        { backgroundColor: theme.violetSoftBg },
-                      ]}
-                    >
-                      <Sparkles size={16} color={theme.violetText} />
-                    </View>
-                    <Text
-                      style={[
-                        styles.bentoActionTitle,
-                        { color: theme.textPrimary },
-                      ]}
-                    >
-                      AI Study Plan
-                    </Text>
-                    <Text
-                      style={[
-                        styles.bentoActionSub,
-                        { color: theme.textSecondary },
-                      ]}
-                    >
-                      Tailored to {profile.focus}
-                    </Text>
-                  </TouchableOpacity>
-                </View>
+                    <SSDSIcon icon={Sparkles} size={16} color="primary" />
+                  </View>
+                  <SSDSText variant="CardTitle" style={styles.bentoActionTitle}>
+                    AI Study Plan
+                  </SSDSText>
+                  <SSDSText variant="Caption" color="textSecondary">
+                    Tailored to {profile.focus}
+                  </SSDSText>
+                </SSDSCard>
               </View>
+            </View>
 
             {/* ==================== TAB 2: STATISTICS ==================== */}
             <View
@@ -1389,282 +1246,193 @@ export default function StudySakhaProfileScreen() {
               collapsable={false}
               style={[styles.tabStack, activeTab !== 'stats' && styles.hiddenTab]}
             >
-                {/* Weekly Study Activity Bar Chart */}
-                <View
-                  style={[
-                    styles.card,
-                    {
-                      backgroundColor: theme.cardBg,
-                      borderColor: theme.cardBorder,
-                    },
-                  ]}
-                >
-                  <View style={styles.weeklyHeader}>
-                    <View>
-                      <Text
-                        style={[styles.cardTitle, { color: theme.textPrimary }]}
+              {/* Weekly Study Activity Bar Chart */}
+              <SSDSCard variant="outlined">
+                <View style={styles.weeklyHeader}>
+                  <View style={styles.weeklyTitleBlock}>
+                    <SSDSText variant="CardTitle">Weekly Study Activity</SSDSText>
+                    <SSDSText variant="Caption" color="textSecondary">
+                      Mon – Sun focus minutes
+                    </SSDSText>
+                  </View>
+                  <SSDSBadge variant="success" size="md">
+                    {weeklyData.filter((day) => day.minutes > 0).length}d Active
+                  </SSDSBadge>
+                </View>
+
+                <View style={styles.barChartRow}>
+                  {weeklyData.map((day, idx) => (
+                    <View key={day.key} style={styles.barCol}>
+                      <View style={styles.barTrack}>
+                        {day.today ? (
+                          <Animated.View
+                            style={[
+                              styles.todayBarWrap,
+                              { height: animatedTodayBarHeight },
+                            ]}
+                          >
+                            <LinearGradient
+                              colors={[tokens.colors.secondary, tokens.colors.primary]}
+                              start={{ x: 0.5, y: 0 }}
+                              end={{ x: 0.5, y: 1 }}
+                              style={styles.todayBarGradient}
+                            />
+                          </Animated.View>
+                        ) : (
+                          <View
+                            style={[
+                              styles.barFill,
+                              {
+                                height: `${day.height}%` as `${number}%`,
+                                backgroundColor:
+                                  day.minutes > 0
+                                    ? idx >= 5
+                                      ? tokens.colors.secondaryLight
+                                      : tokens.colors.primaryLight
+                                    : tokens.colors.surfaceTertiary,
+                                borderColor:
+                                  day.minutes > 0 ? tokens.colors.border : 'transparent',
+                                borderWidth: day.minutes > 0 ? 1 : 0,
+                              },
+                            ]}
+                          />
+                        )}
+                      </View>
+                      <SSDSText
+                        variant="Caption"
+                        color={day.today ? 'primary' : 'textSecondary'}
+                        style={{ fontWeight: day.today ? '700' : '500' }}
                       >
-                        Weekly Study Activity
-                      </Text>
-                      <Text
-                        style={[
-                          styles.weeklySub,
-                          { color: theme.textSecondary },
-                        ]}
-                      >
-                        Mon – Sun focus minutes
-                      </Text>
+                        {day.label}
+                      </SSDSText>
                     </View>
+                  ))}
+                </View>
+              </SSDSCard>
+
+              {/* 2x2 Bento KPI Grid */}
+              <View style={styles.kpiGrid}>
+                <SSDSCard
+                  variant="outlined"
+                  style={[styles.kpiCard, { width: kpiCardWidth }]}
+                >
+                  <View style={styles.kpiTopRow}>
                     <View
                       style={[
-                        styles.activeDaysPill,
-                        { backgroundColor: theme.emeraldSoftBg },
+                        styles.bentoIconBoxNoMargin,
+                        { backgroundColor: tokens.colors.accentSoft },
                       ]}
                     >
-                      <Text
-                        style={[
-                          styles.activeDaysText,
-                          { color: theme.emeraldText },
-                        ]}
-                      >
-                        {weeklyData.filter((day) => day.minutes > 0).length}d Active
-                      </Text>
+                      <SSDSIcon icon={Flame} size={18} color="accent" />
                     </View>
+                    <SSDSBadge variant="premium" size="sm">
+                      Active
+                    </SSDSBadge>
                   </View>
+                  <SSDSText variant="SectionTitle" style={styles.kpiValue}>
+                    {streak}{' '}
+                    <SSDSText variant="BodySecondary" color="textTertiary">
+                      days
+                    </SSDSText>
+                  </SSDSText>
+                  <SSDSText variant="Caption" color="textSecondary">
+                    Study streak
+                  </SSDSText>
+                </SSDSCard>
 
-                  <View style={styles.barChartRow}>
-                    {weeklyData.map((day, idx) => (
-                      <View key={day.key} style={styles.barCol}>
-                        <View style={styles.barTrack}>
-                          {day.today ? (
-                            <Animated.View
-                              style={[
-                                styles.todayBarWrap,
-                                { height: animatedTodayBarHeight },
-                              ]}
-                            >
-                              <LinearGradient
-                                colors={['#38BDF8', '#2563EB']}
-                                start={{ x: 0.5, y: 0 }}
-                                end={{ x: 0.5, y: 1 }}
-                                style={styles.todayBarGradient}
-                              />
-                            </Animated.View>
-                          ) : (
-                            <View
-                              style={[
-                                styles.barFill,
-                                {
-                                  height: `${day.height}%` as `${number}%`,
-                                  backgroundColor:
-                                    idx === 4 ? theme.barFri : idx > 4 ? theme.barSat : theme.barInactive,
-                                },
-                              ]}
-                            />
-                          )}
-                        </View>
-                        <Text
-                          style={[
-                            styles.barDayLabel,
-                            {
-                              color: day.today ? theme.blueSoftText : theme.textSecondary,
-                              fontWeight: day.today ? '800' : '500',
-                            },
-                          ]}
-                        >
-                          {day.label}
-                        </Text>
-                      </View>
-                    ))}
-                  </View>
-                </View>
-
-                {/* 2x2 Bento KPI Grid */}
-                <View style={styles.kpiGrid}>
-                  <View
-                    style={[
-                      styles.kpiCard,
-                      {
-                        backgroundColor: theme.cardBg,
-                        borderColor: theme.cardBorder,
-                      },
-                    ]}
-                  >
-                    <View style={styles.kpiTopRow}>
-                      <View
-                        style={[
-                          styles.bentoIconBoxNoMargin,
-                          { backgroundColor: theme.amberSoftBg },
-                        ]}
-                      >
-                        <Flame size={20} color="#F59E0B" />
-                      </View>
-                      <View
-                        style={[
-                          styles.kpiPill,
-                          { backgroundColor: theme.amberSoftBg },
-                        ]}
-                      >
-                        <Text
-                          style={[
-                            styles.kpiPillText,
-                            { color: theme.amberText },
-                          ]}
-                        >
-                          Active
-                        </Text>
-                      </View>
-                    </View>
-                    <Text
-                      style={[styles.kpiValue, { color: theme.textPrimary }]}
-                    >
-                      {streak} <Text style={styles.kpiUnit}>days</Text>
-                    </Text>
-                    <Text
-                      style={[styles.kpiLabel, { color: theme.textSecondary }]}
-                    >
-                      Study streak
-                    </Text>
-                  </View>
-
-                  <View
-                    style={[
-                      styles.kpiCard,
-                      {
-                        backgroundColor: theme.cardBg,
-                        borderColor: theme.cardBorder,
-                      },
-                    ]}
-                  >
-                    <View style={styles.kpiTopRow}>
-                      <View
-                        style={[
-                          styles.bentoIconBoxNoMargin,
-                          { backgroundColor: theme.blueSoftBg },
-                        ]}
-                      >
-                        <Clock size={20} color={theme.blueSoftText} />
-                      </View>
-                      <View
-                        style={[
-                          styles.kpiPill,
-                          { backgroundColor: theme.blueSoftBg },
-                        ]}
-                      >
-                        <Text
-                          style={[
-                            styles.kpiPillText,
-                            { color: theme.blueSoftText },
-                          ]}
-                        >
-                          All time
-                        </Text>
-                      </View>
-                    </View>
-                    <Text
-                      style={[styles.kpiValue, { color: theme.textPrimary }]}
-                    >
-                      {totalStudyMins} <Text style={styles.kpiUnit}>min</Text>
-                    </Text>
-                    <Text
-                      style={[styles.kpiLabel, { color: theme.textSecondary }]}
-                    >
-                      Total study time
-                    </Text>
-                  </View>
-
-                  <TouchableOpacity
-                    activeOpacity={0.8}
-                    onPress={() => nav.navigate('StudyPlanner')}
-                    style={[
-                      styles.kpiCard,
-                      {
-                        backgroundColor: theme.cardBg,
-                        borderColor: theme.cardBorder,
-                      },
-                    ]}
-                  >
-                    <View style={styles.kpiTopRow}>
-                      <View
-                        style={[
-                          styles.bentoIconBoxNoMargin,
-                          { backgroundColor: theme.emeraldSoftBg },
-                        ]}
-                      >
-                        <CheckCircle2 size={20} color={theme.emeraldText} />
-                      </View>
-                      <Plus size={16} color={theme.textMuted} />
-                    </View>
-                    <Text
-                      style={[styles.kpiValue, { color: theme.textPrimary }]}
-                    >
-                      {(state.plannerTasks ?? []).filter((task) => task.completedOn === task.targetDate).length}
-                    </Text>
-                    <Text
-                      style={[styles.kpiLabel, { color: theme.textSecondary }]}
-                    >
-                      Tasks completed
-                    </Text>
-                  </TouchableOpacity>
-
-                  <TouchableOpacity
-                    activeOpacity={0.8}
-                    onPress={() => nav.navigate('Tests')}
-                    style={[
-                      styles.kpiCard,
-                      {
-                        backgroundColor: theme.cardBg,
-                        borderColor: theme.cardBorder,
-                      },
-                    ]}
-                  >
-                    <View style={styles.kpiTopRow}>
-                      <View
-                        style={[
-                          styles.bentoIconBoxNoMargin,
-                          { backgroundColor: theme.violetSoftBg },
-                        ]}
-                      >
-                        <BarChart3 size={20} color={theme.violetText} />
-                      </View>
-                      <ArrowUpRight size={16} color={theme.textMuted} />
-                    </View>
-                    <Text
-                      style={[styles.kpiValue, { color: theme.textPrimary }]}
-                    >
-                      {state.results.length}
-                    </Text>
-                    <Text
-                      style={[styles.kpiLabel, { color: theme.textSecondary }]}
-                    >
-                      Tests taken
-                    </Text>
-                  </TouchableOpacity>
-                </View>
-
-                {/* Full-Width Analytics CTA */}
-                <TouchableOpacity
-                  activeOpacity={0.9}
-                  onPress={() => nav.navigate('Statistics')}
-                  style={[
-                    styles.fullStatsBtn,
-                    { backgroundColor: theme.ctaPrimaryBg },
-                  ]}
+                <SSDSCard
+                  variant="outlined"
+                  style={[styles.kpiCard, { width: kpiCardWidth }]}
                 >
-                  <View style={styles.fullStatsLeft}>
-                    <TrendingUp size={16} color={theme.ctaPrimaryText} />
-                    <Text
+                  <View style={styles.kpiTopRow}>
+                    <View
                       style={[
-                        styles.fullStatsText,
-                        { color: theme.ctaPrimaryText },
+                        styles.bentoIconBoxNoMargin,
+                        { backgroundColor: tokens.colors.primaryLight },
                       ]}
                     >
-                      Open Full Statistics
-                    </Text>
+                      <SSDSIcon icon={Clock} size={18} color="primary" />
+                    </View>
+                    <SSDSBadge variant="primary" size="sm">
+                      All time
+                    </SSDSBadge>
                   </View>
-                  <ArrowRight size={16} color={theme.ctaPrimaryText} />
-                </TouchableOpacity>
+                  <SSDSText variant="SectionTitle" style={styles.kpiValue}>
+                    {totalStudyMins}{' '}
+                    <SSDSText variant="BodySecondary" color="textTertiary">
+                      min
+                    </SSDSText>
+                  </SSDSText>
+                  <SSDSText variant="Caption" color="textSecondary">
+                    Total study time
+                  </SSDSText>
+                </SSDSCard>
+
+                <SSDSCard
+                  variant="outlined"
+                  interactive
+                  onPress={() => nav.navigate('StudyPlanner')}
+                  accessibilityLabel="Tasks completed"
+                  style={[styles.kpiCard, { width: kpiCardWidth }]}
+                >
+                  <View style={styles.kpiTopRow}>
+                    <View
+                      style={[
+                        styles.bentoIconBoxNoMargin,
+                        { backgroundColor: tokens.colors.successBackground },
+                      ]}
+                    >
+                      <SSDSIcon icon={CheckCircle2} size={18} color="success" />
+                    </View>
+                    <SSDSIcon icon={Plus} size={16} color="textTertiary" />
+                  </View>
+                  <SSDSText variant="SectionTitle" style={styles.kpiValue}>
+                    {completedTasksCount}
+                  </SSDSText>
+                  <SSDSText variant="Caption" color="textSecondary">
+                    Tasks completed
+                  </SSDSText>
+                </SSDSCard>
+
+                <SSDSCard
+                  variant="outlined"
+                  interactive
+                  onPress={() => nav.navigate('Tests')}
+                  accessibilityLabel="Tests taken"
+                  style={[styles.kpiCard, { width: kpiCardWidth }]}
+                >
+                  <View style={styles.kpiTopRow}>
+                    <View
+                      style={[
+                        styles.bentoIconBoxNoMargin,
+                        { backgroundColor: tokens.colors.secondaryLight },
+                      ]}
+                    >
+                      <SSDSIcon icon={ChartNoAxesCombined} size={18} color="secondary" />
+                    </View>
+                    <SSDSIcon icon={ArrowUpRight} size={16} color="textTertiary" />
+                  </View>
+                  <SSDSText variant="SectionTitle" style={styles.kpiValue}>
+                    {state.results.length}
+                  </SSDSText>
+                  <SSDSText variant="Caption" color="textSecondary">
+                    Tests taken
+                  </SSDSText>
+                </SSDSCard>
               </View>
+
+              {/* Full-Width Analytics CTA */}
+              <SSDSButton
+                variant="primary"
+                size="large"
+                fullWidth
+                leadingIcon={TrendingUp}
+                trailingIcon={ArrowRight}
+                onPress={() => nav.navigate('Statistics')}
+              >
+                Open Full Statistics
+              </SSDSButton>
+            </View>
 
             {/* ==================== TAB 3: ACCOUNT ==================== */}
             <View
@@ -1672,487 +1440,278 @@ export default function StudySakhaProfileScreen() {
               collapsable={false}
               style={[styles.tabStack, activeTab !== 'account' && styles.hiddenTab]}
             >
-                {/* Personal Details Card */}
-                <View
-                  style={[
-                    styles.groupedCard,
-                    {
-                      backgroundColor: theme.cardBg,
-                      borderColor: theme.cardBorder,
-                    },
-                  ]}
-                >
-                  <View
-                    style={[
-                      styles.groupedCardHeader,
-                      { borderBottomColor: theme.divider },
-                    ]}
+              {/* Personal Details Card */}
+              <SSDSSurface
+                variant="outlined"
+                radius="lg"
+                padding={0}
+                style={styles.groupedSurface}
+              >
+                <View style={styles.groupedCardHeader}>
+                  <SSDSText variant="CardTitle">Personal Information</SSDSText>
+                  <SSDSButton
+                    variant="text"
+                    size="small"
+                    trailingIcon={Pencil}
+                    onPress={() => handleOpenSheet('edit')}
                   >
-                    <Text
-                      style={[styles.cardTitle, { color: theme.textPrimary }]}
-                    >
-                      Personal Information
-                    </Text>
-                    <TouchableOpacity
-                      activeOpacity={0.7}
-                      onPress={() => handleOpenSheet('edit')}
-                      style={styles.inlineLinkBtn}
-                    >
-                      <Text
-                        style={[
-                          styles.inlineEditText,
-                          { color: theme.blueSoftText },
-                        ]}
-                      >
-                        Edit
-                      </Text>
-                      <Pencil size={12} color={theme.blueSoftText} />
-                    </TouchableOpacity>
-                  </View>
+                    Edit
+                  </SSDSButton>
+                </View>
 
-                  {/* Name Row */}
-                  <View
-                    style={[
-                      styles.infoRow,
-                      { borderBottomColor: theme.divider },
-                    ]}
+                <SSDSDivider />
+
+                {/* Name Row */}
+                <View style={styles.infoRow}>
+                  <View style={styles.infoRowLeft}>
+                    <SSDSIcon icon={UserRound} size={16} color="textTertiary" />
+                    <SSDSText variant="Caption" color="textSecondary">
+                      Name
+                    </SSDSText>
+                  </View>
+                  <SSDSText
+                    variant="Caption"
+                    color="textPrimary"
+                    maxLines={2}
+                    style={styles.infoValue}
                   >
-                    <View style={styles.infoRowLeft}>
-                      <User size={16} color={theme.iconMuted} />
-                      <Text
-                        style={[
-                          styles.infoLabel,
-                          { color: theme.textSecondary },
-                        ]}
-                      >
-                        Name
-                      </Text>
-                    </View>
-                    <Text
-                      style={[styles.infoValue, { color: theme.textPrimary }]}
-                    >
-                      {profile.name}
-                    </Text>
-                  </View>
+                    {profile.name}
+                  </SSDSText>
+                </View>
 
-                  {/* Email Row */}
-                  <View
-                    style={[
-                      styles.infoRow,
-                      { borderBottomColor: theme.divider },
-                    ]}
-                  >
-                    <View style={styles.infoRowLeft}>
-                      <Mail size={16} color={theme.iconMuted} />
-                      <Text
-                        style={[
-                          styles.infoLabel,
-                          { color: theme.textSecondary },
-                        ]}
-                      >
-                        Email
-                      </Text>
-                    </View>
-                    <View style={styles.emailValueWrap}>
-                      <Text
-                        style={[styles.infoValue, { color: theme.textPrimary }]}
-                        numberOfLines={1}
-                      >
-                        {profile.email}
-                      </Text>
-                      <BadgeCheck size={14} color="#3B82F6" />
-                    </View>
-                  </View>
+                <SSDSDivider inset />
 
-                  {/* Birthday Row */}
-                  <View
-                    style={[
-                      styles.infoRow,
-                      { borderBottomColor: theme.divider },
-                    ]}
-                  >
-                    <View style={styles.infoRowLeft}>
-                      <Cake size={16} color={theme.iconMuted} />
-                      <Text
-                        style={[
-                          styles.infoLabel,
-                          { color: theme.textSecondary },
-                        ]}
-                      >
-                        Birthday
-                      </Text>
-                    </View>
-                    <TouchableOpacity
-                      activeOpacity={0.7}
-                      onPress={() => handleOpenSheet('edit')}
-                    >
-                      <Text
-                        style={[
-                          styles.infoValue,
-                          {
-                            color: profile.birthday
-                              ? theme.textPrimary
-                              : theme.blueSoftText,
-                          },
-                        ]}
-                      >
-                        {profile.birthday
-                          ? formatDisplayDate(profile.birthday)
-                          : '+ Add'}
-                      </Text>
-                    </TouchableOpacity>
+                {/* Email Row */}
+                <View style={styles.infoRow}>
+                  <View style={styles.infoRowLeft}>
+                    <SSDSIcon icon={Mail} size={16} color="textTertiary" />
+                    <SSDSText variant="Caption" color="textSecondary">
+                      Email
+                    </SSDSText>
                   </View>
-
-                  {/* Phone Row */}
-                  <View
-                    style={[
-                      styles.infoRow,
-                      { borderBottomColor: theme.divider },
-                    ]}
-                  >
-                    <View style={styles.infoRowLeft}>
-                      <Phone size={16} color={theme.iconMuted} />
-                      <Text
-                        style={[
-                          styles.infoLabel,
-                          { color: theme.textSecondary },
-                        ]}
-                      >
-                        Phone
-                      </Text>
-                    </View>
-                    <TouchableOpacity
-                      activeOpacity={0.7}
-                      onPress={() => handleOpenSheet('edit')}
+                  <View style={styles.emailValueWrap}>
+                    <SSDSText
+                      variant="Caption"
+                      color="textPrimary"
+                      maxLines={1}
+                      style={styles.infoValue}
                     >
-                      <Text
-                        style={[
-                          styles.infoValue,
-                          {
-                            color: profile.phone
-                              ? theme.textPrimary
-                              : theme.blueSoftText,
-                          },
-                        ]}
-                      >
-                        {profile.phone || '+ Add'}
-                      </Text>
-                    </TouchableOpacity>
-                  </View>
-
-                  {/* City Row */}
-                  <View
-                    style={[
-                      styles.infoRow,
-                      { borderBottomColor: theme.divider },
-                    ]}
-                  >
-                    <View style={styles.infoRowLeft}>
-                      <MapPin size={16} color={theme.iconMuted} />
-                      <Text
-                        style={[
-                          styles.infoLabel,
-                          { color: theme.textSecondary },
-                        ]}
-                      >
-                        Current City
-                      </Text>
-                    </View>
-                    <TouchableOpacity
-                      activeOpacity={0.7}
-                      onPress={() => handleOpenSheet('edit')}
-                    >
-                      <Text
-                        style={[
-                          styles.infoValue,
-                          {
-                            color: profile.city
-                              ? theme.textPrimary
-                              : theme.blueSoftText,
-                          },
-                        ]}
-                      >
-                        {profile.city || '+ Add'}
-                      </Text>
-                    </TouchableOpacity>
-                  </View>
-
-                  {/* Exam Focus Row */}
-                  <View style={[styles.infoRow, styles.infoRowLast]}>
-                    <View style={styles.infoRowLeft}>
-                      <GraduationCap size={16} color={theme.iconMuted} />
-                      <Text
-                        style={[
-                          styles.infoLabel,
-                          { color: theme.textSecondary },
-                        ]}
-                      >
-                        Exam Focus
-                      </Text>
-                    </View>
-                    <TouchableOpacity
-                      activeOpacity={0.75}
-                      onPress={() => handleOpenSheet('focus')}
-                      style={[
-                        styles.focusTagChip,
-                        { backgroundColor: theme.subtleBg },
-                      ]}
-                    >
-                      <Text
-                        style={[
-                          styles.focusTagChipText,
-                          { color: theme.textPrimary },
-                        ]}
-                      >
-                        {profile.focus}
-                      </Text>
-                    </TouchableOpacity>
+                      {profile.email}
+                    </SSDSText>
+                    <SSDSIcon icon={BadgeCheck} size={14} color="primary" />
                   </View>
                 </View>
 
-                {/* Workspace & Settings Card */}
-                <View
-                  style={[
-                    styles.groupedCard,
-                    {
-                      backgroundColor: theme.cardBg,
-                      borderColor: theme.cardBorder,
-                    },
-                  ]}
-                >
-                  {/* Admin Portal */}
-                  <TouchableOpacity
-                    activeOpacity={0.7}
-                    onPress={() => nav.navigate('Admin')}
-                    style={[
-                      styles.settingRow,
-                      { borderBottomColor: theme.divider },
-                    ]}
-                  >
-                    <View style={styles.settingRowLeft}>
-                      <View
-                        style={[
-                          styles.bentoIconBoxNoMargin,
-                          { backgroundColor: theme.blueSoftBg },
-                        ]}
-                      >
-                        <ShieldCheck size={16} color={theme.blueSoftText} />
-                      </View>
-                      <View>
-                        <Text
-                          style={[
-                            styles.settingTitle,
-                            { color: theme.textPrimary },
-                          ]}
-                        >
-                          Admin Portal
-                        </Text>
-                        <Text
-                          style={[
-                            styles.settingSub,
-                            { color: theme.textSecondary },
-                          ]}
-                        >
-                          Manage content, tests & users
-                        </Text>
-                      </View>
-                    </View>
-                    <ChevronRight size={16} color={theme.textMuted} />
-                  </TouchableOpacity>
+                <SSDSDivider inset />
 
-                  {/* Dark Appearance Toggle */}
-                  <View
-                    style={[
-                      styles.settingRow,
-                      { borderBottomColor: theme.divider },
-                    ]}
-                  >
-                    <View style={styles.settingRowLeft}>
-                      <View
-                        style={[
-                          styles.bentoIconBoxNoMargin,
-                          { backgroundColor: theme.subtleBg },
-                        ]}
-                      >
-                        <Contrast size={16} color={theme.iconDefault} />
-                      </View>
-                      <View>
-                        <Text
-                          style={[
-                            styles.settingTitle,
-                            { color: theme.textPrimary },
-                          ]}
-                        >
-                          Dark Appearance
-                        </Text>
-                        <Text
-                          style={[
-                            styles.settingSub,
-                            { color: theme.textSecondary },
-                          ]}
-                        >
-                          Easier on eyes for night study
-                        </Text>
-                      </View>
-                    </View>
-
-                    <TouchableOpacity
-                      activeOpacity={0.85}
-                      onPress={handleToggleDarkMode}
-                      style={[
-                        styles.customSwitchTrack,
-                        {
-                          backgroundColor: isDark
-                            ? '#2563EB'
-                            : theme.switchTrackOff,
-                        },
-                      ]}
-                    >
-                      <Animated.View
-                        style={[
-                          styles.customSwitchThumb,
-                          { transform: [{ translateX: switchKnobAnim }] },
-                        ]}
-                      />
-                    </TouchableOpacity>
+                {/* Birthday Row */}
+                <View style={styles.infoRow}>
+                  <View style={styles.infoRowLeft}>
+                    <SSDSIcon icon={Cake} size={16} color="textTertiary" />
+                    <SSDSText variant="Caption" color="textSecondary">
+                      Birthday
+                    </SSDSText>
                   </View>
-
-                  {/* Help & Support */}
                   <TouchableOpacity
                     activeOpacity={0.7}
-                    onPress={() => nav.navigate('AppGuide')}
-                    style={[styles.settingRow, styles.infoRowLast]}
+                    onPress={() => handleOpenSheet('edit')}
+                    hitSlop={8}
                   >
-                    <View style={styles.settingRowLeft}>
-                      <View
-                        style={[
-                          styles.bentoIconBoxNoMargin,
-                          { backgroundColor: theme.subtleBg },
-                        ]}
-                      >
-                        <HelpCircle size={16} color={theme.iconDefault} />
-                      </View>
-                      <View>
-                        <Text
-                          style={[
-                            styles.settingTitle,
-                            { color: theme.textPrimary },
-                          ]}
-                        >
-                          Help & Support
-                        </Text>
-                        <Text
-                          style={[
-                            styles.settingSub,
-                            { color: theme.textSecondary },
-                          ]}
-                        >
-                          FAQs, contact & report issue
-                        </Text>
-                      </View>
-                    </View>
-                    <ChevronRight size={16} color={theme.textMuted} />
+                    <SSDSText
+                      variant="Caption"
+                      color={profile.birthday ? 'textPrimary' : 'primary'}
+                      style={styles.infoValue}
+                    >
+                      {profile.birthday ? formatDisplayDate(profile.birthday) : '+ Add'}
+                    </SSDSText>
                   </TouchableOpacity>
                 </View>
 
-                {/* Subtle Modern Sign Out Button */}
+                <SSDSDivider inset />
+
+                {/* Phone Row */}
+                <View style={styles.infoRow}>
+                  <View style={styles.infoRowLeft}>
+                    <SSDSIcon icon={Phone} size={16} color="textTertiary" />
+                    <SSDSText variant="Caption" color="textSecondary">
+                      Phone
+                    </SSDSText>
+                  </View>
+                  <TouchableOpacity
+                    activeOpacity={0.7}
+                    onPress={() => handleOpenSheet('edit')}
+                    hitSlop={8}
+                  >
+                    <SSDSText
+                      variant="Caption"
+                      color={profile.phone ? 'textPrimary' : 'primary'}
+                      style={styles.infoValue}
+                    >
+                      {profile.phone || '+ Add'}
+                    </SSDSText>
+                  </TouchableOpacity>
+                </View>
+
+                <SSDSDivider inset />
+
+                {/* City Row */}
+                <View style={styles.infoRow}>
+                  <View style={styles.infoRowLeft}>
+                    <SSDSIcon icon={MapPin} size={16} color="textTertiary" />
+                    <SSDSText variant="Caption" color="textSecondary">
+                      Current City
+                    </SSDSText>
+                  </View>
+                  <TouchableOpacity
+                    activeOpacity={0.7}
+                    onPress={() => handleOpenSheet('edit')}
+                    hitSlop={8}
+                  >
+                    <SSDSText
+                      variant="Caption"
+                      color={profile.city ? 'textPrimary' : 'primary'}
+                      style={styles.infoValue}
+                    >
+                      {profile.city || '+ Add'}
+                    </SSDSText>
+                  </TouchableOpacity>
+                </View>
+
+                <SSDSDivider inset />
+
+                {/* Exam Focus Row */}
+                <View style={styles.infoRow}>
+                  <View style={styles.infoRowLeft}>
+                    <SSDSIcon icon={GraduationCap} size={16} color="textTertiary" />
+                    <SSDSText variant="Caption" color="textSecondary">
+                      Exam Focus
+                    </SSDSText>
+                  </View>
+                  <TouchableOpacity
+                    activeOpacity={0.75}
+                    onPress={() => handleOpenSheet('focus')}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Exam Focus ${profile.focus}`}
+                  >
+                    <SSDSBadge variant="secondary" size="md">
+                      {profile.focus}
+                    </SSDSBadge>
+                  </TouchableOpacity>
+                </View>
+              </SSDSSurface>
+
+              {/* Workspace & Settings Card */}
+              <SSDSSurface
+                variant="outlined"
+                radius="lg"
+                padding={0}
+                style={styles.groupedSurface}
+              >
                 <TouchableOpacity
-                  activeOpacity={0.8}
-                  onPress={handleSignOut}
-                  style={[
-                    styles.signOutBtn,
-                    {
-                      backgroundColor: theme.roseBg,
-                      borderColor: theme.roseBorder,
-                    },
-                  ]}
+                  activeOpacity={0.7}
+                  onPress={() => nav.navigate('Admin')}
+                  accessibilityRole="button"
+                  style={styles.settingRow}
                 >
-                  <LogOut size={16} color={theme.roseText} />
-                  <Text
-                    style={[styles.signOutText, { color: theme.roseText }]}
-                  >
-                    Sign Out
-                  </Text>
+                  <View style={styles.settingRowLeft}>
+                    <View
+                      style={[
+                        styles.bentoIconBoxNoMargin,
+                        { backgroundColor: tokens.colors.primaryLight },
+                      ]}
+                    >
+                      <SSDSIcon icon={ShieldCheck} size={16} color="primary" />
+                    </View>
+                    <View style={styles.settingTextCol}>
+                      <SSDSText variant="CardTitle" style={styles.settingTitle}>
+                        Admin Portal
+                      </SSDSText>
+                      <SSDSText variant="Caption" color="textSecondary">
+                        Manage content, tests & users
+                      </SSDSText>
+                    </View>
+                  </View>
+                  <SSDSIcon icon={ChevronRight} size={16} color="textTertiary" />
                 </TouchableOpacity>
-              </View>
+
+                <SSDSDivider inset />
+
+                <View style={styles.settingRow}>
+                  <View style={styles.settingRowLeft}>
+                    <View
+                      style={[
+                        styles.bentoIconBoxNoMargin,
+                        { backgroundColor: tokens.colors.surfaceTertiary },
+                      ]}
+                    >
+                      <SSDSIcon icon={Contrast} size={16} color="textSecondary" />
+                    </View>
+                    <View style={styles.settingTextCol}>
+                      <SSDSText variant="CardTitle" style={styles.settingTitle}>
+                        Dark Appearance
+                      </SSDSText>
+                      <SSDSText variant="Caption" color="textSecondary">
+                        Easier on eyes for night study
+                      </SSDSText>
+                    </View>
+                  </View>
+
+                  <SSDSSwitch
+                    checked={isDark}
+                    onChange={handleToggleDarkMode}
+                    label="Dark Appearance"
+                    style={styles.switchCompact}
+                  />
+                </View>
+
+                <SSDSDivider inset />
+
+                <TouchableOpacity
+                  activeOpacity={0.7}
+                  onPress={() => nav.navigate('AppGuide')}
+                  accessibilityRole="button"
+                  style={styles.settingRow}
+                >
+                  <View style={styles.settingRowLeft}>
+                    <View
+                      style={[
+                        styles.bentoIconBoxNoMargin,
+                        { backgroundColor: tokens.colors.surfaceTertiary },
+                      ]}
+                    >
+                      <SSDSIcon icon={HelpCircle} size={16} color="textSecondary" />
+                    </View>
+                    <View style={styles.settingTextCol}>
+                      <SSDSText variant="CardTitle" style={styles.settingTitle}>
+                        Help & Support
+                      </SSDSText>
+                      <SSDSText variant="Caption" color="textSecondary">
+                        FAQs, contact & report issue
+                      </SSDSText>
+                    </View>
+                  </View>
+                  <SSDSIcon icon={ChevronRight} size={16} color="textTertiary" />
+                </TouchableOpacity>
+              </SSDSSurface>
+
+              {/* Sign Out Button */}
+              <SSDSButton
+                variant="outline"
+                size="large"
+                fullWidth
+                leadingIcon={LogOut}
+                onPress={handleSignOut}
+                style={{
+                  backgroundColor: tokens.colors.dangerBackground,
+                  borderColor: tokens.colors.danger,
+                }}
+                textStyle={{ color: tokens.colors.danger }}
+              >
+                Sign Out
+              </SSDSButton>
+            </View>
           </View>
         </ScrollView>
-
-        {/* ==================== BOTTOM NAVIGATION BAR ==================== */}
-        <View
-          style={[
-            styles.bottomNav,
-            {
-              backgroundColor: theme.navBg,
-              borderTopColor: theme.navBorder,
-            },
-          ]}
-        >
-          <TouchableOpacity
-            activeOpacity={0.7}
-            onPress={() => showToast('Home feed')}
-            style={styles.navItem}
-          >
-            <Home size={20} color="#94A3B8" />
-            <Text style={styles.navLabel}>Home</Text>
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            activeOpacity={0.7}
-            onPress={() => showToast('Study Library')}
-            style={styles.navItem}
-          >
-            <BookOpen size={20} color="#94A3B8" />
-            <Text style={styles.navLabel}>Library</Text>
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            activeOpacity={0.7}
-            onPress={() => showToast('Study Groups')}
-            style={styles.navItem}
-          >
-            <Users size={20} color="#94A3B8" />
-            <Text style={styles.navLabel}>Groups</Text>
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            activeOpacity={0.8}
-            onPress={() => showToast('Sakha AI Tutor')}
-            style={styles.navItem}
-          >
-            <LinearGradient
-              colors={['#7C3AED', '#3B82F6']}
-              start={{ x: 0, y: 1 }}
-              end={{ x: 1, y: 0 }}
-              style={styles.navAiIconBox}
-            >
-              <Sparkles size={16} color="#FFFFFF" />
-            </LinearGradient>
-            <Text style={[styles.navAiLabel, { color: theme.violetText }]}>
-              Sakha AI
-            </Text>
-          </TouchableOpacity>
-
-          <TouchableOpacity activeOpacity={0.9} style={styles.navItem}>
-            <View
-              style={[
-                styles.navProfilePill,
-                { backgroundColor: theme.blueSoftBg },
-              ]}
-            >
-              <User
-                size={20}
-                color={theme.blueSoftText}
-                fill={theme.blueSoftText}
-              />
-            </View>
-            <Text
-              style={[styles.navProfileLabel, { color: theme.blueSoftText }]}
-            >
-              Profile
-            </Text>
-          </TouchableOpacity>
-        </View>
 
         {/* ==================== FLOATING TOAST NOTIFICATION ==================== */}
         <Animated.View
@@ -2166,45 +1725,36 @@ export default function StudySakhaProfileScreen() {
             },
           ]}
         >
-          <View style={[styles.toastPill, { backgroundColor: theme.toastBg }]}>
-            <View style={styles.toastDot} />
-            <Text style={[styles.toastText, { color: theme.toastText }]}>
-              {toastMessage}
-            </Text>
-          </View>
+          <SSDSToast type="success" title={toastMessage} />
         </Animated.View>
       </View>
 
-      {/* ==================== REDESIGNED EDIT PROFILE SHEET ==================== */}
+      {/* ==================== EDIT PROFILE SHEET ==================== */}
       <AnimatedBottomSheet
         visible={activeSheet === 'edit'}
         onClose={handleCloseSheet}
-        isDark={isDark}
         maxHeightRatio={0.9}
       >
-        {/* Clean Sticky Header */}
         <View
           style={[
             styles.editHeader,
-            { borderBottomColor: theme.divider },
+            { borderBottomColor: tokens.colors.divider },
           ]}
         >
-          <TouchableOpacity activeOpacity={0.7} onPress={handleCloseSheet}>
-            <Text style={[styles.editCancelText, { color: theme.textSecondary }]}>
-              Cancel
-            </Text>
-          </TouchableOpacity>
-          <Text style={[styles.editTitleText, { color: theme.textPrimary }]}>
-            Edit Profile
-          </Text>
-          <TouchableOpacity activeOpacity={0.7} onPress={handleSaveProfile}>
-            <Text style={[styles.editSaveText, { color: theme.blueSoftText }]}>
-              Save
-            </Text>
-          </TouchableOpacity>
+          <SSDSButton variant="text" size="small" onPress={handleCloseSheet}>
+            Cancel
+          </SSDSButton>
+          <SSDSText variant="CardTitle">Edit Profile</SSDSText>
+          <SSDSButton
+            variant="text"
+            size="small"
+            loading={savingProfile}
+            onPress={handleSaveProfile}
+          >
+            Save
+          </SSDSButton>
         </View>
 
-        {/* Scrollable Form Body */}
         <ScrollView
           style={styles.editScroll}
           contentContainerStyle={styles.editScrollContent}
@@ -2214,369 +1764,218 @@ export default function StudySakhaProfileScreen() {
           {/* Centered Avatar Uploader */}
           <View style={styles.editAvatarSection}>
             <View style={styles.editAvatarRelative}>
-              {draftPhotoUri ? (
-                <Image
-                  source={{ uri: draftPhotoUri }}
-                  resizeMode="cover"
-                  style={styles.editAvatarCircle}
-                />
-              ) : (
-                <LinearGradient
-                  colors={['#FBBF24', '#F97316', '#F43F5E']}
-                  start={{ x: 0, y: 0 }}
-                  end={{ x: 1, y: 1 }}
-                  style={styles.editAvatarCircle}
-                >
-                  <Text style={styles.editAvatarInitials}>
-                    {getInitials(draftName || profile.name)}
-                  </Text>
-                </LinearGradient>
-              )}
+              <SSDSAvatar
+                name={draftName || profile.name || initials}
+                source={draftPhotoUri ? { uri: draftPhotoUri } : undefined}
+                size={80}
+                variant="primary"
+              />
               <TouchableOpacity
                 activeOpacity={0.85}
                 onPress={handleChoosePhoto}
+                accessibilityRole="button"
+                accessibilityLabel="Select profile photo"
                 style={[
                   styles.editCameraBtn,
                   {
-                    backgroundColor: theme.ctaPrimaryBg,
-                    borderColor: theme.sheetBg,
+                    backgroundColor: tokens.colors.primary,
+                    borderColor: tokens.colors.surfaceElevated,
                   },
                 ]}
               >
-                <Camera size={14} color={theme.ctaPrimaryText} />
+                <SSDSIcon icon={Camera} size={14} color="textInverse" />
               </TouchableOpacity>
             </View>
-            <TouchableOpacity
-              activeOpacity={0.7}
+            <SSDSButton
+              variant="text"
+              size="small"
               onPress={handleChoosePhoto}
+              style={styles.changePhotoBtn}
             >
-              <Text
-                style={[
-                  styles.changePhotoText,
-                  { color: theme.blueSoftText },
-                ]}
-              >
-                Change profile photo
-              </Text>
-            </TouchableOpacity>
+              Change profile photo
+            </SSDSButton>
           </View>
 
-          {/* Form Inputs */}
-          <View style={styles.formFieldsStack}>
-            {/* Full Name */}
-            <View>
-              <Text style={[styles.fieldLabel, { color: theme.textSecondary }]}>
-                FULL NAME
-              </Text>
-              <View style={styles.inputIconWrap}>
-                <View style={styles.inputLeftIcon}>
-                  <User size={16} color="#94A3B8" />
-                </View>
-                <TextInput
-                  value={draftName}
-                  onChangeText={setDraftName}
-                  placeholder="Your full name"
-                  placeholderTextColor="#94A3B8"
-                  style={[
-                    styles.textInputWithIcon,
-                    {
-                      backgroundColor: theme.inputBg,
-                      borderColor: theme.inputBorder,
-                      color: theme.textPrimary,
-                    },
-                  ]}
-                />
-              </View>
-            </View>
+          <SSDSStack gap={14}>
+            <SSDSTextInput
+              label="Full Name"
+              value={draftName}
+              onChangeText={setDraftName}
+              placeholder="Your full name"
+              leadingIcon={UserRound}
+            />
 
-            {/* Email Address */}
-            <View>
-              <Text style={[styles.fieldLabel, { color: theme.textSecondary }]}>
-                EMAIL ADDRESS
-              </Text>
-              <View style={styles.inputIconWrap}>
-                <View style={styles.inputLeftIcon}>
-                  <Mail size={16} color="#94A3B8" />
-                </View>
-                <TextInput
-                  value={draftEmail}
-                  onChangeText={setDraftEmail}
-                  keyboardType="email-address"
-                  autoCapitalize="none"
-                  placeholder="you@example.com"
-                  placeholderTextColor="#94A3B8"
-                  style={[
-                    styles.textInputWithIcon,
-                    {
-                      backgroundColor: theme.inputBg,
-                      borderColor: theme.inputBorder,
-                      color: theme.textPrimary,
-                    },
-                  ]}
-                />
-              </View>
-            </View>
+            <SSDSTextInput
+              label="Email Address"
+              type="email"
+              value={draftEmail}
+              onChangeText={setDraftEmail}
+              placeholder="you@example.com"
+              leadingIcon={Mail}
+            />
 
-            {/* Birthday + Current City Row */}
-            <View style={styles.twoColInputs}>
+            <SSDSRow gap={12}>
               <View style={styles.halfCol}>
-                <Text
-                  style={[styles.fieldLabel, { color: theme.textSecondary }]}
-                >
-                  BIRTHDAY
-                </Text>
-                <TextInput
+                <SSDSTextInput
+                  label="Birthday"
                   value={draftBirthday}
                   onChangeText={setDraftBirthday}
                   placeholder="DD/MM/YYYY"
-                  placeholderTextColor="#94A3B8"
-                  style={[
-                    styles.textInputCompact,
-                    {
-                      backgroundColor: theme.inputBg,
-                      borderColor: theme.inputBorder,
-                      color: theme.textPrimary,
-                    },
-                  ]}
                 />
               </View>
-
               <View style={styles.halfCol}>
-                <Text
-                  style={[styles.fieldLabel, { color: theme.textSecondary }]}
-                >
-                  CURRENT CITY
-                </Text>
-                <TextInput
+                <SSDSTextInput
+                  label="Current City"
                   value={draftCity}
                   onChangeText={setDraftCity}
                   placeholder="e.g. Jodhpur"
-                  placeholderTextColor="#94A3B8"
-                  style={[
-                    styles.textInputCompact,
-                    {
-                      backgroundColor: theme.inputBg,
-                      borderColor: theme.inputBorder,
-                      color: theme.textPrimary,
-                    },
-                  ]}
                 />
               </View>
-            </View>
+            </SSDSRow>
 
-            {/* Phone Number */}
-            <View>
-              <Text style={[styles.fieldLabel, { color: theme.textSecondary }]}>
-                PHONE NUMBER
-              </Text>
-              <View style={styles.inputIconWrap}>
-                <View style={styles.inputLeftIcon}>
-                  <Phone size={16} color="#94A3B8" />
-                </View>
-                <TextInput
-                  value={draftPhone}
-                  onChangeText={setDraftPhone}
-                  keyboardType="phone-pad"
-                  placeholder="+91 98765 43210"
-                  placeholderTextColor="#94A3B8"
-                  style={[
-                    styles.textInputWithIcon,
-                    {
-                      backgroundColor: theme.inputBg,
-                      borderColor: theme.inputBorder,
-                      color: theme.textPrimary,
-                    },
-                  ]}
-                />
-              </View>
-            </View>
+            <SSDSTextInput
+              label="Phone Number"
+              value={draftPhone}
+              onChangeText={setDraftPhone}
+              keyboardType="phone-pad"
+              placeholder="+91 98765 43210"
+              leadingIcon={Phone}
+            />
 
-            {/* Primary Exam Focus Chips */}
             <View>
-              <Text
-                style={[
-                  styles.fieldLabel,
-                  styles.chipsLabelGap,
-                  { color: theme.textSecondary },
-                ]}
-              >
-                PRIMARY EXAM FOCUS
-              </Text>
+              <SSDSText variant="InputLabel" style={styles.chipsLabelGap}>
+                Primary Exam Focus
+              </SSDSText>
               <View style={styles.focusChipsWrap}>
                 {EXAM_OPTIONS.map((exam) => {
                   const active = draftFocus === exam.id;
                   return (
-                    <TouchableOpacity
+                    <SSDSButton
                       key={exam.id}
-                      activeOpacity={0.8}
+                      variant={active ? 'primary' : 'outline'}
+                      size="small"
                       onPress={() => setDraftFocus(exam.id)}
-                      style={[
-                        styles.focusChipBtn,
-                        active
-                          ? {
-                              backgroundColor: theme.ctaPrimaryBg,
-                              borderColor: theme.ctaPrimaryBg,
-                            }
-                          : {
-                              backgroundColor: theme.inputBg,
-                              borderColor: theme.inputBorder,
-                            },
-                      ]}
                     >
-                      <Text
-                        style={[
-                          styles.focusChipText,
-                          {
-                            color: active
-                              ? theme.ctaPrimaryText
-                              : theme.iconDefault,
-                          },
-                        ]}
-                      >
-                        {exam.label}
-                      </Text>
-                    </TouchableOpacity>
+                      {exam.label}
+                    </SSDSButton>
                   );
                 })}
               </View>
             </View>
-          </View>
+          </SSDSStack>
         </ScrollView>
 
-        {/* Sticky Bottom Save CTA */}
         <View
           style={[
             styles.editFooter,
             {
-              backgroundColor: theme.sheetBg,
-              borderTopColor: theme.divider,
+              backgroundColor: tokens.colors.surfaceElevated,
+              borderTopColor: tokens.colors.divider,
             },
           ]}
         >
-          <TouchableOpacity
-            activeOpacity={0.9}
+          <SSDSButton
+            variant="primary"
+            size="large"
+            fullWidth
+            loading={savingProfile}
             onPress={handleSaveProfile}
-            style={styles.saveChangesBtn}
           >
-            <Text style={styles.saveChangesBtnText}>Save Changes</Text>
-          </TouchableOpacity>
+            Save Changes
+          </SSDSButton>
         </View>
       </AnimatedBottomSheet>
 
-      {/* ==================== UNIFIED SWITCH FOCUS SHEET ==================== */}
+      {/* ==================== SWITCH EXAM FOCUS SHEET ==================== */}
       <AnimatedBottomSheet
         visible={activeSheet === 'focus'}
         onClose={handleCloseSheet}
-        isDark={isDark}
         maxHeightRatio={0.8}
       >
-        <View style={styles.sheetPaddedBody}>
+        <ScrollView
+          showsVerticalScrollIndicator={false}
+          contentContainerStyle={[styles.sheetPaddedBody, focusSheetBodyStyle]}
+          style={[styles.focusSheetScroll, { maxHeight: profileViewportHeight * 0.8 }]}
+        >
           <View style={styles.sheetTitleRow}>
             <View style={styles.sheetTitleCol}>
-              <Text style={[styles.sheetTitle, { color: theme.textPrimary }]}>
-                Switch Exam Focus
-              </Text>
-              <Text
-                style={[styles.sheetSubtitle, { color: theme.textSecondary }]}
-              >
+              <SSDSText variant="SectionTitle">Switch Exam Focus</SSDSText>
+              <SSDSText variant="Caption" color="textSecondary">
                 Personalizes your library, mocks & Sakha AI
-              </Text>
+              </SSDSText>
             </View>
-            <TouchableOpacity
-              activeOpacity={0.75}
+            <SSDSIconButton
+              icon={X}
+              size="small"
+              variant="ghost"
+              label="Close exam switcher"
               onPress={handleCloseSheet}
-              style={[
-                styles.sheetCloseCircle,
-                { backgroundColor: theme.subtleBg },
-              ]}
-            >
-              <X size={16} color={theme.textSecondary} />
-            </TouchableOpacity>
+            />
           </View>
 
           <View style={styles.focusGrid}>
             {EXAM_OPTIONS.map((exam) => {
               const active = profile.focus === exam.id;
               return (
-                <TouchableOpacity
+                <SSDSCard
                   key={exam.id}
-                  activeOpacity={0.8}
+                  selected={active}
+                  interactive
+                  compact
                   onPress={() => handleSetFocus(exam.id)}
-                  style={[
-                    styles.focusCard,
-                    {
-                      backgroundColor: active
-                        ? theme.focusActiveBg
-                        : theme.focusInactiveBg,
-                      borderColor: active
-                        ? '#3B82F6'
-                        : theme.focusInactiveBorder,
-                    },
-                  ]}
+                  accessibilityLabel={`${exam.label}: ${exam.desc}`}
+                  style={[styles.focusCard, { width: examCardWidth }]}
                 >
                   <View style={styles.focusCardTop}>
-                    <Text
-                      style={[
-                        styles.focusCardLabel,
-                        {
-                          color: active
-                            ? theme.focusActiveText
-                            : theme.textPrimary,
-                        },
-                      ]}
+                    <SSDSText
+                      variant="CardTitle"
+                      color={active ? 'primary' : 'textPrimary'}
+                      style={styles.focusCardLabel}
                     >
                       {exam.label}
-                    </Text>
+                    </SSDSText>
                     {active && (
-                      <View style={styles.focusCheckCircle}>
-                        <Text style={styles.focusCheckText}>✓</Text>
+                      <View
+                        style={[
+                          styles.focusCheckCircle,
+                          { backgroundColor: tokens.colors.primary },
+                        ]}
+                      >
+                        <SSDSIcon icon={Check} size={11} color="textInverse" strokeWidth={2.5} />
                       </View>
                     )}
                   </View>
-                  <Text
-                    style={[
-                      styles.focusCardDesc,
-                      { color: theme.textSecondary },
-                    ]}
-                  >
+                  <SSDSText variant="Caption" color="textSecondary" style={styles.focusCardDesc}>
                     {exam.desc}
-                  </Text>
-                </TouchableOpacity>
+                  </SSDSText>
+                </SSDSCard>
               );
             })}
           </View>
-        </View>
+        </ScrollView>
       </AnimatedBottomSheet>
 
       {/* ==================== BADGES SHOWCASE SHEET ==================== */}
       <AnimatedBottomSheet
         visible={activeSheet === 'badges'}
         onClose={handleCloseSheet}
-        isDark={isDark}
         maxHeightRatio={0.8}
       >
         <View style={styles.sheetPaddedBody}>
           <View style={styles.sheetTitleRow}>
             <View style={styles.sheetTitleCol}>
-              <Text style={[styles.sheetTitle, { color: theme.textPrimary }]}>
-                Badges & Milestones
-              </Text>
-              <Text
-                style={[styles.sheetSubtitle, { color: theme.textSecondary }]}
-              >
+              <SSDSText variant="SectionTitle">Badges & Milestones</SSDSText>
+              <SSDSText variant="Caption" color="textSecondary">
                 {earnedBadges} of {badges.length} earned • Keep studying to unlock more
-              </Text>
+              </SSDSText>
             </View>
-            <TouchableOpacity
-              activeOpacity={0.75}
+            <SSDSIconButton
+              icon={X}
+              size="small"
+              variant="ghost"
+              label="Close badges sheet"
               onPress={handleCloseSheet}
-              style={[
-                styles.sheetCloseCircle,
-                { backgroundColor: theme.subtleBg },
-              ]}
-            >
-              <X size={16} color={theme.textSecondary} />
-            </TouchableOpacity>
+            />
           </View>
 
           <ScrollView showsVerticalScrollIndicator={false}>
@@ -2590,62 +1989,76 @@ export default function StudySakhaProfileScreen() {
                       : badge.id === 'b6'
                         ? Math.min(100, Math.round((state.notes.length / 25) * 100))
                         : 0;
-                const earnedStyle = index % 2 === 0
-                  ? { backgroundColor: theme.amberCardBg, borderColor: theme.amberCardBorder }
-                  : { backgroundColor: theme.indigoCardBg, borderColor: theme.indigoCardBorder };
+                const BadgeIcon = getBadgeIcon(badge.id);
+                const useAccent = index % 2 === 0;
+                const cardBg = badge.earned
+                  ? useAccent
+                    ? tokens.colors.accentSoft
+                    : tokens.colors.primaryLight
+                  : tokens.colors.surfaceSecondary;
+                const cardBorder = badge.earned
+                  ? useAccent
+                    ? tokens.colors.accent
+                    : tokens.colors.primary
+                  : tokens.colors.border;
+
                 return (
                   <View
                     key={badge.id}
                     style={[
                       styles.badgeDetailCard,
                       !badge.earned && styles.badgeDetailLocked,
-                      badge.earned
-                        ? earnedStyle
-                        : { backgroundColor: theme.focusInactiveBg, borderColor: theme.cardBorder },
+                      {
+                        backgroundColor: cardBg,
+                        borderColor: cardBorder,
+                        borderRadius: tokens.radius.lg,
+                      },
                     ]}
                   >
-                    <Text style={[styles.badgeDetailEmoji, !badge.earned && styles.lockedEmoji]}>
-                      {['🔥', '⚡', '🎯', '🏆', '📚', '📝'][index] ?? '🏅'}
-                    </Text>
-                    <Text
+                    <View
                       style={[
-                        styles.badgeDetailTitle,
-                        { color: badge.earned ? theme.textPrimary : theme.textSecondary },
+                        styles.badgeDetailIconBox,
+                        {
+                          backgroundColor: badge.earned
+                            ? tokens.colors.surface
+                            : tokens.colors.surfaceTertiary,
+                        },
                       ]}
+                    >
+                      <SSDSIcon
+                        icon={BadgeIcon}
+                        size={20}
+                        color={
+                          !badge.earned
+                            ? 'textTertiary'
+                            : useAccent
+                              ? 'accent'
+                              : 'primary'
+                        }
+                      />
+                    </View>
+                    <SSDSText
+                      variant="CardTitle"
+                      color={badge.earned ? 'textPrimary' : 'textSecondary'}
+                      style={styles.badgeDetailTitle}
                     >
                       {badge.name}
-                    </Text>
-                    <Text
-                      style={[
-                        styles.badgeDetailDesc,
-                        { color: theme.textSecondary },
-                      ]}
-                    >
+                    </SSDSText>
+                    <SSDSText variant="Caption" color="textSecondary" style={styles.badgeDetailDesc}>
                       {badge.desc}
-                    </Text>
+                    </SSDSText>
                     {badge.earned ? (
-                      <Text
-                        style={[
-                          styles.badgeUnlockedText,
-                          { color: index % 2 === 0 ? theme.amberText : theme.indigoText },
-                        ]}
-                      >
-                        Unlocked ✓
-                      </Text>
+                      <SSDSBadge variant="success" size="sm" style={styles.badgeUnlockedBadge}>
+                        Unlocked
+                      </SSDSBadge>
                     ) : (
-                      <View
-                        style={[
-                          styles.badgeProgressTrack,
-                          { backgroundColor: theme.subtleBg },
-                        ]}
-                      >
-                        <View
-                          style={[
-                            styles.badgeProgressFill,
-                            { width: `${progress}%` as `${number}%` },
-                          ]}
-                        />
-                      </View>
+                      <SSDSProgressBar
+                        value={progress}
+                        color="primary"
+                        height={6}
+                        showLabel={false}
+                        style={styles.badgeProgressBar}
+                      />
                     )}
                   </View>
                 );
@@ -2654,241 +2067,32 @@ export default function StudySakhaProfileScreen() {
           </ScrollView>
         </View>
       </AnimatedBottomSheet>
-
-      {/* ==================== UX/UI REDESIGN SPEC MODAL ==================== */}
-      <Modal
-        transparent
-        visible={notesVisible}
-        animationType="fade"
-        statusBarTranslucent
-        onRequestClose={() => setNotesVisible(false)}
-      >
-        <View style={styles.notesOverlay}>
-          <Pressable
-            style={StyleSheet.absoluteFill}
-            onPress={() => setNotesVisible(false)}
-          />
-          <View style={styles.notesPanel}>
-            <View style={styles.notesHeader}>
-              <View>
-                <View style={styles.notesSpecPill}>
-                  <Layers size={14} color="#1D4ED8" />
-                  <Text style={styles.notesSpecPillText}>UX/UI REDESIGN SPEC</Text>
-                </View>
-                <Text style={styles.notesTitle}>What Changed & Why</Text>
-              </View>
-              <TouchableOpacity
-                activeOpacity={0.75}
-                onPress={() => setNotesVisible(false)}
-                style={styles.notesCloseBtn}
-              >
-                <X size={16} color="#475569" />
-              </TouchableOpacity>
-            </View>
-
-            <ScrollView
-              showsVerticalScrollIndicator={false}
-              contentContainerStyle={styles.notesScrollContent}
-            >
-              <Text style={styles.notesIntro}>
-                Interact directly with the prototype—switch tabs, tap{' '}
-                <Text style={styles.notesBold}>Focus: UPSC ▾</Text>, toggle{' '}
-                <Text style={styles.notesBold}>Dark Mode</Text>, or open{' '}
-                <Text style={styles.notesBold}>Edit Profile</Text> to watch the
-                profile completion ring update live.
-              </Text>
-
-              {[
-                {
-                  num: '1',
-                  title: 'Smarter Information Architecture',
-                  body: 'Replaced the generic "Other" junk-drawer tab with Overview • Statistics • Account. High-value student features (Badges and Quick Focus Switcher) are immediately accessible instead of buried.',
-                },
-                {
-                  num: '2',
-                  title: 'Upgraded Hero Card & Eliminated Dead Space',
-                  body: 'The original blue banner had large unused empty space. The redesigned mesh hero integrates a live Profile Completion Ring around the avatar, an inline interactive Focus Switcher pill, Admin badge, and a 3-column glanceable stats strip.',
-                },
-                {
-                  num: '3',
-                  title: 'Fixed Edit Profile UX & Synced Exam Data',
-                  body: 'Removed duplicate Edit buttons, fixed the cropped avatar clipping bug, replaced the awkward right-side back arrow with standard Cancel / Save + sticky bottom CTA, and unified the conflicting exam lists (UPSC, RAS, RPSC/RSSB, SSC, Banking, NEET).',
-                },
-                {
-                  num: '4',
-                  title: 'Actionable Empty States & Visual Polish',
-                  body: 'Replaced passive bold "Not set" text with clickable + Add prompts, added a smart completion nudge card, elevated Statistics with a weekly activity bar chart, softened the harsh solid red Sign Out block into a modern tonal button, and added full Dark Mode support.',
-                },
-              ].map((item) => (
-                <View key={item.num} style={styles.notesItemCard}>
-                  <View style={styles.notesItemHeading}>
-                    <View style={styles.notesNumberBadge}>
-                      <Text style={styles.notesNumberText}>{item.num}</Text>
-                    </View>
-                    <Text style={styles.notesItemTitle}>{item.title}</Text>
-                  </View>
-                  <Text style={styles.notesItemBody}>{item.body}</Text>
-                </View>
-              ))}
-            </ScrollView>
-
-            <View style={styles.notesFooter}>
-              <Text style={styles.notesFooterMeta}>
-                Design System: 8pt Grid • Plus Jakarta Sans
-              </Text>
-              <TouchableOpacity
-                activeOpacity={0.7}
-                onPress={handleToggleDarkMode}
-              >
-                <Text style={styles.notesFooterLink}>Toggle App Dark Mode</Text>
-              </TouchableOpacity>
-            </View>
-          </View>
-        </View>
-      </Modal>
-    </View>
     </Shell>
   );
 }
 
 // ============================================================================
-// STYLESHEET (1:1 DESIGN TOKEN MATCH)
+// STYLESHEET
 // ============================================================================
 
 const styles = StyleSheet.create({
   safeArea: {
     flex: 1,
   },
-  appContainer: {
-    flex: 1,
-    position: 'relative',
-  },
-
-  // Header
-  header: {
-    display: 'none',
-    paddingHorizontal: 16,
-    paddingVertical: 12,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    borderBottomWidth: 1,
-    zIndex: 20,
-  },
-  headerLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-  },
-  headerRight: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  headerIconBtn: {
-    width: 36,
-    height: 36,
-    borderRadius: 12,
-    alignItems: 'center',
-    justifyContent: 'center',
-    position: 'relative',
-  },
-  brandRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  brandLogoBox: {
-    width: 32,
-    height: 32,
-    borderRadius: 12,
-    alignItems: 'center',
-    justifyContent: 'center',
-    shadowColor: '#0F172A',
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.12,
-    shadowRadius: 3,
-    elevation: 2,
-  },
-  brandOwlEmoji: {
-    fontSize: 15,
-  },
-  brandTextRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  brandStudyText: {
-    fontSize: 16,
-    fontWeight: '800',
-    letterSpacing: -0.4,
-  },
-  brandSakhaText: {
-    fontSize: 16,
-    fontWeight: '800',
-    letterSpacing: -0.4,
-    color: '#0EA5A4',
-  },
-  notifBadge: {
-    position: 'absolute',
-    top: 4,
-    right: 4,
-    minWidth: 16,
-    height: 16,
-    paddingHorizontal: 4,
-    borderRadius: 8,
-    backgroundColor: '#F43F5E',
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderWidth: 2,
-  },
-  notifBadgeText: {
-    color: '#FFFFFF',
-    fontSize: 9,
-    fontWeight: '700',
-  },
-
-  // Scroll Area
   scrollView: {
     flex: 1,
   },
   scrollContent: {
     paddingHorizontal: 16,
     paddingTop: 16,
-    paddingBottom: 16,
+    paddingBottom: 24,
     gap: 12,
   },
 
-  // Hero Card
+  // Hero Banner
   heroCard: {
-    borderRadius: 26,
-    padding: 20,
     overflow: 'hidden',
     position: 'relative',
-    shadowColor: '#1E3A8A',
-    shadowOffset: { width: 0, height: 10 },
-    shadowOpacity: 0.2,
-    shadowRadius: 20,
-    elevation: 4,
-  },
-  heroRingOuter: {
-    position: 'absolute',
-    right: -40,
-    top: -40,
-    width: 160,
-    height: 160,
-    borderRadius: 80,
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.1)',
-  },
-  heroRingInner: {
-    position: 'absolute',
-    right: -16,
-    top: -16,
-    width: 96,
-    height: 96,
-    borderRadius: 48,
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.1)',
   },
   heroTopRow: {
     flexDirection: 'row',
@@ -2912,21 +2116,10 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     flexShrink: 0,
   },
-  heroAvatarCircle: {
+  heroAvatarInner: {
     position: 'absolute',
     top: 5,
     left: 5,
-    right: 5,
-    bottom: 5,
-    borderRadius: 29,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  heroAvatarInitials: {
-    color: '#FFFFFF',
-    fontSize: 20,
-    fontWeight: '800',
-    letterSpacing: -0.5,
   },
   heroCameraBadge: {
     position: 'absolute',
@@ -2935,14 +2128,10 @@ const styles = StyleSheet.create({
     width: 24,
     height: 24,
     borderRadius: 12,
-    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    shadowColor: '#000000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.18,
-    shadowRadius: 4,
-    elevation: 3,
+    elevation: 2,
   },
   heroTextCol: {
     flex: 1,
@@ -2955,30 +2144,21 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   heroName: {
-    color: '#FFFFFF',
-    fontSize: 19,
-    fontWeight: '700',
-    letterSpacing: -0.3,
     flexShrink: 1,
   },
-  adminPill: {
-    paddingHorizontal: 6,
+  rolePill: {
+    paddingHorizontal: 7,
     paddingVertical: 2,
     borderRadius: 6,
-    backgroundColor: 'rgba(255,255,255,0.15)',
     borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.15)',
     flexShrink: 0,
   },
-  adminPillText: {
-    color: '#BAE6FD',
+  rolePillText: {
     fontSize: 10,
-    fontWeight: '600',
+    fontWeight: '700',
     letterSpacing: 0.5,
   },
   heroEmail: {
-    color: 'rgba(219, 234, 254, 0.8)',
-    fontSize: 12,
     marginTop: 2,
   },
   heroFocusPill: {
@@ -2992,33 +2172,26 @@ const styles = StyleSheet.create({
     paddingRight: 8,
     paddingVertical: 5,
     borderRadius: 999,
-    backgroundColor: 'rgba(255,255,255,0.15)',
     borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.2)',
   },
   focusPulseDot: {
     width: 6,
     height: 6,
     borderRadius: 3,
-    backgroundColor: '#34D399',
     flexShrink: 0,
   },
   heroFocusText: {
-    color: '#FFFFFF',
-    fontSize: 12,
-    fontWeight: '600',
+    fontWeight: '500',
     flexShrink: 1,
   },
   heroFocusBold: {
-    fontWeight: '800',
+    fontWeight: '700',
   },
   heroQuickEditBtn: {
     width: 36,
     height: 36,
-    borderRadius: 12,
-    backgroundColor: 'rgba(255,255,255,0.12)',
+    borderRadius: 10,
     borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.15)',
     alignItems: 'center',
     justifyContent: 'center',
     flexShrink: 0,
@@ -3027,7 +2200,6 @@ const styles = StyleSheet.create({
     marginTop: 16,
     paddingTop: 14,
     borderTopWidth: 1,
-    borderTopColor: 'rgba(255,255,255,0.12)',
     flexDirection: 'row',
     alignItems: 'stretch',
     width: '100%',
@@ -3040,8 +2212,8 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     paddingVertical: 8,
     paddingHorizontal: 8,
-    borderRadius: 16,
-    backgroundColor: 'rgba(255,255,255,0.08)',
+    borderRadius: 12,
+    borderWidth: 1,
   },
   heroMetricValueRow: {
     flexDirection: 'row',
@@ -3050,37 +2222,22 @@ const styles = StyleSheet.create({
     gap: 4,
     maxWidth: '100%',
   },
-  heroFireEmoji: {
-    fontSize: 13,
-  },
   heroMetricValue: {
-    color: '#FFFFFF',
     fontSize: 14,
-    fontWeight: '700',
     flexShrink: 1,
   },
   heroMetricLabel: {
-    color: 'rgba(219, 234, 254, 0.75)',
     fontSize: 10,
-    fontWeight: '500',
     marginTop: 2,
     textAlign: 'center',
   },
 
-  // Profile Completion Nudge
-  nudgeCard: {
-    borderRadius: 16,
-    padding: 14,
-    borderWidth: 1,
+  // Profile Completion Card
+  nudgeRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: 12,
-    shadowColor: '#0F172A',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.04,
-    shadowRadius: 12,
-    elevation: 2,
   },
   nudgeLeft: {
     flexDirection: 'row',
@@ -3095,85 +2252,28 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     alignItems: 'center',
     justifyContent: 'center',
+    flexShrink: 0,
   },
   nudgeTextWrap: {
     flex: 1,
     minWidth: 0,
   },
   nudgeTitle: {
-    fontSize: 12,
-    fontWeight: '700',
+    fontSize: 13,
   },
   nudgeSubtitle: {
-    fontSize: 11,
     marginTop: 2,
   },
-  nudgeTrack: {
-    width: '100%',
-    height: 6,
-    borderRadius: 999,
+  nudgeProgressBar: {
     marginTop: 8,
-    overflow: 'hidden',
-  },
-  nudgeFillWrap: {
-    height: '100%',
-    borderRadius: 999,
-    overflow: 'hidden',
-  },
-  nudgeFillGradient: {
-    flex: 1,
-  },
-  nudgeFinishBtn: {
-    paddingHorizontal: 12,
-    paddingVertical: 7,
-    borderRadius: 12,
-  },
-  nudgeFinishText: {
-    fontSize: 12,
-    fontWeight: '600',
   },
 
-  // Segmented Tabs
-  segmentedBar: {
-    padding: 4,
-    borderRadius: 16,
-    flexDirection: 'row',
-    gap: 4,
-  },
-  segmentedTabBtn: {
-    flex: 1,
-    paddingVertical: 8,
-    borderRadius: 12,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  segmentedTabBtnActive: {
-    shadowColor: '#0F172A',
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.08,
-    shadowRadius: 3,
-    elevation: 2,
-  },
-  segmentedTabText: {
-    fontSize: 12,
-  },
-
-  // Shared Card Containers
+  // Shared Tab Containers
   tabStack: {
-    gap: 14,
+    gap: 12,
   },
   hiddenTab: {
     display: 'none',
-  },
-  card: {
-    borderRadius: 22,
-    padding: 16,
-    borderWidth: 1,
-    shadowColor: '#0F172A',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.04,
-    shadowRadius: 14,
-    elevation: 2,
   },
   cardHeaderRow: {
     flexDirection: 'row',
@@ -3193,70 +2293,37 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  cardTitle: {
-    fontSize: 14,
-    fontWeight: '700',
-  },
-  softTagPill: {
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 999,
-  },
-  softTagText: {
-    fontSize: 11,
-    fontWeight: '600',
-  },
 
   // Badges Preview
-  inlineLinkBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 3,
-  },
-  inlineLinkText: {
-    fontSize: 12,
-    fontWeight: '600',
-  },
-  inlineEditText: {
-    fontSize: 12,
-    fontWeight: '700',
-  },
   badgeGrid3: {
     flexDirection: 'row',
     gap: 10,
   },
   badgeMiniCard: {
     flex: 1,
+    minWidth: 0,
     padding: 12,
-    borderRadius: 16,
     borderWidth: 1,
     alignItems: 'center',
   },
   badgeMiniLocked: {
     borderStyle: 'dashed',
-    opacity: 0.75,
+    opacity: 0.8,
   },
-  badgeEmoji: {
-    fontSize: 22,
-    marginBottom: 4,
-  },
-  lockedEmoji: {
-    opacity: 0.45,
+  badgeIconCircle: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 8,
   },
   badgeMiniTitle: {
-    fontSize: 11,
     fontWeight: '700',
-    textAlign: 'center',
   },
   badgeMiniStatus: {
     fontSize: 10,
     fontWeight: '600',
-    marginTop: 2,
-  },
-  badgeMiniLockedStatus: {
-    fontSize: 10,
-    fontWeight: '500',
-    color: '#94A3B8',
     marginTop: 2,
   },
 
@@ -3265,21 +2332,13 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     gap: 12,
   },
-  bentoActionCard: {
+  bentoFlexCard: {
     flex: 1,
-    borderRadius: 20,
-    padding: 14,
-    borderWidth: 1,
-    shadowColor: '#0F172A',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.04,
-    shadowRadius: 12,
-    elevation: 2,
   },
   bentoIconBox: {
     width: 36,
     height: 36,
-    borderRadius: 12,
+    borderRadius: 10,
     alignItems: 'center',
     justifyContent: 'center',
     marginBottom: 10,
@@ -3287,17 +2346,13 @@ const styles = StyleSheet.create({
   bentoIconBoxNoMargin: {
     width: 36,
     height: 36,
-    borderRadius: 12,
+    borderRadius: 10,
     alignItems: 'center',
     justifyContent: 'center',
+    flexShrink: 0,
   },
   bentoActionTitle: {
-    fontSize: 12,
-    fontWeight: '700',
-  },
-  bentoActionSub: {
-    fontSize: 11,
-    marginTop: 2,
+    marginBottom: 2,
   },
 
   // Statistics Tab
@@ -3306,19 +2361,11 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     marginBottom: 16,
+    gap: 8,
   },
-  weeklySub: {
-    fontSize: 11,
-    marginTop: 2,
-  },
-  activeDaysPill: {
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: 999,
-  },
-  activeDaysText: {
-    fontSize: 11,
-    fontWeight: '700',
+  weeklyTitleBlock: {
+    flex: 1,
+    minWidth: 0,
   },
   barChartRow: {
     flexDirection: 'row',
@@ -3351,22 +2398,9 @@ const styles = StyleSheet.create({
     maxWidth: 26,
     borderRadius: 8,
     overflow: 'hidden',
-    shadowColor: '#3B82F6',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.3,
-    shadowRadius: 4,
-    elevation: 3,
   },
   todayBarGradient: {
     flex: 1,
-  },
-  barDayLabel: {
-    fontSize: 10,
-    fontWeight: '500',
-  },
-  barTodayLabel: {
-    fontSize: 10,
-    fontWeight: '800',
   },
   kpiGrid: {
     flexDirection: 'row',
@@ -3374,16 +2408,11 @@ const styles = StyleSheet.create({
     gap: 12,
   },
   kpiCard: {
-    width: '48%',
-    flexGrow: 1,
-    borderRadius: 20,
-    padding: 16,
-    borderWidth: 1,
-    shadowColor: '#0F172A',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.04,
-    shadowRadius: 12,
-    elevation: 2,
+    // Responsive width (flexBasis) is applied per-card from `kpiCardWidth`:
+    // '100%' single full-width column on narrow phones, '48%' two balanced
+    // columns once the viewport fits two readable cards.
+    flexShrink: 0,
+    minWidth: 220,
   },
   kpiTopRow: {
     flexDirection: 'row',
@@ -3391,70 +2420,20 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     marginBottom: 12,
   },
-  kpiPill: {
-    paddingHorizontal: 8,
-    paddingVertical: 2,
-    borderRadius: 999,
-  },
-  kpiPillText: {
-    fontSize: 10,
-    fontWeight: '700',
-  },
   kpiValue: {
-    fontSize: 24,
-    fontWeight: '800',
-    letterSpacing: -0.5,
-  },
-  kpiUnit: {
-    fontSize: 14,
-    fontWeight: '600',
-    color: '#94A3B8',
-  },
-  kpiLabel: {
-    fontSize: 12,
-    marginTop: 2,
-  },
-  fullStatsBtn: {
-    paddingVertical: 14,
-    paddingHorizontal: 16,
-    borderRadius: 16,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    shadowColor: '#0F172A',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.08,
-    shadowRadius: 6,
-    elevation: 2,
-  },
-  fullStatsLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  fullStatsText: {
-    fontSize: 14,
-    fontWeight: '700',
+    marginBottom: 2,
   },
 
   // Account Tab
-  groupedCard: {
-    borderRadius: 22,
-    borderWidth: 1,
+  groupedSurface: {
     overflow: 'hidden',
-    shadowColor: '#0F172A',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.04,
-    shadowRadius: 14,
-    elevation: 2,
   },
   groupedCardHeader: {
     paddingHorizontal: 16,
-    paddingVertical: 14,
+    paddingVertical: 12,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    borderBottomWidth: 1,
   },
   infoRow: {
     paddingHorizontal: 16,
@@ -3463,37 +2442,25 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: 12,
-    borderBottomWidth: 1,
-  },
-  infoRowLast: {
-    borderBottomWidth: 0,
+    minHeight: 46,
   },
   infoRowLeft: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
-  },
-  infoLabel: {
-    fontSize: 12,
+    flexShrink: 0,
   },
   infoValue: {
-    fontSize: 12,
     fontWeight: '600',
+    flexShrink: 1,
+    textAlign: 'right',
   },
   emailValueWrap: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
     flexShrink: 1,
-  },
-  focusTagChip: {
-    paddingHorizontal: 10,
-    paddingVertical: 3,
-    borderRadius: 999,
-  },
-  focusTagChipText: {
-    fontSize: 12,
-    fontWeight: '700',
+    minWidth: 0,
   },
   settingRow: {
     paddingHorizontal: 16,
@@ -3501,107 +2468,25 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    borderBottomWidth: 1,
+    gap: 12,
+    minHeight: 56,
   },
   settingRowLeft: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 12,
     flex: 1,
+    minWidth: 0,
+  },
+  settingTextCol: {
+    flex: 1,
+    minWidth: 0,
   },
   settingTitle: {
-    fontSize: 12,
-    fontWeight: '700',
+    fontSize: 13,
   },
-  settingSub: {
-    fontSize: 11,
-    marginTop: 1,
-  },
-  customSwitchTrack: {
-    width: 44,
-    height: 24,
-    borderRadius: 999,
-    padding: 2,
-    justifyContent: 'center',
-  },
-  customSwitchThumb: {
-    width: 20,
-    height: 20,
-    borderRadius: 10,
-    backgroundColor: '#FFFFFF',
-    shadowColor: '#000000',
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.15,
-    shadowRadius: 2,
-    elevation: 2,
-  },
-  signOutBtn: {
-    paddingVertical: 14,
-    paddingHorizontal: 16,
-    borderRadius: 16,
-    borderWidth: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-  },
-  signOutText: {
-    fontSize: 12,
-    fontWeight: '700',
-  },
-
-  // Bottom Navigation Bar
-  bottomNav: {
-    display: 'none',
-    position: 'absolute',
-    left: 0,
-    right: 0,
-    bottom: 0,
-    borderTopWidth: 1,
-    paddingHorizontal: 8,
-    paddingTop: 8,
-    paddingBottom: Platform.OS === 'ios' ? 14 : 10,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-around',
-  },
-  navItem: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 4,
-    paddingVertical: 2,
-  },
-  navLabel: {
-    fontSize: 10,
-    fontWeight: '500',
-    color: '#94A3B8',
-  },
-  navAiIconBox: {
-    width: 28,
-    height: 28,
-    marginTop: -4,
-    borderRadius: 10,
-    alignItems: 'center',
-    justifyContent: 'center',
-    shadowColor: '#8B5CF6',
-    shadowOffset: { width: 0, height: 3 },
-    shadowOpacity: 0.3,
-    shadowRadius: 6,
-    elevation: 4,
-  },
-  navAiLabel: {
-    fontSize: 10,
-    fontWeight: '600',
-  },
-  navProfilePill: {
-    paddingHorizontal: 12,
-    paddingVertical: 2,
-    borderRadius: 999,
-  },
-  navProfileLabel: {
-    fontSize: 10,
-    fontWeight: '700',
+  switchCompact: {
+    minHeight: 32,
   },
 
   // Toast
@@ -3612,29 +2497,6 @@ const styles = StyleSheet.create({
     right: 16,
     alignItems: 'center',
     zIndex: 60,
-  },
-  toastPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-    borderRadius: 999,
-    shadowColor: '#000000',
-    shadowOffset: { width: 0, height: 8 },
-    shadowOpacity: 0.25,
-    shadowRadius: 16,
-    elevation: 8,
-  },
-  toastDot: {
-    width: 6,
-    height: 6,
-    borderRadius: 3,
-    backgroundColor: '#34D399',
-  },
-  toastText: {
-    fontSize: 12,
-    fontWeight: '700',
   },
 
   // Bottom Sheets Base
@@ -3650,14 +2512,8 @@ const styles = StyleSheet.create({
     justifyContent: 'flex-end',
   },
   sheetPanel: {
-    borderTopLeftRadius: 30,
-    borderTopRightRadius: 30,
     borderTopWidth: 1,
     overflow: 'hidden',
-    shadowColor: '#000000',
-    shadowOffset: { width: 0, height: -8 },
-    shadowOpacity: 0.2,
-    shadowRadius: 24,
     elevation: 20,
   },
   sheetHandle: {
@@ -3681,43 +2537,17 @@ const styles = StyleSheet.create({
   },
   sheetTitleCol: {
     flex: 1,
-  },
-  sheetTitle: {
-    fontSize: 16,
-    fontWeight: '800',
-  },
-  sheetSubtitle: {
-    fontSize: 12,
-    marginTop: 2,
-  },
-  sheetCloseCircle: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    alignItems: 'center',
-    justifyContent: 'center',
+    minWidth: 0,
   },
 
   // Edit Profile Sheet
   editHeader: {
-    paddingHorizontal: 20,
-    paddingVertical: 14,
+    paddingHorizontal: 16,
+    paddingVertical: 10,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     borderBottomWidth: 1,
-  },
-  editCancelText: {
-    fontSize: 12,
-    fontWeight: '600',
-  },
-  editTitleText: {
-    fontSize: 14,
-    fontWeight: '800',
-  },
-  editSaveText: {
-    fontSize: 12,
-    fontWeight: '700',
   },
   editScroll: {
     maxHeight: '65%',
@@ -3733,23 +2563,6 @@ const styles = StyleSheet.create({
   editAvatarRelative: {
     position: 'relative',
   },
-  editAvatarCircle: {
-    width: 80,
-    height: 80,
-    borderRadius: 40,
-    alignItems: 'center',
-    justifyContent: 'center',
-    shadowColor: '#0F172A',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.16,
-    shadowRadius: 8,
-    elevation: 4,
-  },
-  editAvatarInitials: {
-    color: '#FFFFFF',
-    fontSize: 24,
-    fontWeight: '800',
-  },
   editCameraBtn: {
     position: 'absolute',
     bottom: 0,
@@ -3761,132 +2574,63 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  changePhotoText: {
-    marginTop: 8,
-    fontSize: 12,
-    fontWeight: '700',
-  },
-  formFieldsStack: {
-    gap: 14,
-  },
-  fieldLabel: {
-    fontSize: 11,
-    fontWeight: '700',
-    letterSpacing: 0.6,
-    marginBottom: 6,
-  },
-  chipsLabelGap: {
-    marginBottom: 8,
-  },
-  inputIconWrap: {
-    position: 'relative',
-    justifyContent: 'center',
-  },
-  inputLeftIcon: {
-    position: 'absolute',
-    left: 14,
-    zIndex: 1,
-  },
-  textInputWithIcon: {
-    paddingLeft: 40,
-    paddingRight: 14,
-    paddingVertical: 12,
-    borderRadius: 12,
-    borderWidth: 1,
-    fontSize: 14,
-    fontWeight: '500',
-  },
-  twoColInputs: {
-    flexDirection: 'row',
-    gap: 12,
+  changePhotoBtn: {
+    marginTop: 6,
   },
   halfCol: {
     flex: 1,
+    minWidth: 0,
   },
-  textInputCompact: {
-    paddingHorizontal: 12,
-    paddingVertical: 12,
-    borderRadius: 12,
-    borderWidth: 1,
-    fontSize: 12,
-    fontWeight: '500',
+  chipsLabelGap: {
+    marginBottom: 8,
   },
   focusChipsWrap: {
     flexDirection: 'row',
     flexWrap: 'wrap',
     gap: 8,
   },
-  focusChipBtn: {
-    paddingHorizontal: 14,
-    paddingVertical: 8,
-    borderRadius: 12,
-    borderWidth: 1,
-  },
-  focusChipText: {
-    fontSize: 12,
-    fontWeight: '700',
-  },
   editFooter: {
     paddingHorizontal: 16,
-    paddingTop: 14,
+    paddingTop: 12,
     paddingBottom: Platform.OS === 'ios' ? 28 : 16,
     borderTopWidth: 1,
-  },
-  saveChangesBtn: {
-    backgroundColor: '#2563EB',
-    paddingVertical: 14,
-    borderRadius: 16,
-    alignItems: 'center',
-    justifyContent: 'center',
-    shadowColor: '#2563EB',
-    shadowOffset: { width: 0, height: 6 },
-    shadowOpacity: 0.25,
-    shadowRadius: 12,
-    elevation: 4,
-  },
-  saveChangesBtnText: {
-    color: '#FFFFFF',
-    fontSize: 14,
-    fontWeight: '700',
   },
 
   // Focus Switcher Sheet
   focusGrid: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    gap: 10,
+    gap: 12,
   },
+  // Focus card width is applied dynamically via getExamCardWidth() so every
+  // card keeps an adequate minimum width; the grid renders 2 columns on narrow
+  // mobile screens and 3 columns when sufficient width is available.
   focusCard: {
-    width: '48%',
-    flexGrow: 1,
-    padding: 14,
-    borderRadius: 16,
-    borderWidth: 1,
+    flexShrink: 0,
+  },
+  focusSheetScroll: {
+    width: '100%',
   },
   focusCardTop: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: 6,
   },
   focusCardLabel: {
-    fontSize: 12,
-    fontWeight: '800',
+    fontSize: 13,
+    flexShrink: 1,
   },
   focusCheckCircle: {
-    width: 16,
-    height: 16,
-    borderRadius: 8,
-    backgroundColor: '#2563EB',
+    width: 18,
+    height: 18,
+    borderRadius: 9,
     alignItems: 'center',
     justifyContent: 'center',
-  },
-  focusCheckText: {
-    color: '#FFFFFF',
-    fontSize: 10,
-    fontWeight: '800',
+    flexShrink: 0,
   },
   focusCardDesc: {
-    fontSize: 10,
+    fontSize: 11,
     marginTop: 4,
   },
 
@@ -3900,166 +2644,30 @@ const styles = StyleSheet.create({
     width: '48%',
     flexGrow: 1,
     padding: 14,
-    borderRadius: 16,
     borderWidth: 1,
   },
   badgeDetailLocked: {
-    opacity: 0.8,
+    opacity: 0.85,
   },
-  badgeDetailEmoji: {
-    fontSize: 24,
+  badgeDetailIconBox: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   badgeDetailTitle: {
-    fontSize: 12,
-    fontWeight: '700',
-    marginTop: 8,
+    fontSize: 13,
+    marginTop: 10,
   },
   badgeDetailDesc: {
     fontSize: 11,
     marginTop: 2,
   },
-  badgeUnlockedText: {
-    fontSize: 10,
-    fontWeight: '700',
-    marginTop: 8,
-  },
-  badgeProgressTrack: {
-    width: '100%',
-    height: 6,
-    borderRadius: 999,
+  badgeUnlockedBadge: {
     marginTop: 10,
-    overflow: 'hidden',
   },
-  badgeProgressFill: {
-    height: '100%',
-    backgroundColor: '#3B82F6',
-    borderRadius: 999,
-  },
-
-  // UX Design Notes Overlay Modal
-  notesOverlay: {
-    flex: 1,
-    backgroundColor: 'rgba(15, 23, 42, 0.5)',
-    justifyContent: 'center',
-    padding: 16,
-  },
-  notesPanel: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: 28,
-    padding: 22,
-    maxHeight: '85%',
-    borderWidth: 1,
-    borderColor: 'rgba(226, 232, 240, 0.8)',
-    shadowColor: '#0F172A',
-    shadowOffset: { width: 0, height: 12 },
-    shadowOpacity: 0.18,
-    shadowRadius: 24,
-    elevation: 14,
-  },
-  notesHeader: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    justifyContent: 'space-between',
-    marginBottom: 14,
-  },
-  notesSpecPill: {
-    alignSelf: 'flex-start',
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: 999,
-    backgroundColor: '#EFF6FF',
-  },
-  notesSpecPillText: {
-    color: '#1D4ED8',
-    fontSize: 10,
-    fontWeight: '700',
-    letterSpacing: 0.6,
-  },
-  notesTitle: {
-    fontSize: 20,
-    fontWeight: '800',
-    color: '#0F172A',
-    marginTop: 8,
-    letterSpacing: -0.4,
-  },
-  notesCloseBtn: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    backgroundColor: '#F1F5F9',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  notesScrollContent: {
-    gap: 12,
-    paddingBottom: 12,
-  },
-  notesIntro: {
-    fontSize: 12,
-    lineHeight: 18,
-    color: '#64748B',
-  },
-  notesBold: {
-    fontWeight: '700',
-    color: '#334155',
-  },
-  notesItemCard: {
-    padding: 14,
-    borderRadius: 16,
-    backgroundColor: '#F8FAFC',
-    borderWidth: 1,
-    borderColor: 'rgba(226, 232, 240, 0.75)',
-  },
-  notesItemHeading: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  notesNumberBadge: {
-    width: 20,
-    height: 20,
-    borderRadius: 6,
-    backgroundColor: '#2563EB',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  notesNumberText: {
-    color: '#FFFFFF',
-    fontSize: 10,
-    fontWeight: '700',
-  },
-  notesItemTitle: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: '#0F172A',
-    flex: 1,
-  },
-  notesItemBody: {
-    fontSize: 12,
-    lineHeight: 18,
-    color: '#475569',
-    marginTop: 6,
-  },
-  notesFooter: {
-    paddingTop: 12,
-    borderTopWidth: 1,
-    borderTopColor: '#F1F5F9',
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    flexWrap: 'wrap',
-    gap: 8,
-  },
-  notesFooterMeta: {
-    fontSize: 11,
-    color: '#94A3B8',
-  },
-  notesFooterLink: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: '#2563EB',
+  badgeProgressBar: {
+    marginTop: 10,
   },
 });

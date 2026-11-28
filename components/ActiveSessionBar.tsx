@@ -299,6 +299,7 @@ export function ActiveSessionBar({
         <Animated.View
           testID="active-session-bar"
           collapsable={false}
+          pointerEvents="auto"
           style={[
             {
               backgroundColor: surfaceBg,
@@ -423,6 +424,8 @@ const styles = StyleSheet.create({
     position: 'absolute',
     top: 0,
     left: 0,
+    width: BUBBLE_SIZE,
+    height: BUBBLE_SIZE,
     borderRadius: BUBBLE_SIZE / 2,
     borderWidth: 1,
     elevation: 10,

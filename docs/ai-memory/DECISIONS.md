@@ -1,5 +1,10 @@
 # Architectural Decisions — Study Sakha
 
+## DEC-019 — 2026-11-28 — Separate Study Friends and Direct Chat from Alarm Friends
+- Keep alarm wake-up friends, wake squads, nudges, and `alarm_friendships` isolated in the Alarm module and migration `202611270001_alarm_friends_and_accountability.sql`.
+- Add general Study Friends and Direct Chat as separate additive `study_friendships`, `study_friend_privacy`, `study_user_blocks`, `study_direct_conversations`, `study_direct_messages`, and reaction tables in `202611280002_study_friends_and_direct_chat.sql`.
+- Keep the existing `Groups` route, StoreProvider, SSDS bridge, notification centre, Supabase RLS/Realtime, and group chat architecture authoritative. The new Friends UI is an internal community-tab merge, not a new navigator or state provider.
+
 ## DEC-018 — 2026-11-28 — Authoritative Blue–Teal–Amber Brand Palette (`#2B4C7E` / `#2E6F6B` / `#B87314`)
 - `study-sakha-design-system-native/src/theme/tokens/colors.ts` (`classic` / `BASE_LIGHT_COLORS` / `BASE_DARK_COLORS`) is the single source of truth for the default Study Sakha brand palette (`#2B4C7E` light primary, `#6B9CE8` dark primary, `#2E6F6B` / `#4FB0A8` secondary, `#B87314` / `#E09F3E` accent, `#F7F8FA` / `#0D1117` background, `#FFFFFF` / `#161C26` surface, `#111827` / `#F1F5F9` textPrimary, `#E2E7EF` / `#263040` border).
 - Legacy `lib/theme.tsx`, `lib/ssdsThemeBridge.tsx`, `screens/DashboardScreen.tsx`, `screens/SettingsScreen.tsx`, and `components/Charts.tsx` align to these tokens while preserving `info` (`#1F639B` / `#5AA4E8`) independently of accent overrides and preserving user-selected `accentColor` and `customAccentHex`.
@@ -69,3 +74,25 @@ Constraints: do not create a parallel auth provider, do not bypass RLS or Supaba
 ## DEC-016 — 2026-11-28 — Validate persisted collections at StoreProvider hydration
 
 Persisted AsyncStorage snapshots are untrusted input. The shared `hydrate` reducer normalizes explicit null/invalid collection fields to empty validated collections, while omitted fields retain current state for recovery paths. Screen-level optional chaining is not used as a substitute for state-shape validation.
+
+## DEC-020 — 2026-11-28 — Canonical Chat Entitlement and RPC Mutations
+- Use `public.profiles.plan` (`Free`, `Pro`, `Elite`) and optional `public.profiles.premium_expires_at` as the server-authoritative chat entitlement source. No second subscription table or client-only entitlement system is created.
+- Group Chat and Direct Chat require a current `Pro` or `Elite` server entitlement. Free and expired users receive no RLS data access or RPC mutation.
+- Direct/Group sends, edits, deletes, pin changes, and reactions use dedicated SECURITY DEFINER RPCs. Direct table mutation/reaction grants are removed.
+- Relationship helpers (`is_study_friend`, `is_study_blocked`) are private and not callable by authenticated arbitrary relationship probes.
+
+## DEC-021 — 2026-11-28 — Narrow Chat Helper Grants and Trusted Server Identity
+- RLS policy-callable helper functions may grant execute to authenticated users only through caller-restricted wrappers. Private entitlement and relationship probes remain revoked from public and authenticated roles.
+- Direct Chat reads require both participants to be currently entitled and to remain friends with no block relationship.
+- Friend acceptance notification insertion is secondary to the friendship transition but is deduplicated through the canonical `(user_id,event_key)` notification index.
+- Group message display identity and role are derived exclusively from `profiles` and active `study_group_memberships`; client sender identity fields are ignored.
+
+## DEC-022 — 2026-11-28 — Focus Lock Enforcement State and Account Migration
+- Android native active-session/service state is authoritative for enforcement; AsyncStorage is a persisted UI/recovery representation and must not independently assert that blocking is active.
+- Do not expose a simulated Settings master switch when no native master-toggle operation exists. The Settings row reports status and navigates to the single authoritative Focus Lock session controls.
+- Restricted Settings and OEM background-launch policies must use user guidance and verifiable lifecycle acknowledgements; do not bypass Android restrictions or claim visibility from a successful `startActivity()` call.
+- Do not migrate device-global native preferences to user-scoped keys until a verified ownership/migration plan covers existing data, active sessions, AccessibilityService reads, alarms, boot recovery, and account switches. The current native-scoping gap remains a release blocker.
+
+## DEC-023 — 2026-11-28 — Focus Centre owns the session; Focus Lock owns enforcement configuration
+- The persisted Focus Centre session is the sole timer, progress, planner-credit, and completion authority. Its ID is generated before an optional native start and is supplied to Android as the native blocking ID.
+- Focus Lock settings may configure profiles, apps, strict policy, permissions, and enforcement health, but must not independently credit or complete a session. A native failure is surfaced and requires an explicit user choice to continue timer-only.

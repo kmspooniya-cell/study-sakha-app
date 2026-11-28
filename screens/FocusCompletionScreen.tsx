@@ -11,7 +11,6 @@ import {
   StatusBar,
   StyleSheet,
   Text,
-  TextInput,
   TouchableOpacity,
   View,
   useWindowDimensions,
@@ -20,13 +19,11 @@ import { useNavigation, useRoute } from '@react-navigation/native';
 import Svg, {
   Circle,
   Defs,
-  LinearGradient as SvgLinearGradient,
   RadialGradient,
   Rect,
   Stop,
 } from 'react-native-svg';
 import { LinearGradient } from 'expo-linear-gradient';
-import { BlurView } from 'expo-blur';
 import * as Sharing from 'expo-sharing';
 import { captureRef } from 'react-native-view-shot';
 import type { AppNavigation, AppRoute } from '../lib/navigation';
@@ -35,32 +32,47 @@ import { updateFocusHistoryRecord } from '../lib/focusHistory';
 import { PREDEFINED_FOCUS_ACTIVITIES } from '../lib/focusSetup';
 import { getPreferredSubjectOptions, normalizeSubjectList } from '../lib/subjectRegistry';
 import { dayKey, getUserScopedStorageKey, useStore } from '../lib/store';
-import { useTheme } from '../lib/theme';
-import { SSDSSurface, SSDSButton, SSDSText, useSSDSTheme } from '../lib/ssds';
+import {
+  SSDSBadge,
+  SSDSButton,
+  SSDSCard,
+  SSDSIcon,
+  SSDSIconButton,
+  SSDSSurface,
+  SSDSText,
+  SSDSTextInput,
+  useSSDSTheme,
+} from '../lib/ssds';
 import {
   Award,
   BadgeCheck,
   BookOpen,
+  CalendarDays,
+  CircleAlert,
   Check,
   CheckCircle2,
   ChevronRight,
+  Cloud,
   Coffee,
   Download,
   Flame,
+  Info,
   Moon,
   Move,
   Play,
-  Share,
+  Plus,
   Share2,
   ShieldCheck,
   SlidersHorizontal,
   Sparkles,
   Sun,
   Target,
+  Timer,
   TrendingUp,
   Users,
   X,
   Zap,
+  type LucideIcon,
 } from 'lucide-react-native';
 
 // ============================================================================
@@ -78,13 +90,9 @@ interface SessionConfig {
   statusLabel: string;
   title: string;
   subtitle: string;
-  dailyPrimary: string;
-  dailyGoalSuffix: string;
   dailyPlain: string;
   dailyPercent: number;
-  xp: string;
   ctaText: string;
-  ctaIcon: 'play' | 'coffee';
 }
 
 interface ShareThemeMeta {
@@ -102,11 +110,7 @@ interface ConfettiParticle {
   anim: Animated.Value;
 }
 
-// ============================================================================
-// CONSTANTS & EXACT DESIGN TOKENS (1:1 MATCH WITH HTML/TAILWIND ORIGINAL)
-// ============================================================================
-
-
+// Export-card templates keep their user-selectable artwork palettes; screen surfaces use SSDS tokens.
 const SAKHA = {
   50: '#ecfdf5',
   100: '#d1fae5',
@@ -145,41 +149,6 @@ const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS; // 477.52
 const MINI_RING_RADIUS = 26;
 const MINI_RING_CIRCUMFERENCE = 2 * Math.PI * MINI_RING_RADIUS;
 const BARCODE_WIDTHS = [2, 1, 3, 1, 1, 2, 3, 1, 2, 1, 1, 3, 2, 1, 2, 1, 3, 1, 2, 1, 1, 2];
-const SESSION_CONFIGS: Record<SessionType, SessionConfig> = {
-  early: {
-    time: '03:17',
-    planned: 'of 25:00 goal',
-    percent: 13,
-    statusLabel: 'Saved Early',
-    title: 'Every focused start counts!',
-    subtitle:
-      'Your 3m 17s sprint is safely logged. Pick up right where you left off whenever you’re ready.',
-    dailyPrimary: '48m ',
-    dailyGoalSuffix: '/ 2h',
-    dailyPlain: '48m',
-    dailyPercent: 40,
-    xp: '+15 XP',
-    ctaText: 'Resume Remaining (21:43)',
-    ctaIcon: 'play',
-  },
-  complete: {
-    time: '25:00',
-    planned: 'of 25:00 goal',
-    percent: 100,
-    statusLabel: 'Goal Achieved',
-    title: 'Locked in! Session complete.',
-    subtitle:
-      'You stayed consistent for the full Pomodoro block. Take a quick breather to recharge your mind.',
-    dailyPrimary: '1h 10m ',
-    dailyGoalSuffix: '/ 2h',
-    dailyPlain: '1h 10m',
-    dailyPercent: 58,
-    xp: '+120 XP',
-    ctaText: 'Take 5m Smart Break',
-    ctaIcon: 'coffee',
-  },
-};
-
 const SHARE_THEMES: ShareThemeMeta[] = [
   { id: 'obsidian', label: 'Obsidian', dotColors: ['#0f172a', '#059669'] },
   { id: 'aura', label: 'Aura', dotColors: ['#4f46e5', '#14b8a6', '#34d399'] },
@@ -187,10 +156,10 @@ const SHARE_THEMES: ShareThemeMeta[] = [
   { id: 'minimal', label: 'Swiss', dotColors: ['#f1f5f9', '#94a3b8'] },
 ];
 
-const MOOD_META: Record<MoodType, { emoji: string; label: string; shortLabel: string }> = {
-  distracted: { emoji: '😵‍💫', label: 'Distracted', shortLabel: 'Distracted' },
-  steady: { emoji: '🙂', label: 'Steady Focus', shortLabel: 'Steady' },
-  flow: { emoji: '🔥', label: 'Deep Flow', shortLabel: 'Deep Flow' },
+const MOOD_META: Record<MoodType, { icon: LucideIcon; label: string; shortLabel: string }> = {
+  distracted: { icon: Cloud, label: 'Distracted', shortLabel: 'Distracted' },
+  steady: { icon: Target, label: 'Steady Focus', shortLabel: 'Steady' },
+  flow: { icon: Zap, label: 'Deep Flow', shortLabel: 'Deep Flow' },
 };
 
 const AnimatedCircle = Animated.createAnimatedComponent(Circle);
@@ -246,9 +215,21 @@ function isValidCompletionSession(value: unknown): value is CompletionSession {
 function InvalidCompletionSession({ onBack }: { onBack: () => void }) {
   const { tokens } = useSSDSTheme();
   return (
-    <SSDSSurface variant="flat" style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24, backgroundColor: tokens.colors.background }}>
-      <SSDSText variant="ScreenTitle" align="center">This focus session could not be opened.</SSDSText>
-      <SSDSText variant="BodySecondary" align="center" style={{ marginTop: 8 }}>The saved session data is incomplete or invalid.</SSDSText>
+    <SSDSSurface
+      variant="flat"
+      accessibilityRole="alert"
+      accessibilityLiveRegion="assertive"
+      style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24, backgroundColor: tokens.colors.background }}
+    >
+      <View style={[styles.invalidStateIcon, { backgroundColor: tokens.colors.dangerBackground }]}>
+        <SSDSIcon icon={CircleAlert} size={28} color={tokens.colors.danger} />
+      </View>
+      <SSDSText variant="ScreenTitle" align="center" style={{ marginTop: 16 }}>
+        This focus session could not be opened.
+      </SSDSText>
+      <SSDSText variant="BodySecondary" align="center" style={{ marginTop: 8 }}>
+        The saved session data is incomplete or invalid.
+      </SSDSText>
       <SSDSButton variant="primary" onPress={onBack} style={{ minHeight: 48, marginTop: 20 }}>
         Return to Dashboard
       </SSDSButton>
@@ -270,10 +251,12 @@ function FocusCompletionContent() {
   const navigation = useNavigation<AppNavigation>();
   const { params } = useRoute<AppRoute<'FocusCompletion'>>();
   const { state, streak, dispatch } = useStore();
-  const { mode, scheme } = useTheme();
+  const { tokens } = useSSDSTheme();
   const { width } = useWindowDimensions();
   const { session } = params;
   const userId = state.user?.id;
+  const themeMode = state.settings.themeMode ?? 'system';
+  const darkMode = tokens.isDark;
   const hasReachedPlannedDuration = session.plannedSeconds === null ||
     session.focusedSeconds >= session.plannedSeconds;
   const sessionType: SessionType = session.status === 'completed' && hasReachedPlannedDuration
@@ -302,7 +285,6 @@ function FocusCompletionContent() {
         ],
   ));
   const [mood, setMood] = useState<MoodType>(() => session.focusQuality ?? 'steady');
-  const darkMode = scheme === 'dark';
   const [shareTheme, setShareTheme] = useState<ShareThemeId>('obsidian');
   const [showVerifiedSeal, setShowVerifiedSeal] = useState<boolean>(true);
 
@@ -318,12 +300,13 @@ function FocusCompletionContent() {
   const proofCardRef = useRef<View>(null);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const confettiTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const confettiColorsRef = useRef<string[]>([]);
   const [cardLayout, setCardLayout] = useState({ width: 340, height: 320 });
 
   // Hero Ring SVG Stroke Offset
   const [ringOffsetAnim] = useState(() => new Animated.Value(RING_CIRCUMFERENCE));
   // Daily Goal Bar Progress
-  const [dailyBarAnim] = useState(() => new Animated.Value(SESSION_CONFIGS.early.dailyPercent));
+  const [dailyBarAnim] = useState(() => new Animated.Value(0));
   // Auto-saved pulse scale
   const [autoSaveScaleAnim] = useState(() => new Animated.Value(1));
   // Toast animations
@@ -342,12 +325,12 @@ function FocusCompletionContent() {
 
   const focusedSeconds = Math.max(0, session.focusedSeconds);
   const plannedSeconds = session.plannedSeconds;
+  const isStudyTimeCredited = state.recordedFocusSessionIds.includes(session.id);
   const percent = plannedSeconds && plannedSeconds > 0
     ? Math.max(0, Math.min(100, Math.round((focusedSeconds / plannedSeconds) * 100)))
     : sessionType === 'complete' ? 100 : 0;
   const sessionDateKey = dayKey(new Date(session.endedAt));
-  const dailyMinutes = (state.studyLog[sessionDateKey] ?? 0) +
-    (state.recordedFocusSessionIds.includes(session.id) ? 0 : focusedSeconds / 60);
+  const dailyMinutes = state.studyLog[sessionDateKey] ?? 0;
   const dailyGoalMinutes = Math.max(0, state.settings.dailyGoalMin);
   const minutesToDailyGoal = Math.max(0, Math.ceil(dailyGoalMinutes - dailyMinutes));
   const dailyPlain = formatMinutes(dailyMinutes);
@@ -355,7 +338,6 @@ function FocusCompletionContent() {
     ? null
     : Math.max(0, plannedSeconds - focusedSeconds);
   const cfg: SessionConfig = {
-    ...SESSION_CONFIGS[sessionType],
     time: formatDuration(focusedSeconds),
     planned: plannedSeconds === null
       ? 'Open-ended session'
@@ -367,14 +349,11 @@ function FocusCompletionContent() {
       : 'Every focused start counts!'),
     subtitle: sessionType === 'complete'
       ? `You stayed consistent for ${formatDuration(focusedSeconds)}. Take a quick breather to recharge your mind.`
-      : `Your ${formatDuration(focusedSeconds)} sprint is safely logged. Pick up right where you left off whenever you’re ready.`,
-    dailyPrimary: `${dailyPlain} `,
-    dailyGoalSuffix: `/ ${formatMinutes(dailyGoalMinutes)} goal`,
+      : `Your ${formatDuration(focusedSeconds)} focus session is saved. Pick up where you left off whenever you’re ready.`,
     dailyPlain,
     dailyPercent: dailyGoalMinutes
       ? Math.min(100, Math.round((dailyMinutes / dailyGoalMinutes) * 100))
       : 0,
-    xp: '—',
     ctaText: sessionType === 'complete'
       ? 'Take 5m Smart Break'
       : remainingSeconds === null
@@ -484,7 +463,7 @@ function FocusCompletionContent() {
 
   // --- Confetti Celebration ---
   const triggerConfetti = useCallback(() => {
-    const colors = ['#10b981', '#34d399', '#f59e0b', '#06b6d4', '#8b5cf6'];
+    const colors = confettiColorsRef.current;
     const particles: ConfettiParticle[] = Array.from({ length: 24 }, (_, idx) => ({
       id: Date.now() + idx,
       leftPercent: 15 + Math.random() * 70,
@@ -544,9 +523,17 @@ function FocusCompletionContent() {
   }, []);
 
   useEffect(() => {
+    confettiColorsRef.current = [
+      tokens.colors.success,
+      tokens.colors.secondary,
+      tokens.colors.accent,
+      tokens.colors.primary,
+    ];
+  }, [tokens.colors.accent, tokens.colors.primary, tokens.colors.secondary, tokens.colors.success]);
+
+  useEffect(() => {
     if (sessionType === 'complete') {
       // The confetti state change intentionally starts the completion animation on mount.
-      // eslint-disable-next-line react-hooks/set-state-in-effect
       triggerConfetti();
     }
   }, [sessionType, triggerConfetti]);
@@ -621,7 +608,7 @@ function FocusCompletionContent() {
   const handleThemeToggle = () => {
     dispatch({
       type: 'settings',
-      patch: { themeMode: mode === 'light' ? 'dark' : mode === 'dark' ? 'system' : 'light' },
+      patch: { themeMode: themeMode === 'light' ? 'dark' : themeMode === 'dark' ? 'system' : 'light' },
     });
   };
 
@@ -769,70 +756,69 @@ function FocusCompletionContent() {
     navigation.navigate('Groups');
   };
 
-  // --- Dynamic Sakha AI Insight Text (Preserving Bold & Colored Spans 1:1) ---
+  // --- Contextual focus insight ---
   const renderAIInsightText = () => {
-    const baseColor = darkMode ? SLATE[300] : SLATE[700];
-    const strongColor = darkMode ? '#ffffff' : SLATE[900];
-    const subjectColor = darkMode ? SAKHA[400] : SAKHA[700];
+    const strongColor = tokens.colors.textPrimary;
+    const subjectColor = tokens.colors.primary;
 
     if (sessionType === 'early') {
       if (mood === 'distracted') {
         return (
-          <Text style={[styles.aiBody, { color: baseColor }]}>
+          <SSDSText variant="BodySecondary" style={styles.aiBody}>
             Getting started is the hardest part. Try putting your phone on DND and doing a quick{' '}
-            <Text style={{ fontWeight: '700', color: strongColor }}>10-minute warm-up sprint</Text>{' '}
-            on <Text style={{ fontWeight: '600', color: subjectColor }}>{selectedSubject}</Text>.
-          </Text>
+            <SSDSText variant="BodyPrimary" style={{ fontWeight: '700', color: strongColor }}>10-minute warm-up sprint</SSDSText>{' '}
+            on <SSDSText variant="BodyPrimary" style={{ fontWeight: '600', color: subjectColor }}>{selectedSubject}</SSDSText>.
+          </SSDSText>
         );
       }
       if (mood === 'steady') {
         return (
-          <Text style={[styles.aiBody, { color: baseColor }]}>
+          <SSDSText variant="BodySecondary" style={styles.aiBody}>
             Short warm-ups beat zero minutes! Your focus felt steady.{' '}
             {minutesToDailyGoal > 0
-              ? <>Another <Text style={{ fontWeight: '700', color: strongColor }}>{minutesToDailyGoal} minutes</Text> would reach your daily goal.</>
+              ? <>Another <SSDSText variant="BodyPrimary" style={{ fontWeight: '700', color: strongColor }}>{minutesToDailyGoal} minutes</SSDSText> would reach your daily goal.</>
               : 'You have already reached your daily goal.'}
-          </Text>
+          </SSDSText>
         );
       }
       return (
-        <Text style={[styles.aiBody, { color: baseColor }]}>
+        <SSDSText variant="BodySecondary" style={styles.aiBody}>
           You hit flow quickly in{' '}
-          <Text style={{ fontWeight: '600', color: subjectColor }}>{selectedSubject}</Text>! Since
+          <SSDSText variant="BodyPrimary" style={{ fontWeight: '600', color: subjectColor }}>{selectedSubject}</SSDSText>! Since
           your energy is high right now,{' '}
           {remainingSeconds === null
             ? 'starting another open-ended session'
-            : <>resuming for <Text style={{ fontWeight: '700', color: strongColor }}>{formatDuration(remainingSeconds)}</Text></>}{' '}
+            : <>resuming for <SSDSText variant="BodyPrimary" style={{ fontWeight: '700', color: strongColor }}>{formatDuration(remainingSeconds)}</SSDSText></>}{' '}
           should feel effortless.
-        </Text>
+        </SSDSText>
       );
     }
 
     // sessionType === 'complete'
     if (mood === 'distracted') {
       return (
-        <Text style={[styles.aiBody, { color: baseColor }]}>
+        <SSDSText variant="BodySecondary" style={styles.aiBody}>
           Impressive grit—you finished {formatDuration(focusedSeconds)} despite distractions! Step
-          away from screens for <Text style={{ fontWeight: '700', color: strongColor }}>5 minutes</Text>{' '}
+          away from screens for <SSDSText variant="BodyPrimary" style={{ fontWeight: '700', color: strongColor }}>5 minutes</SSDSText>{' '}
           to reset your attention span.
-        </Text>
+        </SSDSText>
       );
     }
     if (mood === 'steady') {
       return (
-        <Text style={[styles.aiBody, { color: baseColor }]}>
+        <SSDSText variant="BodySecondary" style={styles.aiBody}>
           Solid consistency on{' '}
-          <Text style={{ fontWeight: '600', color: subjectColor }}>{selectedSubject}</Text>! You
+          <SSDSText variant="BodyPrimary" style={{ fontWeight: '600', color: subjectColor }}>{selectedSubject}</SSDSText>! You
           showed up for your goal today—great timing to take a quick recharge.
-        </Text>
+        </SSDSText>
       );
     }
     return (
-      <Text style={[styles.aiBody, { color: baseColor }]}>
+      <SSDSText variant="BodySecondary" style={styles.aiBody}>
         Peak Deep Flow unlocked! After a short 5m break, you’re primed to tackle the hardest
-        problems in <Text style={{ fontWeight: '600', color: subjectColor }}>{selectedSubject}</Text>
+        problems in <SSDSText variant="BodyPrimary" style={{ fontWeight: '600', color: subjectColor }}>{selectedSubject}</SSDSText>
         .
-      </Text>
+      </SSDSText>
     );
   };
 
@@ -851,7 +837,7 @@ function FocusCompletionContent() {
             <View style={styles.receiptTopRow}>
               <View style={styles.brandRow}>
                 <View style={styles.receiptLogoBox}>
-                  <Sparkles size={14} color={SAKHA[400]} />
+                  <SSDSIcon icon={Sparkles} size={14} color={SAKHA[400]} />
                 </View>
                 <View>
                   <Text style={styles.receiptBrandTitle}>
@@ -871,17 +857,20 @@ function FocusCompletionContent() {
                 <Text style={styles.receiptKicker}>ACTUAL FOCUS</Text>
                 <Text style={styles.receiptBigTime}>{cfg.time}</Text>
                 <View style={styles.receiptChip}>
+                  <SSDSIcon icon={BookOpen} size={12} color={SAKHA[700]} />
                   <Text style={styles.receiptChipText}>
-                    📚 {selectedSubject} <Text style={{ color: '#a8a29e' }}>•</Text>{' '}
-                    {moodInfo.emoji} {moodInfo.label}
+                    {selectedSubject}
                   </Text>
+                  <View style={styles.receiptChipDivider} />
+                  <SSDSIcon icon={moodInfo.icon} size={12} color={SAKHA[700]} />
+                  <Text style={styles.receiptChipText}>{moodInfo.label}</Text>
                 </View>
               </View>
 
               {showVerifiedSeal && (
                 <View style={styles.receiptStamp}>
                   <Text style={styles.receiptStampTop}>VERIFIED</Text>
-                  <Text style={styles.receiptStampCheck}>✓</Text>
+                  <SSDSIcon icon={Check} size={12} color={SAKHA[700]} />
                   <Text style={styles.receiptStampDate}>{sessionDateLabel.toUpperCase()}</Text>
                 </View>
               )}
@@ -912,11 +901,14 @@ function FocusCompletionContent() {
               </View>
               <View style={{ flex: 1 }}>
                 <Text style={styles.receiptStatLabel}>STREAK</Text>
-                <Text style={[styles.receiptStatValue, { color: '#ea580c' }]}>{streak} Days 🔥</Text>
+                <View style={styles.receiptStatIconValue}>
+                  <Text style={styles.receiptStatValue}>{streak} days</Text>
+                  <SSDSIcon icon={Flame} size={12} color={SAKHA[600]} />
+                </View>
               </View>
               <View style={{ flex: 1, alignItems: 'flex-end' }}>
-                <Text style={styles.receiptStatLabel}>REWARD</Text>
-                <Text style={[styles.receiptStatValue, { color: SAKHA[600] }]}>{cfg.xp}</Text>
+                <Text style={styles.receiptStatLabel}>MODE</Text>
+                <Text style={styles.receiptStatValue}>{session.mode}</Text>
               </View>
             </View>
 
@@ -1019,7 +1011,7 @@ function FocusCompletionContent() {
                   },
                 ]}
               >
-                <Sparkles size={14} color={isMinimal ? SAKHA[400] : '#6ee7b7'} />
+                <SSDSIcon icon={Sparkles} size={14} color={isMinimal ? SAKHA[400] : '#6ee7b7'} />
               </View>
               <View>
                 <Text style={[styles.proofBrandName, { color: primaryText }]}>
@@ -1040,7 +1032,7 @@ function FocusCompletionContent() {
                   },
                 ]}
               >
-                <BadgeCheck size={12} color={isMinimal ? SAKHA[700] : SAKHA[300]} />
+                <SSDSIcon icon={BadgeCheck} size={12} color={isMinimal ? SAKHA[700] : SAKHA[300]} />
                 <Text
                   style={[
                     styles.verifiedPillText,
@@ -1057,8 +1049,9 @@ function FocusCompletionContent() {
                   { backgroundColor: chipBg, borderColor: chipBorder },
                 ]}
               >
+                <SSDSIcon icon={Flame} size={12} color={primaryText} />
                 <Text style={[styles.verifiedPillText, { color: primaryText }]}>
-                  {streak} Day Streak 🔥
+                {streak} Day Streak
                 </Text>
               </View>
             )}
@@ -1073,16 +1066,18 @@ function FocusCompletionContent() {
                 <View
                   style={[styles.proofChip, { backgroundColor: chipBg, borderColor: chipBorder }]}
                 >
-                  <Text style={[styles.proofChipTextBold, { color: primaryText }]}>
-                    📚 {selectedSubject}
-                  </Text>
+                  <View style={styles.proofChipContent}>
+                    <SSDSIcon icon={BookOpen} size={12} color={primaryText} />
+                    <Text style={[styles.proofChipTextBold, { color: primaryText }]}>{selectedSubject}</Text>
+                  </View>
                 </View>
                 <View
                   style={[styles.proofChip, { backgroundColor: chipBg, borderColor: chipBorder }]}
                 >
-                  <Text style={[styles.proofChipText, { color: primaryText }]}>
-                    {moodInfo.emoji} {moodInfo.label}
-                  </Text>
+                  <View style={styles.proofChipContent}>
+                    <SSDSIcon icon={moodInfo.icon} size={12} color={primaryText} />
+                    <Text style={[styles.proofChipText, { color: primaryText }]}>{moodInfo.label}</Text>
+                  </View>
                 </View>
               </View>
             </View>
@@ -1129,9 +1124,10 @@ function FocusCompletionContent() {
             ]}
           >
             <View style={{ flex: 1 }}>
-              <Text style={[styles.streakPanelLabel, { color: subText }]}>
-                7-DAY STREAK • {streak}D 🔥
-              </Text>
+              <View style={styles.streakPanelTitleRow}>
+                <Text style={[styles.streakPanelLabel, { color: subText }]}>7-DAY STREAK • {streak}D</Text>
+                <SSDSIcon icon={Flame} size={12} color={SAKHA[400]} />
+              </View>
               <View style={styles.streakSquaresRow}>
                 {weekStreak.map((item, idx) => (
                   <View
@@ -1180,11 +1176,6 @@ function FocusCompletionContent() {
                 TODAY
               </Text>
               <Text style={[styles.streakTodayVal, { color: primaryText }]}>{cfg.dailyPlain}</Text>
-              <Text
-                style={[styles.streakXpVal, { color: isMinimal ? SAKHA[600] : SAKHA[400] }]}
-              >
-                {cfg.xp}
-              </Text>
             </View>
           </View>
 
@@ -1201,12 +1192,9 @@ function FocusCompletionContent() {
   };
 
   // --- Derived Theme Colors ---
-  const screenBg = darkMode ? SLATE.darkBg : SLATE[50];
-  const outerBg = darkMode ? SLATE[950] : SLATE[100];
-  const cardBg = darkMode ? 'rgba(15, 23, 42, 0.92)' : '#ffffff';
-  const cardBorder = darkMode ? 'rgba(30, 41, 59, 0.9)' : 'rgba(226, 232, 240, 0.8)';
-  const textPrimary = darkMode ? '#ffffff' : SLATE[900];
-  const textMuted = darkMode ? SLATE[400] : SLATE[500];
+  const screenBg = tokens.colors.background;
+  const cardBg = tokens.colors.surface;
+  const cardBorder = tokens.colors.border;
 
   const dailyBarWidth = dailyBarAnim.interpolate({
     inputRange: [0, 100],
@@ -1215,36 +1203,20 @@ function FocusCompletionContent() {
 
   const appHeaderActions = (
     <View style={styles.headerActions}>
-      <TouchableOpacity
-        activeOpacity={0.75}
+      <SSDSIconButton
+        icon={Share2}
         onPress={openShareModal}
-        accessibilityRole="button"
-        accessibilityLabel="Share Study Card"
-        style={[
-          styles.headerCircleBtn,
-          {
-            backgroundColor: darkMode ? 'rgba(30, 41, 59, 0.82)' : 'rgba(255, 255, 255, 0.85)',
-            borderColor: darkMode ? 'rgba(51, 65, 85, 0.8)' : 'rgba(226, 232, 240, 0.85)',
-          },
-        ]}
-      >
-        <Share2 size={16} color={darkMode ? SLATE[300] : SLATE[600]} />
-      </TouchableOpacity>
-      <TouchableOpacity
-        activeOpacity={0.75}
+        label="Share Study Card"
+        variant="outline"
+        size="small"
+      />
+      <SSDSIconButton
+        icon={X}
         onPress={() => navigation.popTo('DashboardRoot')}
-        accessibilityRole="button"
-        accessibilityLabel="Close"
-        style={[
-          styles.headerCircleBtn,
-          {
-            backgroundColor: darkMode ? 'rgba(30, 41, 59, 0.82)' : 'rgba(255, 255, 255, 0.85)',
-            borderColor: darkMode ? 'rgba(51, 65, 85, 0.8)' : 'rgba(226, 232, 240, 0.85)',
-          },
-        ]}
-      >
-        <X size={16} color={darkMode ? SLATE[300] : SLATE[600]} />
-      </TouchableOpacity>
+        label="Close"
+        variant="outline"
+        size="small"
+      />
     </View>
   );
 
@@ -1257,112 +1229,22 @@ function FocusCompletionContent() {
       appHeaderActions={appHeaderActions}
       fitContentToBottomNav
     >
-      <View style={[styles.safeRoot, { backgroundColor: outerBg }]}>
+      <View style={[styles.safeRoot, { backgroundColor: screenBg }]}>
       <StatusBar barStyle={darkMode ? 'light-content' : 'dark-content'} />
 
-      {/* =================================================================== */}
-      {/* INTERACTIVE PROTOTYPE CONTROLS (PRESERVED AS-IS FROM ORIGINAL UI)   */}
-      {/* =================================================================== */}
       <View style={styles.topControlsBar}>
-        {/* Session outcome */}
-        <View
-          style={[
-            styles.stateSwitcherPill,
-            {
-              backgroundColor: darkMode ? SLATE[900] : '#ffffff',
-              borderColor: darkMode ? SLATE[800] : 'rgba(226, 232, 240, 0.85)',
-            },
-          ]}
-        >
-          <TouchableOpacity
-            disabled
-            accessibilityRole="text"
-            accessibilityState={{ selected: true }}
-            style={[
-              styles.stateSwitchBtn,
-              sessionType === 'early'
-                ? { backgroundColor: 'rgba(245, 158, 11, 0.15)' }
-                : { backgroundColor: 'rgba(16, 185, 129, 0.15)' },
-            ]}
-          >
-            <Text
-              style={[
-                styles.stateSwitchText,
-                {
-                  color:
-                    sessionType === 'early'
-                      ? darkMode
-                        ? '#fbbf24'
-                        : '#b45309'
-                      : darkMode
-                        ? SAKHA[400]
-                        : SAKHA[700],
-                },
-              ]}
-            >
-              {sessionType === 'early' ? 'Saved Early' : 'Goal Met'}
-            </Text>
-          </TouchableOpacity>
-        </View>
-
-        {/* Theme Toggle */}
-        <TouchableOpacity
-          activeOpacity={0.8}
+        <SSDSButton
+          variant="outline"
+          size="small"
+          leadingIcon={darkMode ? Sun : Moon}
           onPress={handleThemeToggle}
           accessibilityLabel="Toggle Theme"
-          style={[
-            styles.themeToggleBtn,
-            {
-              backgroundColor: darkMode ? SLATE[900] : '#ffffff',
-              borderColor: darkMode ? SLATE[800] : 'rgba(226, 232, 240, 0.85)',
-            },
-          ]}
         >
-          {darkMode ? (
-            <Sun size={14} color={SAKHA[400]} />
-          ) : (
-            <Moon size={14} color={SAKHA[600]} />
-          )}
-          <Text
-            style={[
-              styles.themeToggleText,
-              { color: darkMode ? SLATE[200] : SLATE[700] },
-            ]}
-          >
-            {darkMode ? 'Light' : 'Dark'}
-          </Text>
-        </TouchableOpacity>
+          {darkMode ? 'Light' : 'Dark'}
+        </SSDSButton>
       </View>
 
-      {/* =================================================================== */}
-      {/* MAIN MOBILE APP VIEWPORT                                            */}
-      {/* =================================================================== */}
       <View style={[styles.viewport, { backgroundColor: screenBg }]}>
-        {/* Ambient Top Radial Gradient Glow */}
-        <View
-          style={[styles.ambientGlowWrap, { opacity: darkMode ? 0.5 : 0.9 }]}
-          pointerEvents="none"
-        >
-          <Svg width="100%" height="288">
-            <Defs>
-              <RadialGradient id="ambientTopGlow" cx="50%" cy="0%" r="75%">
-                <Stop
-                  offset="0%"
-                  stopColor={sessionType === 'complete' ? '#10b981' : '#f59e0b'}
-                  stopOpacity={sessionType === 'complete' ? '0.22' : '0.16'}
-                />
-                <Stop
-                  offset="48%"
-                  stopColor={sessionType === 'complete' ? '#06b6d4' : '#10b981'}
-                  stopOpacity={sessionType === 'complete' ? '0.08' : '0.06'}
-                />
-                <Stop offset="100%" stopColor={screenBg} stopOpacity="0" />
-              </RadialGradient>
-            </Defs>
-            <Rect x="0" y="0" width="100%" height="288" fill="url(#ambientTopGlow)" />
-          </Svg>
-        </View>
-
         {/* Confetti Layer */}
         <View style={styles.confettiLayer} pointerEvents="none">
           {confetti.map((p) => {
@@ -1402,30 +1284,54 @@ function FocusCompletionContent() {
           contentContainerStyle={styles.scrollContent}
           showsVerticalScrollIndicator={false}
         >
-          {/* 1. HERO PROGRESS RING & ADAPTIVE MESSAGE */}
+          {/* Session outcome and actual completed duration */}
           <View style={styles.heroSection}>
-            <View style={styles.ringWrapper}>
+            <View style={styles.heroOutcome}>
+              <View
+                style={[
+                  styles.heroOutcomeIcon,
+                  {
+                    backgroundColor: sessionType === 'complete'
+                      ? tokens.colors.successBackground
+                      : tokens.colors.warningBackground,
+                  },
+                ]}
+              >
+                <SSDSIcon
+                  icon={sessionType === 'complete' ? CheckCircle2 : Check}
+                  size={24}
+                  color={sessionType === 'complete' ? tokens.colors.success : tokens.colors.warning}
+                />
+              </View>
+              <SSDSBadge variant={sessionType === 'complete' ? 'success' : 'warning'} dot>
+                {sessionType === 'complete' ? 'Goal Met' : cfg.statusLabel}
+              </SSDSBadge>
+            </View>
+            <SSDSText variant="ScreenTitle" align="center" style={styles.heroTitle}>
+              {cfg.title}
+            </SSDSText>
+            <SSDSText variant="BodySecondary" align="center" style={styles.heroSubtitle}>
+              {cfg.subtitle}
+            </SSDSText>
+          </View>
+
+          <SSDSCard style={[styles.durationCard, { backgroundColor: cardBg, borderColor: cardBorder }]}>
+            <SSDSText variant="Overline" color="textSecondary">ACTUAL FOCUS TIME</SSDSText>
+            <View
+              style={styles.ringWrapper}
+              accessibilityRole="progressbar"
+              accessibilityLabel={`${cfg.percent}% of planned focus duration`}
+              accessibilityValue={{ min: 0, max: 100, now: cfg.percent }}
+            >
               <Svg width={192} height={192} viewBox="0 0 180 180">
-                <Defs>
-                  <SvgLinearGradient id="ringGradEarly" x1="0%" y1="0%" x2="100%" y2="100%">
-                    <Stop offset="0%" stopColor="#f59e0b" />
-                    <Stop offset="100%" stopColor="#10b981" />
-                  </SvgLinearGradient>
-                  <SvgLinearGradient id="ringGradComplete" x1="0%" y1="0%" x2="100%" y2="100%">
-                    <Stop offset="0%" stopColor="#10b981" />
-                    <Stop offset="100%" stopColor="#06b6d4" />
-                  </SvgLinearGradient>
-                </Defs>
-                {/* Background Track */}
                 <Circle
                   cx="90"
                   cy="90"
                   r={RING_RADIUS}
                   fill="none"
                   strokeWidth="11"
-                  stroke={darkMode ? SLATE[800] : 'rgba(226, 232, 240, 0.85)'}
+                  stroke={tokens.colors.border}
                 />
-                {/* Animated Active Progress Arc */}
                 <AnimatedCircle
                   cx="90"
                   cy="90"
@@ -1433,225 +1339,92 @@ function FocusCompletionContent() {
                   fill="none"
                   strokeWidth="11"
                   strokeLinecap="round"
-                  stroke={
-                    sessionType === 'complete'
-                      ? 'url(#ringGradComplete)'
-                      : 'url(#ringGradEarly)'
-                  }
+                  stroke={sessionType === 'complete' ? tokens.colors.success : tokens.colors.warning}
                   strokeDasharray={RING_CIRCUMFERENCE}
                   strokeDashoffset={ringOffsetAnim}
                   rotation="-90"
                   origin="90, 90"
                 />
               </Svg>
-
-              {/* Center Readout */}
               <View style={styles.ringCenterOverlay}>
-                <View
-                  style={[
-                    styles.statusPill,
-                    {
-                      backgroundColor:
-                        sessionType === 'complete'
-                          ? darkMode
-                            ? 'rgba(16, 185, 129, 0.16)'
-                            : SAKHA[100]
-                          : darkMode
-                            ? 'rgba(245, 158, 11, 0.16)'
-                            : '#fef3c7',
-                    },
-                  ]}
-                >
-                  <View
-                    style={[
-                      styles.statusDot,
-                      {
-                        backgroundColor:
-                          sessionType === 'complete' ? SAKHA[500] : '#f59e0b',
-                      },
-                    ]}
-                  />
-                  <Text
-                    style={[
-                      styles.statusPillText,
-                      {
-                        color:
-                          sessionType === 'complete'
-                            ? darkMode
-                              ? SAKHA[400]
-                              : SAKHA[700]
-                            : darkMode
-                              ? '#fbbf24'
-                              : '#b45309',
-                      },
-                    ]}
-                  >
-                    {cfg.statusLabel}
-                  </Text>
-                </View>
-
-                <Text style={[styles.heroTimeText, { color: textPrimary }]}>{cfg.time}</Text>
-
+                <SSDSBadge variant={sessionType === 'complete' ? 'success' : 'warning'} dot>
+                  {cfg.statusLabel}
+                </SSDSBadge>
+                <SSDSText variant="StatisticValue" mono style={styles.heroTimeText}>
+                  {cfg.time}
+                </SSDSText>
                 <View style={styles.heroPlannedRow}>
-                  <Text style={[styles.heroPlannedText, { color: textMuted }]}>
-                    {cfg.planned}
-                  </Text>
-                  <Text
-                    style={[
-                      styles.heroPlannedDot,
-                      { color: darkMode ? SLATE[700] : SLATE[300] },
-                    ]}
-                  >
-                    •
-                  </Text>
-                  <Text
-                    style={[
-                      styles.heroPercentText,
-                      {
-                        color:
-                          sessionType === 'complete'
-                            ? darkMode
-                              ? SAKHA[400]
-                              : SAKHA[600]
-                            : darkMode
-                              ? '#fbbf24'
-                              : '#d97706',
-                      },
-                    ]}
-                  >
+                  <SSDSText variant="Caption" color="textSecondary">{cfg.planned}</SSDSText>
+                  <SSDSText variant="Caption" color={sessionType === 'complete' ? 'success' : 'warning'}>
                     {cfg.percent}%
-                  </Text>
+                  </SSDSText>
                 </View>
               </View>
             </View>
-
-            {/* Adaptive Headline */}
-            <Text style={[styles.heroTitle, { color: textPrimary }]}>{cfg.title}</Text>
-            <Text style={[styles.heroSubtitle, { color: textMuted }]}>{cfg.subtitle}</Text>
-          </View>
-
-          {/* 2. COMPACT BENTO MOMENTUM STRIP */}
-          <View style={styles.bentoGrid}>
-            {/* Today Goal */}
-            <View
-              style={[
-                styles.bentoCard,
-                { backgroundColor: cardBg, borderColor: cardBorder },
-              ]}
-            >
-              <View style={styles.bentoTopRow}>
-                <Text
-                  style={[
-                    styles.bentoKicker,
-                    { color: darkMode ? SLATE[500] : SLATE[400] },
-                  ]}
-                >
-                  TODAY
-                </Text>
-                <Target size={14} color={SAKHA[500]} />
+            <View style={styles.sessionMetaRow}>
+              <SSDSIcon icon={CalendarDays} size={15} color={tokens.colors.textSecondary} />
+              <SSDSText variant="Caption" color="textSecondary">
+                {sessionDateLabel} · {sessionTimeLabel}
+              </SSDSText>
+            </View>
+            {isStudyTimeCredited && (
+              <View style={[styles.creditStatus, { backgroundColor: tokens.colors.successBackground }]}>
+                <SSDSIcon icon={CheckCircle2} size={16} color={tokens.colors.success} />
+                <SSDSText variant="BodySecondary" color="success">Study time added to your log</SSDSText>
               </View>
-              <Text style={[styles.bentoValue, { color: textPrimary }]}>
-                {cfg.dailyPrimary}
-                <Text style={styles.bentoValueSuffix}>{cfg.dailyGoalSuffix}</Text>
-              </Text>
+            )}
+          </SSDSCard>
+
+          {/* Session statistics */}
+          <View style={styles.bentoGrid}>
+            <SSDSCard compact style={[styles.bentoCard, { backgroundColor: cardBg, borderColor: cardBorder }]}>
+              <View style={styles.bentoTopRow}>
+                <SSDSText variant="StatisticLabel" color="textSecondary">TODAY</SSDSText>
+                <SSDSIcon icon={Target} size={15} color={tokens.colors.primary} />
+              </View>
+              <SSDSText variant="CardTitle">{cfg.dailyPlain}</SSDSText>
+              <SSDSText variant="Caption" color="textSecondary">
+                of {formatMinutes(dailyGoalMinutes)} daily goal
+              </SSDSText>
               <View
                 style={[
                   styles.bentoProgressTrack,
-                  { backgroundColor: darkMode ? SLATE[800] : SLATE[100] },
+                  { backgroundColor: tokens.colors.surfaceTertiary },
                 ]}
               >
-                <Animated.View
-                  style={[styles.bentoProgressFill, { width: dailyBarWidth }]}
-                />
+                <Animated.View style={[styles.bentoProgressFill, { width: dailyBarWidth, backgroundColor: tokens.colors.primary }]} />
               </View>
-            </View>
+            </SSDSCard>
 
-            {/* Streak */}
-            <View
-              style={[
-                styles.bentoCard,
-                { backgroundColor: cardBg, borderColor: cardBorder },
-              ]}
-            >
+            <SSDSCard compact style={[styles.bentoCard, { backgroundColor: cardBg, borderColor: cardBorder }]}>
               <View style={styles.bentoTopRow}>
-                <Text
-                  style={[
-                    styles.bentoKicker,
-                    { color: darkMode ? SLATE[500] : SLATE[400] },
-                  ]}
-                >
-                  STREAK
-                </Text>
-                <Flame size={14} color="#f97316" />
+                <SSDSText variant="StatisticLabel" color="textSecondary">STREAK</SSDSText>
+                <SSDSIcon icon={Flame} size={15} color={tokens.colors.accent} />
               </View>
-              <Text style={[styles.bentoValue, { color: textPrimary }]}>{streak} Days</Text>
-              <Text
-                style={[
-                  styles.bentoSubHighlight,
-                  { color: darkMode ? '#fb923c' : '#ea580c' },
-                ]}
-              >
-                Active today
-              </Text>
-            </View>
+              <SSDSText variant="CardTitle">{streak} days</SSDSText>
+              <SSDSText variant="Caption" color="textSecondary">Current study streak</SSDSText>
+            </SSDSCard>
 
-            {/* Earned XP */}
-            <View
-              style={[
-                styles.bentoCard,
-                { backgroundColor: cardBg, borderColor: cardBorder },
-              ]}
-            >
+            <SSDSCard compact style={[styles.bentoCard, { backgroundColor: cardBg, borderColor: cardBorder }]}>
               <View style={styles.bentoTopRow}>
-                <Text
-                  style={[
-                    styles.bentoKicker,
-                    { color: darkMode ? SLATE[500] : SLATE[400] },
-                  ]}
-                >
-                  EARNED
-                </Text>
-                <Zap size={14} color="#f59e0b" />
+                <SSDSText variant="StatisticLabel" color="textSecondary">SESSION MODE</SSDSText>
+                <SSDSIcon icon={Timer} size={15} color={tokens.colors.secondary} />
               </View>
-              <Text
-                style={[
-                  styles.bentoValue,
-                  { color: darkMode ? SAKHA[400] : SAKHA[600] },
-                ]}
-              >
-                {cfg.xp}
-              </Text>
-              <Text
-                style={[
-                  styles.bentoSubMuted,
-                  { color: darkMode ? SLATE[500] : SLATE[400] },
-                ]}
-              >
-                {session.mode.charAt(0).toUpperCase() + session.mode.slice(1)}
-              </Text>
-            </View>
+              <SSDSText variant="CardTitle">{session.mode}</SSDSText>
+              <SSDSText variant="Caption" color="textSecondary">Focus timer setting</SSDSText>
+            </SSDSCard>
           </View>
 
           {/* 3. SMART SESSION TAGGING & REFLECTION CARD */}
-          <View
-            style={[
-              styles.reflectionCard,
-              { backgroundColor: cardBg, borderColor: cardBorder },
-            ]}
-          >
+          <SSDSCard style={styles.reflectionCard}>
             {/* Subject Selector */}
             <View>
               <View style={styles.reflectionHeaderRow}>
                 <View style={styles.reflectionLabelRow}>
-                  <BookOpen size={14} color={SAKHA[500]} />
-                  <Text
-                    style={[
-                      styles.reflectionLabel,
-                      { color: darkMode ? SLATE[200] : SLATE[700] },
-                    ]}
-                  >
+                  <SSDSIcon icon={BookOpen} size={16} color={tokens.colors.primary} />
+                  <SSDSText variant="CardTitle">
                     What did you study?
-                  </Text>
+                  </SSDSText>
                 </View>
 
                 <Animated.View
@@ -1660,15 +1433,7 @@ function FocusCompletionContent() {
                     { transform: [{ scale: autoSaveScaleAnim }] },
                   ]}
                 >
-                  <Check size={12} color={darkMode ? SAKHA[400] : SAKHA[600]} />
-                  <Text
-                    style={[
-                      styles.autoSavedText,
-                      { color: darkMode ? SAKHA[400] : SAKHA[600] },
-                    ]}
-                  >
-                    Auto-saved
-                  </Text>
+                  <SSDSBadge variant="success" size="sm">Auto-saved</SSDSBadge>
                 </Animated.View>
               </View>
 
@@ -1680,68 +1445,43 @@ function FocusCompletionContent() {
                       key={subj}
                       activeOpacity={0.78}
                       onPress={() => void handleSelectSubject(subj)}
+                      accessibilityRole="radio"
+                      accessibilityLabel={subj}
+                      accessibilityState={{ selected: active }}
                       style={[
                         styles.subjectChip,
-                        active
-                          ? styles.subjectChipActive
-                          : {
-                              backgroundColor: darkMode
-                                ? 'rgba(30, 41, 59, 0.85)'
-                                : SLATE[100],
-                            },
+                        {
+                          backgroundColor: active ? tokens.colors.primaryLight : tokens.colors.surfaceSecondary,
+                          borderColor: active ? tokens.colors.borderSelected : tokens.colors.border,
+                        },
                       ]}
                     >
-                      <Text
-                        style={[
-                          styles.subjectChipText,
-                          active
-                            ? styles.subjectChipTextActive
-                            : { color: darkMode ? SLATE[300] : SLATE[600] },
-                        ]}
-                      >
+                      <SSDSText variant="Caption" color={active ? 'primary' : 'textSecondary'} numberOfLines={1}>
                         {subj}
-                      </Text>
+                      </SSDSText>
                     </TouchableOpacity>
                   );
                 })}
 
-                <TouchableOpacity
-                  activeOpacity={0.78}
+                <SSDSButton
+                  variant="outline"
+                  size="small"
+                  leadingIcon={Plus}
                   onPress={() => setTagModalVisible(true)}
-                  style={[
-                    styles.addTagChip,
-                    { borderColor: darkMode ? SLATE[700] : SLATE[300] },
-                  ]}
+                  accessibilityLabel="Add a subject tag"
                 >
-                  <Text
-                    style={[
-                      styles.addTagChipText,
-                      { color: darkMode ? SLATE[400] : SLATE[500] },
-                    ]}
-                  >
-                    + Tag
-                  </Text>
-                </TouchableOpacity>
+                  Add tag
+                </SSDSButton>
               </View>
             </View>
 
-            <View
-              style={[
-                styles.cardDivider,
-                { backgroundColor: darkMode ? SLATE[800] : SLATE[100] },
-              ]}
-            />
+            <View style={[styles.cardDivider, { backgroundColor: tokens.colors.divider }]} />
 
             {/* Focus Quality Pulse */}
             <View>
-              <Text
-                style={[
-                  styles.reflectionLabel,
-                  { color: darkMode ? SLATE[200] : SLATE[700], marginBottom: 8 },
-                ]}
-              >
+              <SSDSText variant="CardTitle" style={styles.focusQualityTitle}>
                 How was your focus quality?
-              </Text>
+              </SSDSText>
 
               <View style={styles.moodGrid}>
                 {(['distracted', 'steady', 'flow'] as MoodType[]).map((m) => {
@@ -1752,245 +1492,118 @@ function FocusCompletionContent() {
                       key={m}
                       activeOpacity={0.78}
                       onPress={() => handleSelectMood(m)}
+                      accessibilityRole="radio"
+                      accessibilityLabel={meta.label}
+                      accessibilityState={{ selected }}
                       style={[
                         styles.moodBtn,
-                        selected
-                          ? {
-                              borderWidth: 2,
-                              borderColor: SAKHA[500],
-                              backgroundColor: darkMode
-                                ? 'rgba(16, 185, 129, 0.15)'
-                                : 'rgba(236, 253, 245, 0.85)',
-                            }
-                          : {
-                              borderWidth: 1,
-                              borderColor: darkMode ? SLATE[800] : SLATE[200],
-                              backgroundColor: darkMode
-                                ? 'rgba(30, 41, 59, 0.42)'
-                                : 'rgba(248, 250, 252, 0.75)',
-                            },
+                        {
+                          borderWidth: selected ? 2 : 1,
+                          borderColor: selected ? tokens.colors.borderSelected : tokens.colors.border,
+                          backgroundColor: selected ? tokens.colors.primaryLight : tokens.colors.surfaceSecondary,
+                        },
                       ]}
                     >
-                      <Text style={styles.moodEmoji}>{meta.emoji}</Text>
-                      <Text
-                        style={[
-                          styles.moodLabel,
-                          {
-                            fontWeight: selected ? '700' : '600',
-                            color: selected
-                              ? darkMode
-                                ? SAKHA[300]
-                                : SAKHA[700]
-                              : darkMode
-                                ? SLATE[300]
-                                : SLATE[600],
-                          },
-                        ]}
-                      >
+                      <SSDSIcon icon={meta.icon} size={18} color={selected ? tokens.colors.primary : tokens.colors.textSecondary} />
+                      <SSDSText variant="Caption" color={selected ? 'primary' : 'textSecondary'} style={styles.moodLabel}>
                         {meta.shortLabel}
-                      </Text>
+                      </SSDSText>
                     </TouchableOpacity>
                   );
                 })}
               </View>
             </View>
-          </View>
+          </SSDSCard>
 
-          {/* 4. SAKHA AI SMART INSIGHT CARD */}
-          <LinearGradient
-            colors={
-              darkMode
-                ? ['rgba(2, 44, 34, 0.45)', SLATE[900], 'rgba(19, 78, 74, 0.3)']
-                : ['rgba(236, 253, 245, 0.92)', '#ffffff', 'rgba(240, 253, 250, 0.7)']
-            }
-            start={{ x: 0, y: 0 }}
-            end={{ x: 1, y: 1 }}
-            style={[
-              styles.aiCard,
-              {
-                borderColor: darkMode
-                  ? 'rgba(16, 185, 129, 0.22)'
-                  : 'rgba(167, 243, 208, 0.85)',
-              },
-            ]}
-          >
+          <SSDSCard style={styles.aiCard}>
             <View style={styles.aiRow}>
-              <View
-                style={[
-                  styles.aiIconBox,
-                  {
-                    backgroundColor: darkMode
-                      ? 'rgba(52, 211, 153, 0.15)'
-                      : 'rgba(16, 185, 129, 0.15)',
-                  },
-                ]}
-              >
-                <Sparkles size={16} color={darkMode ? SAKHA[400] : SAKHA[600]} />
-              </View>
+              <SSDSIcon icon={Sparkles} size={18} color={tokens.colors.secondary} />
 
               <View style={{ flex: 1 }}>
                 <View style={styles.aiHeaderRow}>
-                  <Text
-                    style={[
-                      styles.aiKicker,
-                      { color: darkMode ? SAKHA[400] : SAKHA[700] },
-                    ]}
-                  >
+                  <SSDSText variant="CardTitle">
                     SAKHA AI INSIGHT
-                  </Text>
-                  <TouchableOpacity
-                    activeOpacity={0.75}
+                  </SSDSText>
+                  <SSDSButton
+                    variant="text"
+                    size="small"
+                    trailingIcon={ChevronRight}
                     onPress={() => {
                       showToast('Opening Sakha AI Coach...');
-                    navigation.navigate('SakhaAI', {
-                      prompt: `Give me a practical next step after my ${formatDuration(focusedSeconds)} focus session on ${selectedSubject}.`,
-                    });
+                      navigation.navigate('SakhaAI', {
+                        prompt: `Give me a practical next step after my ${formatDuration(focusedSeconds)} focus session on ${selectedSubject}.`,
+                      });
                     }}
-                    style={styles.aiAskBtn}
+                    accessibilityLabel="Ask Sakha AI"
                   >
-                    <Text
-                      style={[
-                        styles.aiAskText,
-                        { color: darkMode ? SAKHA[400] : SAKHA[600] },
-                      ]}
-                    >
-                      Ask AI
-                    </Text>
-                    <ChevronRight size={12} color={darkMode ? SAKHA[400] : SAKHA[600]} />
-                  </TouchableOpacity>
+                    Ask AI
+                  </SSDSButton>
                 </View>
 
                 {renderAIInsightText()}
               </View>
             </View>
-          </LinearGradient>
+          </SSDSCard>
         </ScrollView>
 
-        {/* 5. STICKY THUMB-FRIENDLY BOTTOM ACTION DOCK */}
-        <BlurView
-          intensity={darkMode ? 45 : 65}
-          tint={darkMode ? 'dark' : 'light'}
-          style={[
-            styles.bottomDock,
-            {
-              backgroundColor: darkMode
-                ? 'rgba(11, 17, 32, 0.86)'
-                : 'rgba(255, 255, 255, 0.86)',
-              borderTopColor: darkMode
-                ? 'rgba(30, 41, 59, 0.85)'
-                : 'rgba(226, 232, 240, 0.85)',
-            },
-          ]}
+        <SSDSSurface
+          variant="elevated"
+          style={[styles.bottomDock, { borderTopColor: tokens.colors.border }]}
         >
-          {/* Primary Momentum CTA */}
-          <TouchableOpacity
-            activeOpacity={0.85}
+          <SSDSButton
+            variant="primary"
+            size="large"
+            fullWidth
+            leadingIcon={sessionType === 'complete' ? Coffee : Play}
             onPress={handlePrimaryAction}
-            style={[
-              styles.primaryCtaBtn,
-              {
-                backgroundColor: darkMode ? SAKHA[500] : SLATE[900],
-              },
-            ]}
+            accessibilityLabel={cfg.ctaText}
           >
-            {cfg.ctaIcon === 'play' ? (
-              <Play
-                size={16}
-                color={darkMode ? SLATE[950] : '#ffffff'}
-                fill={darkMode ? SLATE[950] : '#ffffff'}
-              />
-            ) : (
-              <Coffee size={16} color={darkMode ? SLATE[950] : '#ffffff'} />
-            )}
-            <Text
-              style={[
-                styles.primaryCtaText,
-                { color: darkMode ? SLATE[950] : '#ffffff' },
-              ]}
-            >
-              {cfg.ctaText}
-            </Text>
-          </TouchableOpacity>
+            {cfg.ctaText}
+          </SSDSButton>
 
-          {/* Secondary Actions */}
           <View style={styles.secondaryCtaRow}>
-            <TouchableOpacity
-              activeOpacity={0.8}
+            <SSDSButton
+              variant="outline"
+              size="medium"
+              leadingIcon={TrendingUp}
+              style={styles.secondaryCtaBtn}
               onPress={() => {
                 showToast('Opening Focus Analytics...');
                 navigation.navigate('Statistics');
               }}
-              style={[
-                styles.secondaryCtaBtn,
-                {
-                  backgroundColor: darkMode
-                    ? 'rgba(30, 41, 59, 0.92)'
-                    : SLATE[100],
-                },
-              ]}
             >
-              <TrendingUp size={14} color={darkMode ? SAKHA[400] : SAKHA[600]} />
-              <Text
-                style={[
-                  styles.secondaryCtaText,
-                  { color: darkMode ? SLATE[200] : SLATE[700] },
-                ]}
-              >
-                View Statistics
-              </Text>
-            </TouchableOpacity>
+              View Statistics
+            </SSDSButton>
 
-            <TouchableOpacity
-              activeOpacity={0.8}
+            <SSDSButton
+              variant="outline"
+              size="medium"
+              leadingIcon={SlidersHorizontal}
+              style={styles.secondaryCtaBtn}
               onPress={() => {
                 showToast('Opening Focus Centre...');
                 navigation.navigate('FocusCenter');
               }}
-              style={[
-                styles.secondaryCtaBtn,
-                {
-                  backgroundColor: darkMode
-                    ? 'rgba(30, 41, 59, 0.92)'
-                    : SLATE[100],
-                },
-              ]}
             >
-              <SlidersHorizontal size={14} color={darkMode ? SLATE[400] : SLATE[500]} />
-              <Text
-                style={[
-                  styles.secondaryCtaText,
-                  { color: darkMode ? SLATE[200] : SLATE[700] },
-                ]}
-              >
-                Focus Centre
-              </Text>
-            </TouchableOpacity>
+              Focus Centre
+            </SSDSButton>
           </View>
-        </BlurView>
+        </SSDSSurface>
 
-        {/* ================================================================= */}
-        {/* TOAST NOTIFICATION                                                */}
-        {/* ================================================================= */}
         <Animated.View
           pointerEvents="none"
           style={[
             styles.toastPill,
             {
-              backgroundColor: darkMode ? '#ffffff' : SLATE[900],
               opacity: toastOpacityAnim,
               transform: [{ translateY: toastTranslateYAnim }],
             },
           ]}
         >
-          <CheckCircle2 size={14} color={darkMode ? SAKHA[600] : SAKHA[400]} />
-          <Text
-            style={[
-              styles.toastText,
-              { color: darkMode ? SLATE[900] : '#ffffff' },
-            ]}
-          >
-            {toastMessage}
-          </Text>
+          <SSDSSurface variant="elevated" style={styles.toastContent}>
+            <SSDSIcon icon={Info} size={16} color={tokens.colors.info} />
+            <SSDSText variant="BodySecondary">{toastMessage}</SSDSText>
+          </SSDSSurface>
         </Animated.View>
       </View>
 
@@ -2003,15 +1616,13 @@ function FocusCompletionContent() {
         animationType="fade"
         onRequestClose={closeShareModal}
       >
-        <View style={styles.modalBackdrop}>
+        <View style={[styles.modalBackdrop, { backgroundColor: darkMode ? 'rgba(0,0,0,0.72)' : 'rgba(17,24,39,0.52)' }]}>
           <Pressable style={StyleSheet.absoluteFill} onPress={closeShareModal} />
 
           <Animated.View
             style={[
-              styles.shareSheet,
+              styles.shareSheetMotion,
               {
-                backgroundColor: darkMode ? SLATE[900] : '#ffffff',
-                borderColor: darkMode ? SLATE[800] : 'rgba(226, 232, 240, 0.85)',
                 opacity: modalFloatAnim,
                 transform: [
                   {
@@ -2024,32 +1635,29 @@ function FocusCompletionContent() {
               },
             ]}
           >
-            <ScrollView showsVerticalScrollIndicator={false} bounces={false}>
+            <SSDSSurface variant="elevated" style={styles.shareSheet}>
+              <ScrollView showsVerticalScrollIndicator={false} bounces={false}>
               {/* Modal Header */}
               <View style={styles.shareHeaderRow}>
                 <View>
                   <View style={styles.shareTitleRow}>
-                    <Award size={16} color={SAKHA[500]} />
-                    <Text style={[styles.shareTitle, { color: textPrimary }]}>
+                    <SSDSIcon icon={Award} size={18} color={tokens.colors.accent} />
+                    <SSDSText variant="CardTitle">
                       Study Proof Card
-                    </Text>
+                    </SSDSText>
                   </View>
-                  <Text style={[styles.shareSubtitle, { color: textMuted }]}>
+                  <SSDSText variant="Caption" color="textSecondary">
                     Pick a vibe &amp; share as a verified image card
-                  </Text>
+                  </SSDSText>
                 </View>
 
-                <TouchableOpacity
-                  activeOpacity={0.75}
+                <SSDSIconButton
+                  icon={X}
                   onPress={closeShareModal}
-                  accessibilityLabel="Close Share Modal"
-                  style={[
-                    styles.shareCloseBtn,
-                    { backgroundColor: darkMode ? SLATE[800] : SLATE[100] },
-                  ]}
-                >
-                  <X size={16} color={SLATE[500]} />
-                </TouchableOpacity>
+                  label="Close Share Modal"
+                  variant="outline"
+                  size="small"
+                />
               </View>
 
               {/* Card Style Selector Pills */}
@@ -2057,19 +1665,18 @@ function FocusCompletionContent() {
                 {SHARE_THEMES.map((t) => {
                   const active = shareTheme === t.id;
                   return (
-                    <TouchableOpacity
+                    <Pressable
                       key={t.id}
-                      activeOpacity={0.8}
                       onPress={() => setShareTheme(t.id)}
+                      accessibilityRole="radio"
+                      accessibilityLabel={`${t.label} card style`}
+                      accessibilityState={{ selected: active }}
                       style={[
                         styles.themePillBtn,
-                        active
-                          ? {
-                              backgroundColor: darkMode ? '#ffffff' : SLATE[900],
-                            }
-                          : {
-                              backgroundColor: darkMode ? SLATE[800] : SLATE[100],
-                            },
+                        {
+                          backgroundColor: active ? tokens.colors.primaryLight : tokens.colors.surfaceSecondary,
+                          borderColor: active ? tokens.colors.borderSelected : tokens.colors.border,
+                        },
                       ]}
                     >
                       <LinearGradient
@@ -2078,25 +1685,15 @@ function FocusCompletionContent() {
                         end={{ x: 1, y: 1 }}
                         style={styles.themePillDot}
                       />
-                      <Text
+                      <SSDSText
+                        variant="Caption"
                         numberOfLines={1}
-                        style={[
-                          styles.themePillLabel,
-                          {
-                            fontWeight: active ? '700' : '600',
-                            color: active
-                              ? darkMode
-                                ? SLATE[900]
-                                : '#ffffff'
-                              : darkMode
-                                ? SLATE[300]
-                                : SLATE[600],
-                          },
-                        ]}
+                        color={active ? 'primary' : 'textSecondary'}
+                        style={styles.themePillLabel}
                       >
                         {t.label}
-                      </Text>
-                    </TouchableOpacity>
+                      </SSDSText>
+                    </Pressable>
                   );
                 })}
               </View>
@@ -2159,95 +1756,59 @@ function FocusCompletionContent() {
               {/* Quick Customization Toggle Row */}
               <View style={styles.shareCustomizeRow}>
                 <View style={styles.tiltHintRow}>
-                  <Move size={12} color={darkMode ? SLATE[500] : SLATE[400]} />
-                  <Text
-                    style={[
-                      styles.tiltHintText,
-                      { color: darkMode ? SLATE[500] : SLATE[400] },
-                    ]}
-                  >
+                  <SSDSIcon icon={Move} size={14} color={tokens.colors.textTertiary} />
+                  <SSDSText variant="Caption" color="textSecondary" style={styles.tiltHintText}>
                     Move/touch card for 3D sheen
-                  </Text>
+                  </SSDSText>
                 </View>
 
-                <TouchableOpacity
-                  activeOpacity={0.75}
+                <SSDSButton
+                  variant="text"
+                  size="small"
+                  leadingIcon={ShieldCheck}
                   onPress={() => setShowVerifiedSeal((prev) => !prev)}
-                  style={styles.verifiedToggleBtn}
+                  accessibilityLabel="Toggle verified seal"
                 >
-                  <ShieldCheck size={14} color={darkMode ? SAKHA[400] : SAKHA[600]} />
-                  <Text
-                    style={[
-                      styles.verifiedToggleText,
-                      { color: darkMode ? SAKHA[400] : SAKHA[600] },
-                    ]}
-                  >
-                    Verified Seal: {showVerifiedSeal ? 'ON' : 'OFF'}
-                  </Text>
-                </TouchableOpacity>
+                  Verified seal {showVerifiedSeal ? 'on' : 'off'}
+                </SSDSButton>
               </View>
 
-              {/* Primary Share Image Card CTA */}
-              <TouchableOpacity
-                activeOpacity={0.85}
+              <SSDSButton
+                variant="primary"
+                size="large"
+                fullWidth
+                leadingIcon={Share2}
                 disabled={isExportingCard}
+                loading={isExportingCard}
                 onPress={shareProofCardImage}
-                style={styles.sharePrimaryWrap}
+                accessibilityLabel="Share Proof Card"
               >
-                <LinearGradient
-                  colors={[SAKHA[500], '#14b8a6']}
-                  start={{ x: 0, y: 0 }}
-                  end={{ x: 1, y: 0 }}
-                  style={styles.sharePrimaryBtn}
-                >
-                  {!isExportingCard && <Share size={16} color="#ffffff" />}
-                  <Text style={styles.sharePrimaryText}>
-                    {isExportingCard ? 'Generating Proof Card...' : 'Share Proof Card'}
-                  </Text>
-                </LinearGradient>
-              </TouchableOpacity>
+                {isExportingCard ? 'Generating Proof Card...' : 'Share Proof Card'}
+              </SSDSButton>
 
-              {/* Direct Channel / Export Secondary Actions */}
               <View style={styles.shareSecondaryRow}>
-                <TouchableOpacity
-                  activeOpacity={0.8}
+                <SSDSButton
+                  variant="outline"
+                  size="medium"
+                  leadingIcon={Download}
+                  style={styles.shareSecondaryBtn}
                   onPress={downloadProofCardImage}
-                  style={[
-                    styles.shareSecondaryBtn,
-                    { backgroundColor: darkMode ? SLATE[800] : SLATE[100] },
-                  ]}
                 >
-                  <Download size={14} color={darkMode ? SAKHA[400] : SAKHA[600]} />
-                  <Text
-                    style={[
-                      styles.shareSecondaryText,
-                      { color: darkMode ? SLATE[200] : SLATE[700] },
-                    ]}
-                  >
-                    Save PNG Card
-                  </Text>
-                </TouchableOpacity>
+                  Save PNG Card
+                </SSDSButton>
 
-                <TouchableOpacity
-                  activeOpacity={0.8}
+                <SSDSButton
+                  variant="outline"
+                  size="medium"
+                  leadingIcon={Users}
+                  style={styles.shareSecondaryBtn}
                   onPress={postCardToGroup}
-                  style={[
-                    styles.shareSecondaryBtn,
-                    { backgroundColor: darkMode ? SLATE[800] : SLATE[100] },
-                  ]}
                 >
-                  <Users size={14} color={darkMode ? '#818cf8' : '#6366f1'} />
-                  <Text
-                    style={[
-                      styles.shareSecondaryText,
-                      { color: darkMode ? SLATE[200] : SLATE[700] },
-                    ]}
-                  >
-                    Post to Group
-                  </Text>
-                </TouchableOpacity>
+                  Post to Group
+                </SSDSButton>
               </View>
-            </ScrollView>
+              </ScrollView>
+            </SSDSSurface>
           </Animated.View>
         </View>
       </Modal>
@@ -2263,66 +1824,45 @@ function FocusCompletionContent() {
       >
         <KeyboardAvoidingView
           behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-          style={styles.tagModalBackdrop}
+          style={[
+            styles.tagModalBackdrop,
+            { backgroundColor: darkMode ? 'rgba(0,0,0,0.72)' : 'rgba(17,24,39,0.52)' },
+          ]}
         >
-          <View
-            style={[
-              styles.tagModalCard,
-              {
-                backgroundColor: darkMode ? SLATE[900] : '#ffffff',
-                borderColor: darkMode ? SLATE[800] : SLATE[200],
-              },
-            ]}
-          >
-            <Text style={[styles.tagModalTitle, { color: textPrimary }]}>
+          <SSDSCard style={styles.tagModalCard}>
+            <SSDSText variant="SectionTitle">
               Add a subject or topic tag
-            </Text>
-            <TextInput
+            </SSDSText>
+            <SSDSTextInput
+              label="Subject or topic"
               value={customTagInput}
               onChangeText={setCustomTagInput}
               placeholder="e.g., Organic Chem"
-              placeholderTextColor={SLATE[400]}
               maxLength={18}
               autoFocus
               returnKeyType="done"
               onSubmitEditing={handleAddCustomTag}
-              style={[
-                styles.tagInput,
-                {
-                  color: textPrimary,
-                  backgroundColor: darkMode ? SLATE[800] : SLATE[50],
-                  borderColor: darkMode ? SLATE[700] : SLATE[200],
-                },
-              ]}
             />
             <View style={styles.tagModalActions}>
-              <TouchableOpacity
+              <SSDSButton
+                variant="outline"
+                size="medium"
                 onPress={() => {
                   setCustomTagInput('');
                   setTagModalVisible(false);
                 }}
-                style={[
-                  styles.tagModalBtn,
-                  { backgroundColor: darkMode ? SLATE[800] : SLATE[100] },
-                ]}
               >
-                <Text
-                  style={[
-                    styles.tagModalBtnText,
-                    { color: darkMode ? SLATE[300] : SLATE[600] },
-                  ]}
-                >
-                  Cancel
-                </Text>
-              </TouchableOpacity>
-              <TouchableOpacity
+                Cancel
+              </SSDSButton>
+              <SSDSButton
+                variant="primary"
+                size="medium"
                 onPress={handleAddCustomTag}
-                style={[styles.tagModalBtn, { backgroundColor: SAKHA[500] }]}
               >
-                <Text style={[styles.tagModalBtnText, { color: '#ffffff' }]}>Add Tag</Text>
-              </TouchableOpacity>
+                Add tag
+              </SSDSButton>
             </View>
-          </View>
+          </SSDSCard>
         </KeyboardAvoidingView>
       </Modal>
       </View>
@@ -2331,80 +1871,36 @@ function FocusCompletionContent() {
 }
 
 // ============================================================================
-// STYLESHEET (PIXEL-EXACT MATCH TO ORIGINAL TAILWIND & CUSTOM CSS)
+// Geometry for the screen and the separately themed share-card artwork.
 // ============================================================================
 
 const styles = StyleSheet.create({
   safeRoot: {
     flex: 1,
   },
+  invalidStateIcon: {
+    width: 56,
+    height: 56,
+    borderRadius: 18,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
 
-  // Top Prototype Controls
   topControlsBar: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
+    justifyContent: 'flex-end',
     paddingHorizontal: 16,
     paddingTop: Platform.OS === 'android' ? 12 : 6,
     paddingBottom: 8,
     gap: 8,
     zIndex: 20,
   },
-  stateSwitcherPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    padding: 4,
-    borderRadius: 12,
-    borderWidth: 1,
-    shadowColor: '#0f172a',
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.05,
-    shadowRadius: 2,
-    elevation: 1,
-  },
-  stateSwitchBtn: {
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 8,
-  },
-  stateSwitchText: {
-    fontSize: 12,
-    fontWeight: '600',
-  },
-  themeToggleBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderRadius: 12,
-    borderWidth: 1,
-    shadowColor: '#0f172a',
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.05,
-    shadowRadius: 2,
-    elevation: 1,
-  },
-  themeToggleText: {
-    fontSize: 12,
-    fontWeight: '600',
-  },
-
-  // Viewport Container
   viewport: {
     flex: 1,
     position: 'relative',
     overflow: 'hidden',
   },
-  ambientGlowWrap: {
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
-    height: 288,
-  },
-
-  // Confetti
   confettiLayer: {
     position: 'absolute',
     top: 40,
@@ -2421,67 +1917,11 @@ const styles = StyleSheet.create({
     borderRadius: 2,
   },
 
-  // Modal Header
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 20,
-    paddingTop: 16,
-    paddingBottom: 8,
-    zIndex: 10,
-  },
-  headerLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  headerBrandIcon: {
-    width: 32,
-    height: 32,
-    borderRadius: 12,
-    alignItems: 'center',
-    justifyContent: 'center',
-    shadowColor: '#0f172a',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.1,
-    shadowRadius: 4,
-    elevation: 2,
-  },
-  headerBrandRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  headerBrandStudy: {
-    fontSize: 14,
-    fontWeight: '800',
-    letterSpacing: -0.3,
-  },
-  headerBrandSakha: {
-    fontSize: 14,
-    fontWeight: '800',
-    letterSpacing: -0.3,
-  },
-  headerTimeText: {
-    fontSize: 11,
-    fontWeight: '500',
-    marginTop: 2,
-  },
   headerActions: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
   },
-  headerCircleBtn: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    borderWidth: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-
-  // Scrollable Body
   scrollBody: {
     flex: 1,
     zIndex: 10,
@@ -2493,10 +1933,26 @@ const styles = StyleSheet.create({
     gap: 16,
   },
 
-  // Section 1: Hero Ring
   heroSection: {
     alignItems: 'center',
-    paddingTop: 4,
+    gap: 8,
+  },
+  heroOutcome: {
+    alignItems: 'center',
+    gap: 8,
+  },
+  heroOutcomeIcon: {
+    width: 48,
+    height: 48,
+    borderRadius: 16,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  durationCard: {
+    alignItems: 'center',
+    gap: 10,
+    borderWidth: 1,
+    paddingVertical: 16,
   },
   ringWrapper: {
     width: 192,
@@ -2510,33 +1966,8 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     paddingHorizontal: 16,
   },
-  statusPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    paddingHorizontal: 10,
-    paddingVertical: 3,
-    borderRadius: 999,
-    marginBottom: 6,
-  },
-  statusDot: {
-    width: 6,
-    height: 6,
-    borderRadius: 3,
-  },
-  statusPillText: {
-    fontSize: 10,
-    fontWeight: '700',
-    textTransform: 'uppercase',
-    letterSpacing: 0.6,
-  },
   heroTimeText: {
-    fontFamily: FONT_MONO,
-    fontSize: 38,
-    lineHeight: 42,
-    fontWeight: '700',
-    letterSpacing: -1,
-    fontVariant: ['tabular-nums'],
+    marginTop: 2,
   },
   heroPlannedRow: {
     flexDirection: 'row',
@@ -2544,68 +1975,43 @@ const styles = StyleSheet.create({
     gap: 4,
     marginTop: 6,
   },
-  heroPlannedText: {
-    fontSize: 12,
-    fontWeight: '500',
-  },
-  heroPlannedDot: {
-    fontSize: 12,
-  },
-  heroPercentText: {
-    fontSize: 12,
-    fontWeight: '600',
-  },
   heroTitle: {
-    fontSize: 20,
-    fontWeight: '800',
-    letterSpacing: -0.4,
-    marginTop: 8,
-    textAlign: 'center',
+    maxWidth: 340,
   },
   heroSubtitle: {
-    fontSize: 13,
-    lineHeight: 20,
-    marginTop: 4,
-    maxWidth: 290,
-    textAlign: 'center',
+    maxWidth: 340,
   },
-
-  // Section 2: Bento Momentum Strip
+  sessionMetaRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    flexWrap: 'wrap',
+  },
+  creditStatus: {
+    width: '100%',
+    minHeight: 40,
+    borderRadius: 12,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    paddingHorizontal: 10,
+  },
   bentoGrid: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     gap: 10,
   },
   bentoCard: {
-    flex: 1,
-    borderRadius: 16,
-    padding: 12,
-    borderWidth: 1,
-    shadowColor: '#0f172a',
-    shadowOffset: { width: 0, height: 8 },
-    shadowOpacity: 0.05,
-    shadowRadius: 16,
-    elevation: 2,
+    flexGrow: 1,
+    flexBasis: 132,
   },
   bentoTopRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     marginBottom: 6,
-  },
-  bentoKicker: {
-    fontSize: 10,
-    fontWeight: '700',
-    letterSpacing: 0.6,
-  },
-  bentoValue: {
-    fontSize: 14,
-    fontWeight: '800',
-    fontVariant: ['tabular-nums'],
-  },
-  bentoValueSuffix: {
-    fontSize: 11,
-    fontWeight: '500',
-    color: SLATE[400],
   },
   bentoProgressTrack: {
     width: '100%',
@@ -2616,31 +2022,10 @@ const styles = StyleSheet.create({
   },
   bentoProgressFill: {
     height: '100%',
-    backgroundColor: SAKHA[500],
     borderRadius: 999,
   },
-  bentoSubHighlight: {
-    fontSize: 10,
-    fontWeight: '600',
-    marginTop: 6,
-  },
-  bentoSubMuted: {
-    fontSize: 10,
-    fontWeight: '500',
-    marginTop: 6,
-  },
-
-  // Section 3: Reflection & Tagging Card
   reflectionCard: {
-    borderRadius: 16,
-    padding: 16,
-    borderWidth: 1,
     gap: 16,
-    shadowColor: '#0f172a',
-    shadowOffset: { width: 0, height: 8 },
-    shadowOpacity: 0.05,
-    shadowRadius: 16,
-    elevation: 2,
   },
   reflectionHeaderRow: {
     flexDirection: 'row',
@@ -2653,19 +2038,8 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 6,
   },
-  reflectionLabel: {
-    fontSize: 12,
-    fontWeight: '700',
-  },
   autoSavedBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
     opacity: 0.9,
-  },
-  autoSavedText: {
-    fontSize: 11,
-    fontWeight: '600',
   },
   subjectChipsWrap: {
     flexDirection: 'row',
@@ -2674,35 +2048,12 @@ const styles = StyleSheet.create({
   },
   subjectChip: {
     paddingHorizontal: 12,
-    paddingVertical: 7,
-    borderRadius: 12,
-  },
-  subjectChipActive: {
-    backgroundColor: SAKHA[500],
-    shadowColor: SAKHA[500],
-    shadowOffset: { width: 0, height: 3 },
-    shadowOpacity: 0.25,
-    shadowRadius: 6,
-    elevation: 2,
-  },
-  subjectChipText: {
-    fontSize: 12,
-    fontWeight: '600',
-  },
-  subjectChipTextActive: {
-    color: '#ffffff',
-    fontWeight: '700',
-  },
-  addTagChip: {
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 12,
+    minHeight: 44,
+    maxWidth: '100%',
+    justifyContent: 'center',
+    paddingVertical: 8,
+    borderRadius: 999,
     borderWidth: 1,
-    borderStyle: 'dashed',
-  },
-  addTagChipText: {
-    fontSize: 12,
-    fontWeight: '600',
   },
   cardDivider: {
     height: 1,
@@ -2716,43 +2067,26 @@ const styles = StyleSheet.create({
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    paddingVertical: 9,
+    minHeight: 52,
+    gap: 4,
+    paddingVertical: 8,
     paddingHorizontal: 8,
     borderRadius: 12,
   },
-  moodEmoji: {
-    fontSize: 16,
-    marginBottom: 4,
-  },
   moodLabel: {
-    fontSize: 11,
+    textAlign: 'center',
+    flexShrink: 1,
   },
-
-  // Section 4: Sakha AI Insight Card
+  focusQualityTitle: {
+    marginBottom: 10,
+  },
   aiCard: {
-    borderRadius: 16,
-    padding: 14,
-    borderWidth: 1,
-    shadowColor: '#0f172a',
-    shadowOffset: { width: 0, height: 8 },
-    shadowOpacity: 0.05,
-    shadowRadius: 16,
-    elevation: 2,
+    width: '100%',
   },
   aiRow: {
     flexDirection: 'row',
     alignItems: 'flex-start',
     gap: 12,
-  },
-  aiIconBox: {
-    width: 32,
-    height: 32,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: 'rgba(16, 185, 129, 0.22)',
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginTop: 2,
   },
   aiHeaderRow: {
     flexDirection: 'row',
@@ -2760,57 +2094,20 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     gap: 8,
   },
-  aiKicker: {
-    fontSize: 11,
-    fontWeight: '800',
-    letterSpacing: 0.6,
-  },
-  aiAskBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 2,
-  },
-  aiAskText: {
-    fontSize: 11,
-    fontWeight: '600',
-  },
   aiBody: {
-    fontSize: 12.5,
-    lineHeight: 19,
-    marginTop: 4,
+    marginTop: 6,
   },
 
-  // Section 5: Bottom Action Dock
   bottomDock: {
     position: 'absolute',
     bottom: 0,
     left: 0,
     right: 0,
     zIndex: 20,
-    borderTopWidth: 1,
     paddingHorizontal: 20,
     paddingTop: 14,
     paddingBottom: 20,
     gap: 10,
-  },
-  primaryCtaBtn: {
-    width: '100%',
-    paddingVertical: 14,
-    paddingHorizontal: 16,
-    borderRadius: 16,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-    shadowColor: '#0f172a',
-    shadowOffset: { width: 0, height: 8 },
-    shadowOpacity: 0.16,
-    shadowRadius: 14,
-    elevation: 4,
-  },
-  primaryCtaText: {
-    fontSize: 14,
-    fontWeight: '700',
   },
   secondaryCtaRow: {
     flexDirection: 'row',
@@ -2818,40 +2115,19 @@ const styles = StyleSheet.create({
   },
   secondaryCtaBtn: {
     flex: 1,
-    paddingVertical: 11,
-    paddingHorizontal: 12,
-    borderRadius: 12,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
   },
-  secondaryCtaText: {
-    fontSize: 12,
-    fontWeight: '600',
-  },
-
-  // Toast
   toastPill: {
     position: 'absolute',
     top: 64,
     alignSelf: 'center',
     zIndex: 50,
+  },
+  toastContent: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    paddingHorizontal: 16,
+    paddingHorizontal: 14,
     paddingVertical: 10,
-    borderRadius: 999,
-    shadowColor: '#000000',
-    shadowOffset: { width: 0, height: 6 },
-    shadowOpacity: 0.2,
-    shadowRadius: 12,
-    elevation: 6,
-  },
-  toastText: {
-    fontSize: 12,
-    fontWeight: '600',
   },
 
   // =========================================================================
@@ -2859,20 +2135,15 @@ const styles = StyleSheet.create({
   // =========================================================================
   modalBackdrop: {
     flex: 1,
-    backgroundColor: 'rgba(2, 6, 23, 0.75)',
     justifyContent: 'flex-end',
     padding: 12,
   },
-  shareSheet: {
+  shareSheetMotion: {
     maxHeight: '92%',
-    borderRadius: 28,
+  },
+  shareSheet: {
+    maxHeight: '100%',
     padding: 16,
-    borderWidth: 1,
-    shadowColor: '#000000',
-    shadowOffset: { width: 0, height: 16 },
-    shadowOpacity: 0.35,
-    shadowRadius: 28,
-    elevation: 14,
   },
   shareHeaderRow: {
     flexDirection: 'row',
@@ -2893,13 +2164,6 @@ const styles = StyleSheet.create({
     fontSize: 11,
     marginTop: 2,
   },
-  shareCloseBtn: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
   themePillsGrid: {
     flexDirection: 'row',
     gap: 6,
@@ -2913,7 +2177,9 @@ const styles = StyleSheet.create({
     gap: 5,
     paddingVertical: 7,
     paddingHorizontal: 6,
+    minHeight: 44,
     borderRadius: 12,
+    borderWidth: 1,
   },
   themePillDot: {
     width: 10,
@@ -3196,17 +2462,28 @@ const styles = StyleSheet.create({
     fontVariant: ['tabular-nums'],
   },
   receiptChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 5,
     alignSelf: 'flex-start',
     marginTop: 8,
     paddingHorizontal: 10,
-    paddingVertical: 3,
+    paddingVertical: 6,
     borderRadius: 6,
     backgroundColor: 'rgba(231, 229, 228, 0.75)',
+  },
+  receiptChipDivider: {
+    width: 1,
+    height: 14,
+    backgroundColor: '#a8a29e',
+    marginHorizontal: 2,
   },
   receiptChipText: {
     fontSize: 11,
     fontWeight: '700',
     color: SLATE[800],
+    flexShrink: 1,
   },
   receiptStamp: {
     width: 64,
@@ -3272,6 +2549,11 @@ const styles = StyleSheet.create({
     paddingTop: 10,
     gap: 8,
   },
+  receiptStatIconValue: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
   receiptStatLabel: {
     fontFamily: FONT_MONO,
     fontSize: 9,
@@ -3313,10 +2595,12 @@ const styles = StyleSheet.create({
   // Share Modal Customization & Actions
   shareCustomizeRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
-    justifyContent: 'space-between',
+    justifyContent: 'flex-start',
     paddingHorizontal: 4,
     marginBottom: 14,
+    gap: 8,
   },
   tiltHintRow: {
     flexDirection: 'row',
@@ -3327,61 +2611,20 @@ const styles = StyleSheet.create({
     fontSize: 11,
     fontWeight: '500',
   },
-  verifiedToggleBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-  },
-  verifiedToggleText: {
-    fontSize: 11,
-    fontWeight: '600',
-  },
-  sharePrimaryWrap: {
-    borderRadius: 16,
-    overflow: 'hidden',
-    shadowColor: SAKHA[500],
-    shadowOffset: { width: 0, height: 10 },
-    shadowOpacity: 0.32,
-    shadowRadius: 18,
-    elevation: 5,
-  },
-  sharePrimaryBtn: {
-    paddingVertical: 14,
-    paddingHorizontal: 16,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-  },
-  sharePrimaryText: {
-    color: '#ffffff',
-    fontSize: 12.5,
-    fontWeight: '700',
-  },
   shareSecondaryRow: {
     flexDirection: 'row',
-    gap: 8,
+    flexWrap: 'wrap',
+    gap: 10,
     marginTop: 8,
   },
   shareSecondaryBtn: {
     flex: 1,
-    paddingVertical: 11,
-    paddingHorizontal: 12,
-    borderRadius: 12,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-  },
-  shareSecondaryText: {
-    fontSize: 12,
-    fontWeight: '600',
+    minWidth: 140,
   },
 
   // Custom Tag Prompt Modal
   tagModalBackdrop: {
     flex: 1,
-    backgroundColor: 'rgba(2, 6, 23, 0.6)',
     alignItems: 'center',
     justifyContent: 'center',
     padding: 24,
@@ -3389,36 +2632,24 @@ const styles = StyleSheet.create({
   tagModalCard: {
     width: '100%',
     maxWidth: 340,
-    borderRadius: 20,
     padding: 18,
-    borderWidth: 1,
     gap: 12,
-  },
-  tagModalTitle: {
-    fontSize: 14,
-    fontWeight: '700',
-  },
-  tagInput: {
-    borderWidth: 1,
-    borderRadius: 12,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    fontSize: 13,
-    fontWeight: '500',
   },
   tagModalActions: {
     flexDirection: 'row',
     justifyContent: 'flex-end',
     gap: 8,
     marginTop: 4,
+    flexWrap: 'wrap',
   },
-  tagModalBtn: {
-    paddingHorizontal: 14,
-    paddingVertical: 9,
-    borderRadius: 10,
+  proofChipContent: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
   },
-  tagModalBtnText: {
-    fontSize: 12,
-    fontWeight: '700',
+  streakPanelTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
   },
 });
