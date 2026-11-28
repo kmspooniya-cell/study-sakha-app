@@ -10,6 +10,7 @@ const mockGetInstalledApps = jest.fn<(...args: unknown[]) => Promise<unknown[]>>
 const mockGetBlockingStatus = jest.fn<(...args: unknown[]) => Promise<unknown>>();
 const mockGetUsageStats = jest.fn<(...args: unknown[]) => Promise<unknown[]>>();
 const mockSetAppUsageLimits = jest.fn<(...args: unknown[]) => Promise<void>>(async () => undefined);
+const mockGetAppUsageLimits = jest.fn<(...args: unknown[]) => Promise<Record<string, number>>>(async () => ({}));
 const mockSuspendAppReminder = jest.fn<(...args: unknown[]) => Promise<unknown>>();
 const mockRequestEmergencyAccess = jest.fn<(...args: unknown[]) => Promise<unknown>>();
 
@@ -94,6 +95,7 @@ jest.mock('../lib/focusLockNative', () => ({
     getInstalledApps: (...args: unknown[]) => mockGetInstalledApps(...args),
     getBlockingStatus: (...args: unknown[]) => mockGetBlockingStatus(...args),
     getUsageStats: (...args: unknown[]) => mockGetUsageStats(...args),
+    getAppUsageLimits: (...args: unknown[]) => mockGetAppUsageLimits(...args),
     setAppUsageLimits: (...args: unknown[]) => mockSetAppUsageLimits(...args),
     suspendAppReminder: (...args: unknown[]) => mockSuspendAppReminder(...args),
     requestEmergencyAccess: (...args: unknown[]) => mockRequestEmergencyAccess(...args),
@@ -217,19 +219,19 @@ describe('Focus Lock Real Blocking, Usage Limits & Profiles Cleanup', () => {
     mockGetInstalledApps.mockResolvedValue([
       { packageId: 'com.android.chrome', name: 'Chrome' },
     ]);
-    const mockGetAppUsageLimits = jest.fn(async () => ({ 'com.android.chrome': 5 }));
+    const mockReadNativeLimits = jest.fn(async () => ({ 'com.android.chrome': 5 }));
     const { focusLockNative } = require('../lib/focusLockNative');
     const prevGetLimits = focusLockNative.getAppUsageLimits;
     const prevGetSusp = focusLockNative.getReminderSuspensions;
     const prevGetEmg = focusLockNative.getEmergencyAccessState;
-    focusLockNative.getAppUsageLimits = mockGetAppUsageLimits;
+    focusLockNative.getAppUsageLimits = mockReadNativeLimits;
     focusLockNative.getReminderSuspensions = jest.fn(async () => ({}));
     focusLockNative.getEmergencyAccessState = jest.fn(async () => null);
 
     try {
       const view = renderWithSSDS(<FocusLockScreen />);
-      await waitFor(() => expect(mockGetAppUsageLimits).toHaveBeenCalled());
-      await waitFor(() => expect(mockSetAppUsageLimits).toHaveBeenCalledWith({ 'com.android.chrome': 5 }));
+      await waitFor(() => expect(mockReadNativeLimits).toHaveBeenCalled());
+      await waitFor(() => expect(mockSetAppUsageLimits).toHaveBeenCalledWith({ 'com.android.chrome': 5 }, 'u1'));
       expect(mockSetAppUsageLimits).not.toHaveBeenCalledWith({});
       view.unmount();
     } finally {
@@ -276,7 +278,7 @@ describe('Focus Lock Real Blocking, Usage Limits & Profiles Cleanup', () => {
     fireEvent.press(limitButtons[0]);
 
     await waitFor(() => expect(view.getByText('Daily Limit: 5m')).toBeTruthy());
-    expect(mockSetAppUsageLimits).toHaveBeenCalledWith({ 'com.android.chrome': 5 });
+    await waitFor(() => expect(mockSetAppUsageLimits).toHaveBeenCalledWith({ 'com.android.chrome': 5 }, 'u1'));
 
     fireEvent.press(view.getByText('Turn Off Reminder'));
     expect(view.getByText('Rest of the day')).toBeTruthy();

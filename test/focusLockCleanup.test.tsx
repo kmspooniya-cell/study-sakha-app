@@ -11,7 +11,10 @@ jest.mock('lucide-react-native', () => new Proxy({}, { get: () => () => null }))
 
 jest.mock('@react-navigation/native', () => {
   const React = require('react');
-  const navigation = { setParams: jest.fn(), navigate: mockNavigate };
+  const navigation = {
+    setParams: jest.fn(),
+    navigate: (...args: unknown[]) => mockNavigate(...args),
+  };
   return {
     useFocusEffect: (callback: () => void | (() => void)) => React.useEffect(callback, [callback]),
     useNavigation: () => navigation,

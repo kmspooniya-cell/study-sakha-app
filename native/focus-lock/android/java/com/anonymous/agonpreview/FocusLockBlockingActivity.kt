@@ -2,6 +2,7 @@ package com.anonymous.agonpreview
 
 import android.app.Activity
 import android.content.Intent
+import android.content.SharedPreferences
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -29,10 +30,24 @@ class FocusLockBlockingActivity : Activity() {
   private var blockReason: String = "session"
   private var limitMins: Int = 0
   private var usedMs: Long = 0L
+  private var usedDateKey: String = ""
   private var showDisableOptions: Boolean = false
+  private val protectionChangeListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+    if (
+      key == FocusLockModule.SESSION_KEY ||
+      key == FocusLockProtectionSources.MANUAL_KEY ||
+      key == FocusLockProtectionSources.SCHEDULES_KEY ||
+      key == FocusLockProtectionSources.SCHEDULE_EVALUATION_KEY ||
+      key == FocusLockUsageLimits.LIMITS_KEY ||
+      key == FocusLockUsageLimits.LIMITS_BY_USER_KEY ||
+      key == FocusLockProtectionSources.ACTIVE_USER_KEY
+    ) runOnUiThread { if (!isFinishing) render() }
+  }
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
+    getSharedPreferences(FocusLockModule.PREFS, MODE_PRIVATE)
+      .registerOnSharedPreferenceChangeListener(protectionChangeListener)
     readExtras(intent)
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
       val callback = OnBackInvokedCallback { render() }
@@ -74,6 +89,8 @@ class FocusLockBlockingActivity : Activity() {
   }
 
   override fun onDestroy() {
+    getSharedPreferences(FocusLockModule.PREFS, MODE_PRIVATE)
+      .unregisterOnSharedPreferenceChangeListener(protectionChangeListener)
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
       backInvokedCallback?.let { runCatching { onBackInvokedDispatcher.unregisterOnBackInvokedCallback(it) } }
     }
@@ -89,6 +106,7 @@ class FocusLockBlockingActivity : Activity() {
     blockReason = intent?.getStringExtra("reason") ?: blockReason
     limitMins = intent?.getIntExtra("limitMins", limitMins) ?: limitMins
     usedMs = intent?.getLongExtra("usedMs", usedMs) ?: usedMs
+    usedDateKey = intent?.getStringExtra("usageDate") ?: usedDateKey
   }
 
   private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt().coerceAtLeast(1)
@@ -136,8 +154,8 @@ class FocusLockBlockingActivity : Activity() {
     if (FocusLockUsageLimits.isReminderSuspended(this, targetPackageId, nowMs)) return false
     val currentLimit = FocusLockUsageLimits.getPackageLimitMins(this, targetPackageId)
     if (currentLimit <= 0) return false
-    val liveUsed = FocusLockUsageLimits.getPackageUsedMsToday(this, targetPackageId, nowMs, forceRefresh = true)
-      .coerceAtLeast(usedMs)
+    val liveUsed = FocusLockUsageLimits.getCachedPackageUsedMsToday(this, targetPackageId, nowMs)
+      .coerceAtLeast(usedMs.takeIf { usedDateKey == FocusLockUsageLimits.todayDateKey(nowMs) } ?: 0L)
     return liveUsed >= currentLimit * 60_000L
   }
 
@@ -149,7 +167,10 @@ class FocusLockBlockingActivity : Activity() {
     val prefs = getSharedPreferences(FocusLockModule.PREFS, MODE_PRIVATE)
     val raw = prefs.getString(FocusLockModule.SESSION_KEY, null)
     val session = raw?.let { runCatching { org.json.JSONObject(it) }.getOrNull() }
-    if (isPackageBlockedBySession(session)) return false
+    val userId = FocusLockProtectionSources.activeUserId(this)
+    if (session?.optString("userId") == userId && isPackageBlockedBySession(session)) return false
+    if (FocusLockProtectionSources.isPackageBlockedByManual(this, targetPackageId, userId)) return false
+    if (FocusLockProtectionSources.isPackageBlockedBySchedule(this, targetPackageId, userId, nowMs)) return false
     if (isPackageBlockedByUsageLimit(nowMs)) return false
     return true
   }
@@ -159,11 +180,17 @@ class FocusLockBlockingActivity : Activity() {
     val prefs = getSharedPreferences(FocusLockModule.PREFS, MODE_PRIVATE)
     val raw = prefs.getString(FocusLockModule.SESSION_KEY, null)
     val session = raw?.let { runCatching { org.json.JSONObject(it) }.getOrNull() }
-    val sessionActive = session != null && session.optString("status") == "active" && !FocusLockSessionTiming.isExpired(this, session)
-    val blockedBySession = isPackageBlockedBySession(session)
+    val userId = FocusLockProtectionSources.activeUserId(this)
+    val sessionActive = session != null && session.optString("userId") == userId &&
+      session.optString("status") == "active" && !FocusLockSessionTiming.isExpired(this, session)
+    val blockedBySession = session?.optString("userId") == userId && isPackageBlockedBySession(session)
+    val blockedByManual = FocusLockProtectionSources.isPackageBlockedByManual(this, targetPackageId, userId)
+    val blockedBySchedule = FocusLockProtectionSources.isPackageBlockedBySchedule(this, targetPackageId, userId, nowMs)
     val blockedByLimit = isPackageBlockedByUsageLimit(nowMs)
     val effectiveReason = when {
       blockedBySession -> "session"
+      blockedByManual -> "manual"
+      blockedBySchedule -> "scheduled"
       blockedByLimit -> "usage_limit"
       else -> blockReason
     }
@@ -173,11 +200,12 @@ class FocusLockBlockingActivity : Activity() {
       FocusLockUsageLimits.getPackageLimitMins(this, targetPackageId).takeIf { it > 0 } ?: limitMins
     } else limitMins
     val liveUsedMs = if (targetPackageId.isNotBlank()) {
-      FocusLockUsageLimits.getPackageUsedMsToday(this, targetPackageId, nowMs, forceRefresh = true).coerceAtLeast(usedMs)
+      FocusLockUsageLimits.getCachedPackageUsedMsToday(this, targetPackageId, nowMs)
+        .coerceAtLeast(usedMs.takeIf { usedDateKey == FocusLockUsageLimits.todayDateKey(nowMs) } ?: 0L)
     } else usedMs
 
     val authorized = isAccessCurrentlyAuthorized()
-    if (authorized && effectiveReason == "session" && !sessionActive && liveLimitMins <= 0) {
+    if (authorized) {
       finish()
       return
     }

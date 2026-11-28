@@ -78,14 +78,15 @@ import {
   TrendingUp,
   Cpu,
 } from 'lucide-react-native';
-import * as Notifications from 'expo-notifications';
 import { Shell } from '../components/Shell';
-import { appendFocusHistory, type FocusHistoryRecord } from '../lib/focusHistory';
-import { dayKey, getUserScopedStorageKey, useStore } from '../lib/store';
+import { type FocusHistoryRecord } from '../lib/focusHistory';
+import { getUserScopedStorageKey, useStore } from '../lib/store';
 import type { AppNavigation, AppRoute } from '../lib/navigation';
 import {
   focusLockNative,
   subscribeFocusLockEvent,
+  type BlockingStatus,
+  buildFocusLockSchedules,
   type EmergencyAccessState,
   type ReminderSuspendDuration,
   type ReminderSuspensionInfo,
@@ -97,7 +98,6 @@ import {
   getRemainingLimitMs,
   isAppLimitExceeded,
 } from '../lib/focusLockUsageLimits';
-import { computeDurationSession, computeEndOfDaySession, computeUntilTimeSession } from '../lib/focusLockDuration';
 import {
   buildPredefinedProfiles,
   getNextFocusScheduleLabel,
@@ -109,29 +109,12 @@ import { FOCUS_LOCK_STORAGE_KEY } from '../lib/focusLockSnapshot';
 import { useTheme, type Palette } from '../lib/theme';
 import { SSDSSurface, SSDSText, useSSDSTheme } from '../lib/ssds';
 
-const createFocusLockSessionId = (startedAt: number) =>
-  `focus-lock-${startedAt}-${Math.random().toString(36).slice(2, 8)}`;
-
 /* ============================================================================
  * MODULE 1: TYPES (types/index.ts)
  * ========================================================================== */
 
-export type SessionState =
-  | 'initial'
-  | 'ready'
-  | 'active_focus'
-  | 'active_strict'
-  | 'scheduled_lock'
-  | 'break_active'
-  | 'completed'
-  | 'emergency_requested'
-  | 'permission_missing'
-  | 'service_unavailable'
-  | 'interrupted';
-
 export type ScreenName =
   | 'home'
-  | 'active_session'
   | 'modes'
   | 'apps'
   | 'strict'
@@ -195,15 +178,6 @@ export interface StrictConfig {
   lockProfileEdit: boolean;
   lockScheduleEdit: boolean;
   confirmEmergency: boolean;
-}
-
-export interface BreakConfig {
-  presetId: string;
-  breakDuration: number;
-  dailyBudget: number;
-  consumed: number;
-  autoResume: boolean;
-  noBreakMode: boolean;
 }
 
 export interface ContentRules {
@@ -369,14 +343,14 @@ export const AppDiscoveryService = {
 export const AppBlockingService = {
   getBlockingModes(): BlockingMode[] {
     return [
-      { id: 'quick', name: 'Quick Lock', tag: 'Instant', desc: 'Temporarily block selected apps for a chosen sprint.', icon: 'Zap', strictDefault: 1, supported: true },
+      { id: 'quick', name: 'Quick Lock', tag: 'Instant', desc: 'Choose the selected app profile and strictness settings.', icon: 'Zap', strictDefault: 1, supported: true },
       { id: 'strict', name: 'Strict Lock', tag: 'High Discipline', desc: 'Prevents casual cancellation and locks active rules.', icon: 'Lock', strictDefault: 2, supported: true },
       { id: 'allowlist', name: 'Allowlist Mode', tag: 'Minimalist', desc: 'Only selected essential study apps remain accessible.', icon: 'ShieldCheck', strictDefault: 2, supported: true },
-      { id: 'pomodoro', name: 'Pomodoro Blocking', tag: 'Cyclic', desc: 'Enables cyclic breaks & auto-resume between focus sprints.', icon: 'Timer', strictDefault: 1, supported: true },
+      { id: 'pomodoro', name: 'Pomodoro Blocking', tag: 'Cyclic', desc: 'Uses this blocking profile; Focus Centre owns focus and break timing.', icon: 'Timer', strictDefault: 1, supported: true },
       { id: 'deep', name: 'Deep Focus', tag: 'Exam Sprint', desc: 'Level 3 Extreme shield with DND integration when authorized.', icon: 'Target', strictDefault: 3, supported: true },
-      { id: 'scheduled', name: 'Scheduled Blocking', tag: 'Planner-linked', desc: 'Displays your next Study Planner session; manual start required.', icon: 'Calendar', strictDefault: 2, supported: true },
-      { id: 'custom', name: 'Custom Blocking', tag: 'Unsupported', desc: 'Per-app daily usage quotas & launch limits require a future engine.', icon: 'Sliders', strictDefault: 1, supported: false, unsupportedReason: 'Usage quotas & launch-limit rules are not supported in this build.' },
-      { id: 'emergency', name: 'Emergency Focus', tag: 'Instant 45m', desc: 'One-tap 45-minute Level 2 distraction purge.', icon: 'ShieldAlert', strictDefault: 2, supported: true },
+      { id: 'scheduled', name: 'Scheduled Blocking', tag: 'Planner-linked', desc: 'Activates the selected profile during timed Planner tasks and classes when enabled.', icon: 'Calendar', strictDefault: 2, supported: true },
+      { id: 'custom', name: 'Custom Blocking', tag: 'Unsupported', desc: 'Advanced launch rules are unavailable; per-app daily usage limits are supported.', icon: 'Sliders', strictDefault: 1, supported: false, unsupportedReason: 'Advanced launch rules are not supported in this build.' },
+      { id: 'emergency', name: 'Emergency Focus', tag: 'Safety', desc: 'Emergency access is available in Focus Centre while protection is active.', icon: 'ShieldAlert', strictDefault: 2, supported: true },
     ];
   },
 };
@@ -554,21 +528,6 @@ const MODE_ICONS = {
   ShieldAlert,
 };
 
-function formatClockTime(dateObj: Date): string {
-  return dateObj.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-}
-
-function formatDurationMMSS(totalSeconds: number): string {
-  const safe = Math.max(0, Math.floor(totalSeconds));
-  const hrs = Math.floor(safe / 3600);
-  const mins = Math.floor((safe % 3600) / 60);
-  const secs = safe % 60;
-  if (hrs > 0) {
-    return `${String(hrs).padStart(2, '0')}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
-  }
-  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
-}
-
 export function resolveBlockedPackages(
   apps: readonly InstalledApp[],
   selectedAppIds: readonly string[],
@@ -579,15 +538,6 @@ export function resolveBlockedPackages(
     return apps.filter((app) => !selectedSet.has(app.id)).map((app) => app.pkg);
   }
   return apps.filter((app) => selectedSet.has(app.id)).map((app) => app.pkg);
-}
-
-export function canCompleteSessionEarly(
-  strictLevel: number,
-  nowMs: number,
-  sessionEndMs: number | null,
-): boolean {
-  if (strictLevel < 2) return true;
-  return sessionEndMs !== null && nowMs >= sessionEndMs - 1000;
 }
 
 /* ============================================================================
@@ -602,17 +552,20 @@ function PillToggle({
   onToggle,
   activeColor = '#4F46E5',
   isDark,
+  accessibilityLabel,
 }: {
   value: boolean;
   onToggle: () => void;
   activeColor?: string;
   isDark: boolean;
+  accessibilityLabel?: string;
 }) {
   return (
     <TouchableOpacity
       activeOpacity={0.8}
       onPress={onToggle}
       accessibilityRole="switch"
+      accessibilityLabel={accessibilityLabel}
       accessibilityState={{ checked: value }}
       style={[
         styles.toggleTrack,
@@ -673,75 +626,6 @@ export function SakhaOwl3D({ mood = 'calm', size = 56 }: { mood?: 'calm' | 'cele
       <Path d="M36.5 40.5 L43.5 40.5 L40 46.5 Z" fill="url(#owlBeak)" />
       <Path d="M26 21 Q40 16 54 21" stroke="#A5B4FC" strokeWidth={1.4} strokeLinecap="round" opacity={0.5} fill="none" />
     </Svg>
-  );
-}
-
-/**
- * 5. CircularFocusTimer — Exact 224x224 Countdown Ring
- */
-export function CircularFocusTimer({
-  totalSeconds,
-  remainingSeconds,
-  label,
-  sublabel,
-  tone = 'indigo',
-  theme,
-}: {
-  totalSeconds: number;
-  remainingSeconds: number;
-  label: string;
-  sublabel: string;
-  tone?: 'indigo' | 'rose' | 'teal';
-  theme: ThemePalette;
-}) {
-  const radius = 92;
-  const circumference = 2 * Math.PI * radius;
-  const progress = totalSeconds > 0 ? Math.min(1, Math.max(0, (totalSeconds - remainingSeconds) / totalSeconds)) : 0;
-  const dashOffset = circumference * (1 - progress);
-
-  const strokeColors: Record<'indigo' | 'rose' | 'teal', [string, string]> = {
-    indigo: ['#6366F1', '#8B5CF6'],
-    rose: ['#F43F5E', '#FB7185'],
-    teal: ['#14B8A6', '#34D399'],
-  };
-  const [c1, c2] = strokeColors[tone];
-  const gradId = `ringGrad-${tone}`;
-
-  return (
-    <View style={styles.timerContainer}>
-      <Svg width={224} height={224} viewBox="0 0 210 210" style={{ transform: [{ rotate: '-90deg' }] }}>
-        <Defs>
-          <SvgLinearGradient id={gradId} x1="0%" y1="0%" x2="100%" y2="100%">
-            <Stop offset="0%" stopColor={c1} />
-            <Stop offset="100%" stopColor={c2} />
-          </SvgLinearGradient>
-        </Defs>
-        <Circle
-          cx="105"
-          cy="105"
-          r={radius}
-          fill="none"
-          stroke={theme.isDark ? 'rgba(255,255,255,0.07)' : '#E2E8F0'}
-          strokeWidth={8}
-        />
-        <Circle
-          cx="105"
-          cy="105"
-          r={radius}
-          fill="none"
-          stroke={`url(#${gradId})`}
-          strokeWidth={8.5}
-          strokeLinecap="round"
-          strokeDasharray={`${circumference} ${circumference}`}
-          strokeDashoffset={dashOffset}
-        />
-      </Svg>
-      <View style={styles.timerCenterOverlay}>
-        <Text style={styles.timerLabel}>{label}</Text>
-        <Text style={[styles.timerDigits, { color: theme.textPrimary }]}>{formatDurationMMSS(remainingSeconds)}</Text>
-        <Text style={[styles.text11Muted, { color: theme.textMuted, marginTop: 4 }]}>{sublabel}</Text>
-      </View>
-    </View>
   );
 }
 
@@ -1544,61 +1428,6 @@ export function EmergencyAccessModal({
   );
 }
 
-/**
- * 19. SessionCompletionModal
- */
-export function SessionCompletionModal({
-  open,
-  durationMins,
-  pointsEarned,
-  earnedScreenMins,
-  onClose,
-  theme,
-}: {
-  open: boolean;
-  durationMins: number;
-  pointsEarned: number;
-  earnedScreenMins: number;
-  onClose: () => void;
-  theme: ThemePalette;
-}) {
-  return (
-    <Modal visible={open} animationType="fade" transparent>
-      <View style={styles.modalBackdropCenter}>
-        <View style={[styles.centerModalCard, { backgroundColor: theme.isDark ? '#131724' : '#FFFFFF', borderColor: theme.border }]}>
-          <SakhaOwl3D mood="celebrate" size={76} />
-          <View style={{ alignItems: 'center' }}>
-            <View style={[styles.statusTag, { backgroundColor: theme.emeraldSoft }]}>
-              <Text style={{ fontSize: 10, fontWeight: '700', color: theme.emerald, textTransform: 'uppercase' }}>
-                Session Complete
-              </Text>
-            </View>
-            <Text style={[styles.completionTitle, { color: theme.textPrimary }]}>Discipline Victory!</Text>
-            <Text style={[styles.textXsMutedCenter, { color: theme.textMuted }]}>
-              You completed <Text style={{ fontWeight: '700', color: theme.textPrimary }}>{durationMins} minutes</Text> of distraction-free study.
-            </Text>
-          </View>
-
-          <View style={[styles.grid2, { width: '100%' }]}>
-            <View style={[styles.rewardStatBox, { backgroundColor: theme.amberSoft, borderColor: 'rgba(245,158,11,0.22)' }]}>
-              <Text style={{ fontSize: 10, fontWeight: '600', color: theme.amber }}>Focus Points</Text>
-              <Text style={[styles.metricValue, { color: '#F59E0B' }]}>+{pointsEarned}</Text>
-            </View>
-            <View style={[styles.rewardStatBox, { backgroundColor: theme.emeraldSoft, borderColor: 'rgba(16,185,129,0.22)' }]}>
-              <Text style={{ fontSize: 10, fontWeight: '600', color: theme.emerald }}>Earned Screen Time</Text>
-              <Text style={[styles.metricValue, { color: theme.emerald }]}>+{earnedScreenMins}m</Text>
-            </View>
-          </View>
-
-          <TouchableOpacity onPress={onClose} style={[styles.indigoFullBtn, { width: '100%' }]}>
-            <Text style={[styles.textXsBold, { color: '#FFFFFF' }]}>Back to Focus Lock Dashboard</Text>
-          </TouchableOpacity>
-        </View>
-      </View>
-    </Modal>
-  );
-}
-
 /* ============================================================================
  * MODULE 7: MAIN FOCUS LOCK SCREEN (FocusLockScreen.tsx)
  * ========================================================================== */
@@ -1635,23 +1464,7 @@ export default function FocusLockScreen() {
   const [screen, setScreen] = useState<ScreenName>('home');
   const [toastMsg, setToastMsg] = useState<string>('');
 
-  // Session State Machine
-  const [sessionState, setSessionState] = useState<SessionState>('ready');
-  const sessionStateRef = useRef(sessionState);
-  const [totalSessionSecs, setTotalSessionSecs] = useState<number>(50 * 60);
-  const totalSessionSecsRef = useRef(totalSessionSecs);
-  const [remainingSecs, setRemainingSecs] = useState<number>(50 * 60);
   const [screenNowMs] = useState(() => Date.now());
-  const [sessionStartTime, setSessionStartTime] = useState<Date | null>(null);
-  const [sessionId, setSessionId] = useState<string | null>(null);
-  const [isPaused, setIsPaused] = useState<boolean>(false);
-  const [isStartingFocus, setIsStartingFocus] = useState(false);
-  const sessionEndMs = useRef<number | null>(null);
-  const startingFocusRef = useRef(false);
-  useEffect(() => {
-    sessionStateRef.current = sessionState;
-    totalSessionSecsRef.current = totalSessionSecs;
-  }, [sessionState, totalSessionSecs]);
 
   // Blocking Modes & Profiles
   const modes = useMemo(() => AppBlockingService.getBlockingModes(), []);
@@ -1660,16 +1473,7 @@ export default function FocusLockScreen() {
 
   // App Management State
   const [nativeApps, setNativeApps] = useState<InstalledApp[]>([]);
-  const [nativeStatus, setNativeStatus] = useState<{
-    accessibilityPermissionGranted: boolean;
-    accessibilityEnabled: boolean;
-    serviceRunning: boolean;
-    usageAccessEnabled: boolean;
-    exactAlarmEnabled: boolean;
-    notificationsEnabled: boolean;
-    batteryOptimizationIgnored: boolean;
-    dndAccessEnabled: boolean;
-  } | null>(null);
+  const [nativeStatus, setNativeStatus] = useState<BlockingStatus | null>(null);
   const allApps = useMemo(() => Platform.OS === 'android' ? nativeApps : AppDiscoveryService.getInstalledApps(), [nativeApps]);
   const categories = useMemo(() => AppDiscoveryService.getCategories(), []);
   const [customProfiles, setCustomProfiles] = useState<FocusLockProfile[]>([]);
@@ -1678,6 +1482,7 @@ export default function FocusLockScreen() {
     [allApps, customProfiles],
   );
   const [activeProfileId, setActiveProfileId] = useState<string>('');
+  const [scheduledProtectionEnabled, setScheduledProtectionEnabled] = useState(false);
   const [appLimits, setAppLimits] = useState<Record<string, number>>({});
   const [nativeLimitsHydrated, setNativeLimitsHydrated] = useState(Platform.OS !== 'android');
   const [reminderSuspensions, setReminderSuspensions] = useState<Record<string, ReminderSuspensionInfo>>({});
@@ -1713,17 +1518,6 @@ export default function FocusLockScreen() {
     confirmEmergency: true,
   });
 
-  // Smart Break Management State
-  const [breakConfig, setBreakConfig] = useState<BreakConfig>({
-    presetId: '50_10',
-    breakDuration: 10,
-    dailyBudget: 4,
-    consumed: 0,
-    autoResume: true,
-    noBreakMode: false,
-  });
-  const [breakRemainingSecs, setBreakRemainingSecs] = useState<number>(5 * 60);
-
   // Content & Website Blocking State
   const [contentRules, setContentRules] = useState<ContentRules>({
     websiteBlocking: false,
@@ -1756,17 +1550,12 @@ export default function FocusLockScreen() {
   const storageKey = useMemo(() => getUserScopedStorageKey(FOCUS_LOCK_STORAGE_KEY, state.user?.id), [state.user?.id]);
   const historyKey = useMemo(() => getUserScopedStorageKey('study-sakha-focus-history-v1', state.user?.id), [state.user?.id]);
   const [historyRecords, setHistoryRecords] = useState<FocusHistoryRecord[]>([]);
-  const historyRecordsRef = useRef<FocusHistoryRecord[]>([]);
-  useEffect(() => {
-    historyRecordsRef.current = historyRecords;
-  }, [historyRecords]);
-  const creditedSessionId = useRef<string | null>(null);
   const [hydrated, setHydrated] = useState(false);
+  const [hydratedUserId, setHydratedUserId] = useState<string | null>(null);
 
   // Modals State
   const [showEmergencyModal, setShowEmergencyModal] = useState<boolean>(false);
   const [emergencyPackageId, setEmergencyPackageId] = useState<string | null>(null);
-  const [showCompletionModal, setShowCompletionModal] = useState<boolean>(false);
 
   useEffect(() => {
     const packageId = route.params?.emergencyPkg;
@@ -1782,6 +1571,10 @@ export default function FocusLockScreen() {
   // Restore user preferences once per account. Invalid or stale values are ignored.
   useEffect(() => {
     let active = true;
+    setHydrated(false);
+    setHydratedUserId(null);
+    setNativeStatus(null);
+    setNativeLimitsHydrated(Platform.OS !== 'android');
     void loadExitPin(state.user?.id).then((pin) => {
       if (!active) return;
       setHasConfiguredPin(Boolean(pin));
@@ -1796,9 +1589,8 @@ export default function FocusLockScreen() {
           appLimits: Record<string, number>;
           strictLevel: number; strictConfig: Partial<StrictConfig>;
           dailyIntention: string; focusPoints: number;
-          breakConfig: BreakConfig;
-          contentRules: ContentRules; notifSettings: NotifSettings; sessionState: SessionState; blockedAttemptsToday: number;
-          totalSessionSecs: number; remainingSecs: number; sessionStartTime: string | null;
+          scheduledProtectionEnabled: boolean;
+          contentRules: ContentRules; notifSettings: NotifSettings; blockedAttemptsToday: number;
         }>;
         if (Array.isArray(saved.selectedAppIds)) setSelectedAppIds(saved.selectedAppIds);
         if (saved.appStrategy === 'allow' || saved.appStrategy === 'block') setAppStrategy(saved.appStrategy);
@@ -1807,7 +1599,7 @@ export default function FocusLockScreen() {
         if (Array.isArray(saved.customProfiles)) {
           setCustomProfiles(saved.customProfiles.filter((p): p is FocusLockProfile => Boolean(p && typeof p.id === 'string' && typeof p.name === 'string' && Array.isArray(p.appIds))));
         }
-        if (saved.appLimits && typeof saved.appLimits === 'object') {
+        if (Platform.OS !== 'android' && saved.appLimits && typeof saved.appLimits === 'object') {
           const cleanLimits: Record<string, number> = {};
           Object.entries(saved.appLimits).forEach(([k, v]) => {
             if (typeof v === 'number' && Number.isFinite(v) && v > 0) cleanLimits[k] = v;
@@ -1831,30 +1623,30 @@ export default function FocusLockScreen() {
         }
         if (typeof saved.dailyIntention === 'string') setDailyIntention(saved.dailyIntention);
         if (typeof saved.focusPoints === 'number' && Number.isFinite(saved.focusPoints)) setFocusPoints(saved.focusPoints);
-        if (saved.breakConfig) setBreakConfig(saved.breakConfig);
+        if (typeof saved.scheduledProtectionEnabled === 'boolean') setScheduledProtectionEnabled(saved.scheduledProtectionEnabled);
         if (saved.contentRules) setContentRules(saved.contentRules);
         if (saved.notifSettings) setNotifSettings(saved.notifSettings);
-        if (saved.sessionState) setSessionState(saved.sessionState);
-        if (typeof saved.totalSessionSecs === 'number' && Number.isFinite(saved.totalSessionSecs)) setTotalSessionSecs(saved.totalSessionSecs);
-        if (typeof saved.remainingSecs === 'number' && Number.isFinite(saved.remainingSecs)) setRemainingSecs(saved.remainingSecs);
-        if (saved.sessionStartTime) setSessionStartTime(new Date(saved.sessionStartTime));
         if (typeof saved.blockedAttemptsToday === 'number' && Number.isFinite(saved.blockedAttemptsToday)) setBlockedAttemptsToday(saved.blockedAttemptsToday);
       } catch { /* recover with safe defaults */ }
-    }).catch(() => undefined).finally(() => { if (active) setHydrated(true); });
+    }).catch(() => undefined).finally(() => {
+      if (active) {
+        setHydratedUserId(state.user?.id ?? null);
+        setHydrated(true);
+      }
+    });
     return () => { active = false; };
   }, [state.user?.id, storageKey]);
 
   // Persist all user-owned Focus Lock configuration without writing on every 1s countdown tick.
   useEffect(() => {
-    if (!hydrated) return;
+    if (!hydrated || hydratedUserId !== (state.user?.id ?? null)) return;
     FocusLockStorage.setItem(
       storageKey,
       JSON.stringify({ selectedAppIds, appStrategy, selectedModeId, activeProfileId, customProfiles, appLimits, strictLevel, strictConfig, dailyIntention, focusPoints, blockedAttemptsToday,
-        breakConfig, contentRules, notifSettings, sessionState, totalSessionSecs,
-        sessionStartTime: sessionStartTime?.toISOString() ?? null })
+        scheduledProtectionEnabled, contentRules, notifSettings })
     ).catch(() => {});
-  }, [hydrated, storageKey, selectedAppIds, appStrategy, selectedModeId, activeProfileId, customProfiles, appLimits, strictLevel, strictConfig, dailyIntention, focusPoints, blockedAttemptsToday,
-    breakConfig, contentRules, notifSettings, sessionState, totalSessionSecs, sessionStartTime]);
+  }, [hydrated, hydratedUserId, state.user?.id, storageKey, selectedAppIds, appStrategy, selectedModeId, activeProfileId, customProfiles, appLimits, strictLevel, strictConfig, dailyIntention, focusPoints, blockedAttemptsToday,
+    scheduledProtectionEnabled, contentRules, notifSettings]);
 
   useEffect(() => {
     let active = true;
@@ -1876,84 +1668,23 @@ export default function FocusLockScreen() {
     return () => { mountedRef.current = false; };
   }, []);
 
-  const completeSession = useCallback((
-    endedAt: number,
-    status: 'completed' | 'interrupted' = 'completed',
-    overrideSession?: { id: string; startedAt: number; totalSecs: number; packageIds: string[]; awardPoints?: number },
-  ) => {
-    const targetId = overrideSession?.id ?? sessionId;
-    const startMs = overrideSession?.startedAt ?? sessionStartTime?.getTime() ?? null;
-    const plannedSecs = overrideSession?.totalSecs ?? totalSessionSecs;
-    if (!targetId || startMs === null || creditedSessionId.current === targetId) return;
-    if (historyRecordsRef.current.some((existing) => existing.id === targetId)) {
-      creditedSessionId.current = targetId;
-      return;
-    }
-    const seconds = Math.max(0, Math.min(plannedSecs, Math.floor((endedAt - startMs) / 1000)));
-    if (seconds <= 0) return;
-    creditedSessionId.current = targetId;
-    const startDate = new Date(startMs);
-    dispatch({
-      type: 'recordFocusStudy',
-      id: targetId,
-      date: dayKey(startDate),
-      taskId: null,
-      seconds,
-      category: 'Focus Lock',
-      status,
-    });
-    const record: FocusHistoryRecord = {
-      id: targetId,
-      subject: 'Focus Lock',
-      topic: (overrideSession?.packageIds ?? selectedAppIds).join(', '),
-      minutes: seconds / 60,
-      completedAt: new Date(endedAt).toISOString(),
-      startedAt: startDate.toISOString(),
-      endedAt: new Date(endedAt).toISOString(),
-      actualSeconds: seconds,
-      plannedMinutes: Math.round(plannedSecs / 60),
-      status,
-    };
-    dispatch({ type: 'upsertFocusHistory', record });
-    void appendFocusHistory(historyKey, record)
-      .then((records) => { if (mountedRef.current) setHistoryRecords(records); })
-      .catch(() => undefined);
-    if (status === 'completed') {
-      const pointsToAdd = overrideSession?.awardPoints ?? 45;
-      if (pointsToAdd > 0) setFocusPoints((p) => p + pointsToAdd);
-      if (Platform.OS === 'android' && notifSettings.sessionCompleteNotif) {
-        void Notifications.scheduleNotificationAsync({
-          content: {
-            title: 'Focus Lock Complete',
-            body: `You stayed focused for ${Math.max(1, Math.round(seconds / 60))} minutes.`,
-          },
-          trigger: null,
-        }).catch(() => undefined);
-      }
-    }
-    if (Platform.OS === 'android' && focusLockNative?.setDndEnabled) {
-      void focusLockNative.setDndEnabled(false).catch(() => undefined);
-    }
-  }, [dispatch, historyKey, notifSettings.sessionCompleteNotif, selectedAppIds, sessionId, sessionStartTime, totalSessionSecs]);
-
-  const completeSessionRef = useRef(completeSession);
-  useEffect(() => {
-    completeSessionRef.current = completeSession;
-  }, [completeSession]);
-
   // Discover real Android launchable applications and refresh permission state when returning from Settings.
-  const refreshNativeState = useCallback(async () => {
-    if (Platform.OS !== 'android' || !focusLockNative) return;
+  const refreshNativeState = useCallback(async (): Promise<BlockingStatus | undefined> => {
+    if (Platform.OS !== 'android' || !focusLockNative) return undefined;
     try {
+      await focusLockNative.setActiveUser?.(focusLockUserId ?? 'local-user');
       const [apps, status, usage, nativeLimits, nativeSuspensions, nativeEmergency] = await Promise.all([
         focusLockNative.getInstalledApps(),
         focusLockNative.getBlockingStatus(),
         focusLockNative.getUsageStats().catch(() => []),
-        focusLockNative.getAppUsageLimits?.().catch(() => null) ?? Promise.resolve(null),
+        focusLockNative.getAppUsageLimits?.(focusLockUserId ?? 'local-user').catch((error) => {
+          console.error('[FocusLock] Native usage limits could not be read.', error);
+          return null;
+        }) ?? Promise.resolve(null),
         focusLockNative.getReminderSuspensions?.().catch(() => null) ?? Promise.resolve(null),
         focusLockNative.getEmergencyAccessState?.().catch(() => null) ?? Promise.resolve(null),
       ]);
-      if (!mountedRef.current) return;
+      if (!mountedRef.current) return undefined;
       const usageByPackage = new Map(usage.map((item) => [item.packageId, item]));
       const discoveredApps = apps.map((app) => {
         const u = usageByPackage.get(app.packageId);
@@ -1975,114 +1706,24 @@ export default function FocusLockScreen() {
       });
       setNativeApps(discoveredApps);
       if (nativeLimits && typeof nativeLimits === 'object') {
-        setAppLimits((prev) => ({ ...nativeLimits, ...prev }));
+        setAppLimits(nativeLimits);
+        setNativeLimitsHydrated(true);
       }
-      setNativeLimitsHydrated(true);
       if (nativeSuspensions && typeof nativeSuspensions === 'object') {
         setReminderSuspensions(nativeSuspensions);
       }
       if (nativeEmergency) {
         setEmergencyState(nativeEmergency);
       }
-      setNativeStatus({
-        accessibilityPermissionGranted: status.accessibilityPermissionGranted ?? status.accessibilityEnabled,
-        accessibilityEnabled: status.accessibilityEnabled,
-        serviceRunning: status.serviceRunning,
-        usageAccessEnabled: status.usageAccessEnabled,
-        exactAlarmEnabled: Boolean(status.exactAlarmEnabled),
-        notificationsEnabled: Boolean(status.notificationsEnabled),
-        batteryOptimizationIgnored: Boolean(status.batteryOptimizationIgnored),
-        dndAccessEnabled: Boolean(status.dndAccessEnabled),
-      });
+      setNativeStatus(status);
       if (typeof status.blockedAttemptsToday === 'number') setBlockedAttemptsToday(status.blockedAttemptsToday);
-      if (
-        (status.activeSession?.status === 'active' || status.activeSession?.status === 'paused') &&
-        status.activeSession.userId === (focusLockUserId ?? 'local-user')
-      ) {
-        const startedAt = status.activeSession.startedAt;
-        const endsAt = status.activeSession.endsAt;
-        const isNativePaused = status.activeSession.status === 'paused';
-        setSessionId(status.activeSession.id);
-        setSessionStartTime(new Date(startedAt));
-        setTotalSessionSecs(Math.max(1, Math.ceil((endsAt - startedAt) / 1000)));
-        if (isNativePaused) {
-          const pausedSecs = Math.max(0, Math.ceil((status.activeSession.pausedRemainingMs ?? 0) / 1000));
-          setRemainingSecs(pausedSecs);
-          setIsPaused(true);
-          sessionEndMs.current = null;
-        } else {
-          setRemainingSecs(Math.max(0, Math.ceil((endsAt - Date.now()) / 1000)));
-          setIsPaused(false);
-          sessionEndMs.current = endsAt;
-        }
-        if (status.serviceRunning) {
-          // Focus Centre owns the timer and session UI. This management screen
-          // only reflects native service health/configuration.
-          setScreen('home');
-        } else {
-          if (__DEV__) console.warn('[FocusLock] Native session exists while Accessibility monitoring is disconnected.');
-          setSessionState('service_unavailable');
-          setScreen('settings');
-        }
-      } else if (status.activeSession && status.activeSession.userId !== (focusLockUserId ?? 'local-user')) {
-        if (__DEV__) console.warn('[FocusLock] Native session belongs to another account; current UI will not restore it.');
-        setSessionState('ready');
-        setSessionId(null);
-        setSessionStartTime(null);
-        setRemainingSecs(totalSessionSecsRef.current);
-        setIsPaused(false);
-        sessionEndMs.current = null;
-        setScreen('home');
-      }
-      const pending = focusLockNative.peekPendingCompletions
-        ? await focusLockNative.peekPendingCompletions().catch(() => [])
-        : await (focusLockNative.consumePendingCompletions?.().catch(() => []) ?? Promise.resolve([]));
-      if (mountedRef.current && Array.isArray(pending) && pending.length > 0) {
-        const ackIds: string[] = [];
-        const accountCompletions = pending.filter((item) => item.userId === (focusLockUserId ?? 'local-user'));
-        accountCompletions.forEach((item) => {
-          completeSessionRef.current(item.completedAt, 'completed', {
-            id: item.id,
-            startedAt: item.startedAt,
-            totalSecs: Math.max(1, Math.round((item.endsAt - item.startedAt) / 1000)),
-            packageIds: item.packageIds,
-            awardPoints: 45,
-          });
-          if (item.id) ackIds.push(item.id);
-        });
-        if (ackIds.length > 0 && focusLockNative.acknowledgePendingCompletions) {
-          await focusLockNative.acknowledgePendingCompletions(ackIds).catch(() => undefined);
-        }
-        if (accountCompletions.length > 0 && !status.activeSession) {
-          setSessionState('completed');
-          setRemainingSecs(0);
-          setShowCompletionModal(true);
-        }
-        if (!status.activeSession && accountCompletions.length === 0) {
-          if (__DEV__) console.warn('[FocusLock] Persisted session state had no matching native session; clearing stale UI state.');
-          setSessionState('ready');
-          setSessionId(null);
-          setSessionStartTime(null);
-          setRemainingSecs(totalSessionSecsRef.current);
-          setIsPaused(false);
-          sessionEndMs.current = null;
-        }
-      } else if (mountedRef.current && !status.activeSession) {
-        if (__DEV__ && ['active_focus', 'active_strict', 'scheduled_lock', 'break_active'].includes(sessionStateRef.current)) {
-          console.warn('[FocusLock] Persisted session state had no native session; clearing stale UI state.');
-        }
-        setSessionState('ready');
-        setSessionId(null);
-        setSessionStartTime(null);
-        setRemainingSecs(totalSessionSecsRef.current);
-        setIsPaused(false);
-        sessionEndMs.current = null;
-      }
+      return status;
     } catch (error) {
       if (mountedRef.current) {
         setNativeStatus(null);
-        if (__DEV__) console.warn('[FocusLock] Native state refresh failed.', error);
+        console.error('[FocusLock] Native state refresh failed.', error);
       }
+      return undefined;
     }
   }, [focusLockUserId]);
 
@@ -2100,19 +1741,21 @@ export default function FocusLockScreen() {
   }), [refreshNativeState]);
 
   useEffect(() => {
-    if (!hydrated || !nativeLimitsHydrated || Platform.OS !== 'android' || !focusLockNative?.setAppUsageLimits) return;
-    void focusLockNative.setAppUsageLimits(appLimits).catch(() => undefined);
-  }, [hydrated, nativeLimitsHydrated, appLimits]);
+    if (!hydrated || hydratedUserId !== (focusLockUserId ?? null) || !nativeLimitsHydrated || Platform.OS !== 'android' || !focusLockNative?.setAppUsageLimits) return;
+    void focusLockNative.setAppUsageLimits(appLimits, focusLockUserId ?? 'local-user').catch((error) => {
+      console.error('[FocusLock] Native usage limits could not be saved.', error);
+    });
+  }, [focusLockUserId, hydrated, hydratedUserId, nativeLimitsHydrated, appLimits]);
 
   useEffect(() => {
-    if (!hydrated || Platform.OS !== 'android' || !focusLockNative?.setStrictModePolicy) return;
+    if (!hydrated || hydratedUserId !== (focusLockUserId ?? null) || Platform.OS !== 'android' || !focusLockNative?.setStrictModePolicy) return;
     void focusLockNative.setStrictModePolicy({
       strictLevel,
       pinProtection: strictConfig.pinProtection,
       hasConfiguredPin,
       limitEmergencyExits: strictConfig.limitEmergencyExits,
     }).catch(() => undefined);
-  }, [hydrated, strictLevel, strictConfig.pinProtection, strictConfig.limitEmergencyExits, hasConfiguredPin]);
+  }, [focusLockUserId, hydrated, hydratedUserId, strictLevel, strictConfig.pinProtection, strictConfig.limitEmergencyExits, hasConfiguredPin]);
 
   // Toast helper
   const toastRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -2136,14 +1779,16 @@ export default function FocusLockScreen() {
     };
   }, []);
 
-  const computedDurationMins = useMemo(() => Math.max(1, Math.round(totalSessionSecs / 60)), [totalSessionSecs]);
   const configuredBlockedPackages = useMemo(
     () => resolveEffectiveBlockedPackages(allApps, selectedAppIds, appStrategy, contentRules.websiteBlocking),
     [allApps, appStrategy, contentRules.websiteBlocking, selectedAppIds],
   );
-  const startFocusDisabled = isStartingFocus || (
-    Platform.OS === 'android' &&
-    (!hydrated || !nativeStatus?.accessibilityEnabled || !nativeStatus.serviceRunning || configuredBlockedPackages.length === 0)
+  const hasActiveFocusSession = Boolean(
+    nativeStatus?.activeSession &&
+    (nativeStatus.activeSession.status === 'active' || nativeStatus.activeSession.status === 'paused') &&
+    nativeStatus.activeSession.userId === (focusLockUserId ?? 'local-user') &&
+    nativeStatus.accessibilityEnabled &&
+    nativeStatus.serviceRunning,
   );
 
   useEffect(() => {
@@ -2161,146 +1806,86 @@ export default function FocusLockScreen() {
     return () => { removeBlocked(); removeExpired(); };
   }, [refreshNativeState]);
 
-  // Live countdown derives from a wall-clock deadline so backgrounding does not add free focus time.
-  useEffect(() => {
-    const isActiveFocus = ['active_focus', 'active_strict', 'scheduled_lock'].includes(sessionState);
-    if (!isActiveFocus || isPaused || !sessionEndMs.current) return;
-
-    const interval = setInterval(() => {
-      const next = Math.max(0, Math.ceil((sessionEndMs.current! - Date.now()) / 1000));
-      setRemainingSecs(next);
-      if (next <= 0) {
-          clearInterval(interval);
-          setSessionState('completed');
-          if (focusLockNative && sessionId) void focusLockNative.stopBlockingSession(sessionId, false).catch(() => undefined);
-          completeSession(sessionEndMs.current ?? Date.now(), 'completed');
-          setShowCompletionModal(true);
-      }
-    }, 1000);
-    return () => clearInterval(interval);
-  }, [completeSession, computedDurationMins, earnRatioStudy, earnRatioReward, isPaused, sessionId, sessionState]);
-
-  // Live Circular Break Countdown Timer
-  useEffect(() => {
-    if (sessionState !== 'break_active') return;
-    const interval = setInterval(() => {
-      setBreakRemainingSecs((prev) => {
-        if (prev <= 1) {
-          clearInterval(interval);
-          if (breakConfig.autoResume) {
-            setSessionState(strictLevel >= 2 ? 'active_strict' : 'active_focus');
-            setIsPaused(false);
-            if (Platform.OS === 'android' && focusLockNative?.resumeBlockingSession && sessionId) {
-              void focusLockNative.resumeBlockingSession(sessionId).then((resumed) => {
-                sessionEndMs.current = resumed.endsAt;
-                setRemainingSecs(Math.max(0, Math.ceil((resumed.endsAt - Date.now()) / 1000)));
-              }).catch(() => undefined);
-            } else if (remainingSecs > 0) {
-              sessionEndMs.current = Date.now() + remainingSecs * 1000;
-            }
-            showToast('Break finished — Focus Lock resumed automatically!');
-          } else {
-            setSessionState('ready');
-          }
-          return 0;
-        }
-        return prev - 1;
-      });
-    }, 1000);
-    return () => clearInterval(interval);
-    }, [sessionState, breakConfig.autoResume, strictLevel, showToast, remainingSecs, sessionId]);
-
-  // Handlers
-  const handleStartFocus = async (
-    overrideMinsOrOptions?: number | { mins?: number; strict?: number; preset?: 'until' | 'eod'; untilTime?: string },
-    overrideStrict?: number,
-  ) => {
-    if (startingFocusRef.current) return;
-    startingFocusRef.current = true;
-    setIsStartingFocus(true);
-    try {
-    const options = typeof overrideMinsOrOptions === 'object' ? overrideMinsOrOptions : undefined;
-    const now = new Date();
-    const windowResult = options?.preset === 'eod'
-      ? computeEndOfDaySession(now)
-      : options?.preset === 'until'
-      ? computeUntilTimeSession(options.untilTime ?? '', now)
-      : computeDurationSession(
-          typeof overrideMinsOrOptions === 'number' ? overrideMinsOrOptions : (options?.mins ?? computedDurationMins),
-          now,
-        );
-    const lvl = options?.strict ?? overrideStrict ?? strictLevel;
-    if (!windowResult) { showToast('Choose a valid focus duration'); return; }
-    const { startedAt, endsAt, durationMins: mins } = windowResult;
-    const packageIds = resolveEffectiveBlockedPackages(allApps, selectedAppIds, appStrategy, contentRules.websiteBlocking);
-    if (Platform.OS === 'android' && packageIds.length === 0) {
-      showToast(appStrategy === 'allow' ? 'Keep at least one non-allowed app to block' : 'Select at least one installed app to block');
+  const handleToggleManualProtection = async () => {
+    if (Platform.OS !== 'android' || !focusLockNative?.setManualProtection) {
+      showToast('Manual app blocking is available only in an Android build.');
       return;
     }
-    if (Platform.OS === 'android' && !focusLockNative) {
-      showToast('Native Focus Lock is unavailable in this build. Install a development or production APK.');
-      setScreen('settings');
+    const enabled = !nativeStatus?.manualProtectionEnabled;
+    if (enabled && configuredBlockedPackages.length === 0) {
+      showToast('Choose at least one app in App Selection before enabling protection.');
       return;
     }
-    if (Platform.OS === 'android' && (!nativeStatus?.accessibilityEnabled || !nativeStatus.serviceRunning)) {
+    if (enabled && (!nativeStatus?.accessibilityEnabled || !nativeStatus.serviceRunning)) {
       showToast(nativeStatus?.accessibilityEnabled
-        ? 'Accessibility is enabled, but Focus Lock monitoring is disconnected. Re-enable the service in Android Settings.'
-        : 'Enable Focus Lock Accessibility in Android Settings first.');
+        ? 'Accessibility monitoring is disconnected. Reconnect it in Android Settings.'
+        : 'Enable the Focus Lock Accessibility service in Android Settings.');
       setScreen('settings');
       return;
     }
-    const nextSessionId = createFocusLockSessionId(startedAt);
-    if (Platform.OS === 'android' && focusLockNative) {
-      const session = await focusLockNative.startBlockingSession({
-        sessionId: nextSessionId,
-        userId: state.user?.id ?? 'local-user',
-        startedAt,
-        endsAt,
-        packageIds,
-        allowedPackageIds: appStrategy === 'allow' ? selectedAppIds : undefined,
+    try {
+      await focusLockNative.setManualProtection({
+        userId: focusLockUserId ?? 'local-user',
+        enabled,
         strategy: appStrategy,
+        packageIds: appStrategy === 'allow' ? selectedAppIds : configuredBlockedPackages,
+        allowedPackageIds: appStrategy === 'allow' ? selectedAppIds : undefined,
       });
-      if (session.status !== 'active' && session.status !== 'paused') {
-        throw new Error('Native service did not confirm an active session.');
+      const status = await refreshNativeState();
+      if (status?.manualProtectionEnabled !== enabled) {
+        throw new Error('Android did not confirm the manual protection setting.');
       }
-      if (notifSettings.dndIntegration && nativeStatus?.dndAccessEnabled && focusLockNative.setDndEnabled) {
-        void focusLockNative.setDndEnabled(true).catch(() => undefined);
-      }
-      if (notifSettings.sessionStartNotif && nativeStatus?.notificationsEnabled) {
-        void Notifications.scheduleNotificationAsync({
-          content: {
-            title: 'Focus Lock Engaged',
-            body: `${activeMode.name} active for ${mins}m (${packageIds.length} apps shielded).`,
-          },
-          trigger: null,
-        }).catch(() => undefined);
-      }
-    }
-    sessionEndMs.current = endsAt;
-    setSessionId(nextSessionId);
-    setTotalSessionSecs(Math.max(60, Math.ceil((endsAt - startedAt) / 1000)));
-    setRemainingSecs(Math.max(1, Math.ceil((endsAt - startedAt) / 1000)));
-    setSessionStartTime(new Date(startedAt));
-    setIsPaused(false);
-    setSessionState(lvl >= 2 ? 'active_strict' : 'active_focus');
-    setScreen('active_session');
-    showToast(Platform.OS === 'web'
-      ? 'Focus timer started — Android app blocking is unavailable in Web Preview.'
-      : `Focus Lock engaged (${mins}m • Level ${lvl})`);
+      showToast(enabled ? 'Manual protection enabled' : 'Manual protection disabled');
     } catch (error) {
-      sessionEndMs.current = null;
-      setSessionState('service_unavailable');
-      setScreen('settings');
-      showToast(error instanceof Error ? `Android blocking could not start: ${error.message}` : 'Android blocking could not start.');
-    } finally {
-      startingFocusRef.current = false;
-      setIsStartingFocus(false);
+      showToast(error instanceof Error ? error.message : 'Manual protection could not be updated.');
     }
   };
 
+  useEffect(() => {
+    if (!hydrated || hydratedUserId !== (focusLockUserId ?? null) || Platform.OS !== 'android' || !focusLockNative?.setScheduledProtection || !focusLockUserId) return;
+    void (async () => {
+      await focusLockNative.setActiveUser?.(focusLockUserId);
+      await focusLockNative.setScheduledProtection({
+        userId: focusLockUserId,
+        enabled: scheduledProtectionEnabled,
+        schedules: buildFocusLockSchedules(state.plannerScheduleItems ?? [], selectedAppIds, appStrategy),
+      });
+      const status = await refreshNativeState();
+      if (status?.scheduledProtectionEnabled !== scheduledProtectionEnabled) {
+        throw new Error('Android did not confirm the scheduled protection setting.');
+      }
+    })().catch((error) => {
+      console.error('[FocusLock] Scheduled protection could not be synchronized.', error);
+      showToast('Scheduled protection could not be synchronized.');
+    });
+  }, [appStrategy, focusLockUserId, hydrated, hydratedUserId, refreshNativeState, scheduledProtectionEnabled, selectedAppIds, showToast, state.plannerScheduleItems]);
+
+  useEffect(() => {
+    if (hydratedUserId !== (focusLockUserId ?? null) || !nativeStatus?.manualProtectionEnabled || Platform.OS !== 'android' || !focusLockNative?.setManualProtection || !focusLockUserId) return;
+    if (configuredBlockedPackages.length === 0) {
+      void focusLockNative.setManualProtection({
+        userId: focusLockUserId,
+        enabled: false,
+        strategy: appStrategy,
+        packageIds: [],
+      }).then(refreshNativeState).catch((error) => {
+        console.error('[FocusLock] Manual protection could not be disabled after its app set became empty.', error);
+      });
+      return;
+    }
+    void focusLockNative.setManualProtection({
+      userId: focusLockUserId,
+      enabled: true,
+      strategy: appStrategy,
+      packageIds: appStrategy === 'allow' ? selectedAppIds : configuredBlockedPackages,
+      allowedPackageIds: appStrategy === 'allow' ? selectedAppIds : undefined,
+    }).catch((error) => {
+      console.error('[FocusLock] Updated manual app selection could not be synchronized.', error);
+    });
+  }, [appStrategy, configuredBlockedPackages, focusLockUserId, hydratedUserId, nativeStatus?.manualProtectionEnabled, refreshNativeState, selectedAppIds]);
+
   const handleApplyProfile = (profile: FocusLockProfile) => {
-    const isSessionRunning = ['active_focus', 'active_strict', 'scheduled_lock', 'break_active'].includes(sessionState);
-    if (isSessionRunning && strictLevel >= 2 && strictConfig.lockProfileEdit) {
+    if (hasActiveFocusSession && strictLevel >= 2 && strictConfig.lockProfileEdit) {
       showToast('Profile editing is locked during active Strict sessions');
       return;
     }
@@ -2414,30 +1999,6 @@ export default function FocusLockScreen() {
     }
   };
 
-  const handleStartBreak = () => {
-    if (breakConfig.noBreakMode) {
-      showToast('No-Break mode is enabled');
-      return;
-    }
-    if (breakConfig.consumed >= breakConfig.dailyBudget) {
-      showToast('Daily break budget reached');
-      return;
-    }
-    if (sessionEndMs.current) {
-      setRemainingSecs(Math.max(0, Math.ceil((sessionEndMs.current - Date.now()) / 1000)));
-    }
-    sessionEndMs.current = null;
-    setIsPaused(true);
-    if (Platform.OS === 'android' && focusLockNative?.pauseBlockingSession && sessionId) {
-      void focusLockNative.pauseBlockingSession(sessionId).catch(() => undefined);
-    }
-    setBreakConfig((prev) => ({ ...prev, consumed: prev.consumed + 1 }));
-    setBreakRemainingSecs((breakConfig.breakDuration || 5) * 60);
-    setSessionState('break_active');
-    setScreen('active_session');
-    showToast(`Smart Break started (${breakConfig.breakDuration || 5}m)`);
-  };
-
   const handleGrantPermission = (permId: string) => {
     if (Platform.OS === 'android' && focusLockNative) {
       if (permId === 'accessibility') {
@@ -2538,28 +2099,12 @@ export default function FocusLockScreen() {
       setShowEmergencyModal(false);
       return true;
     }
-    if (showCompletionModal) {
-      setShowCompletionModal(false);
-      setSessionState('ready');
-      setScreen('home');
-      return true;
-    }
-    const isSessionRunning = ['active_focus', 'active_strict', 'scheduled_lock', 'break_active'].includes(sessionState);
     if (screen !== 'home') {
-      if (screen === 'active_session' && isSessionRunning) {
-        showToast('Focus Lock is active — use Emergency Access or Pause/End');
-        return true;
-      }
       setScreen('home');
-      return true;
-    }
-    if (isSessionRunning) {
-      setScreen('active_session');
-      showToast('Focus Lock session is still active');
       return true;
     }
     return false;
-  }, [pendingExtremeConfirm, screen, sessionState, showCompletionModal, showEmergencyModal, showPinSetupModal, showToast]);
+  }, [pendingExtremeConfirm, screen, showEmergencyModal, showPinSetupModal]);
 
   const filteredApps = useMemo(() => {
     return allApps.filter((a) => {
@@ -2617,27 +2162,109 @@ export default function FocusLockScreen() {
                       Focus Lock protection
                     </SSDSText>
                     <Text style={[styles.text10Muted, { color: theme.textMuted, marginTop: 3 }]}>
-                      {Platform.OS === 'android'
-                        ? nativeStatus?.serviceRunning
-                          ? `${selectedAppIds.length} selected apps ready for your next Focus Centre session.`
-                          : nativeStatus?.accessibilityEnabled
-                            ? 'Accessibility is enabled, but monitoring is disconnected.'
-                            : 'Android Accessibility monitoring is required for app blocking.'
-                        : 'Web Preview provides a focus timer only; Android app blocking is unavailable.'}
+                      {Platform.OS !== 'android'
+                        ? 'Android is required for native app blocking.'
+                        : !nativeStatus
+                          ? 'Checking Android protection status…'
+                          : !nativeStatus.accessibilityEnabled
+                            ? 'Accessibility permission is missing.'
+                            : !nativeStatus.serviceRunning
+                              ? 'Accessibility permission is enabled, but the service is disconnected.'
+                              : `${selectedAppIds.length} selected apps • Native monitoring connected.`}
                     </Text>
                   </View>
-                  {nativeStatus?.serviceRunning ? <ShieldCheck size={18} color={theme.emerald} /> : <ShieldAlert size={18} color={theme.amber} />}
+                  {nativeStatus?.serviceRunning && nativeStatus.accessibilityEnabled
+                    ? <ShieldCheck size={18} color={theme.emerald} />
+                    : <ShieldAlert size={18} color={theme.amber} />}
+                </View>
+                <View style={{ gap: 10, padding: 12, borderRadius: 16, backgroundColor: theme.surfaceBg, borderWidth: 1, borderColor: theme.border }}>
+                  <Text style={[styles.textXsBold, { color: theme.textPrimary }]}>Protection sources</Text>
+                  <View style={styles.rowBetween}>
+                    <View style={styles.flex1}>
+                      <Text style={[styles.text11Bold, { color: theme.textPrimary }]}>Manual protection</Text>
+                      <Text style={[styles.text10Muted, { color: theme.textMuted }]}>Blocks selected apps without starting a Focus Session.</Text>
+                    </View>
+                    <PillToggle
+                      value={Boolean(nativeStatus?.manualProtectionEnabled)}
+                      accessibilityLabel="Manual protection"
+                      onToggle={() => void handleToggleManualProtection()}
+                      isDark={theme.isDark}
+                    />
+                  </View>
+                  <View style={styles.rowBetween}>
+                    <View style={styles.flex1}>
+                      <Text style={[styles.text11Bold, { color: theme.textPrimary }]}>Scheduled protection</Text>
+                      <Text style={[styles.text10Muted, { color: theme.textMuted }]}>
+                        {!nativeStatus?.serviceRunning || !nativeStatus.accessibilityEnabled
+                          ? nativeStatus?.scheduledProtectionEnabled
+                            ? 'Enabled, but Android monitoring is unavailable.'
+                            : 'Uses timed Planner tasks and classes.'
+                          : nativeStatus.scheduledBlockingActive
+                          ? 'A timed Planner task or class is active.'
+                          : nativeStatus?.scheduledProtectionEnabled
+                            ? 'Enabled; no timed Planner task or class is active now.'
+                            : 'Uses timed Planner tasks and classes.'}
+                      </Text>
+                    </View>
+                    <PillToggle
+                      value={Boolean(nativeStatus?.scheduledProtectionEnabled)}
+                      accessibilityLabel="Scheduled protection"
+                      onToggle={() => {
+                        if (Platform.OS !== 'android') {
+                          showToast('Scheduled app blocking is available only in an Android build.');
+                          return;
+                        }
+                        setScheduledProtectionEnabled((enabled) => !enabled);
+                      }}
+                      isDark={theme.isDark}
+                    />
+                  </View>
+                  <View style={{ gap: 5 }}>
+                    {nativeStatus?.scheduledProtectionEnabled && nativeStatus.exactAlarmEnabled === false && (
+                      <Text style={[styles.text10Muted, { color: theme.warning }]}>
+                        Exact alarms are unavailable; Android may delay schedule transitions.
+                      </Text>
+                    )}
+                    <Text style={[styles.text10Muted, { color: theme.textMuted }]}>
+                      Manual protection: {nativeStatus?.manualBlockingActive
+                        ? 'actively blocking'
+                        : nativeStatus?.manualProtectionEnabled
+                          ? 'configured; Android monitoring is unavailable'
+                          : 'off'}
+                    </Text>
+                    <Text style={[styles.text10Muted, { color: theme.textMuted }]}>
+                      Usage limits: {nativeStatus?.usageLimitBlockingActive
+                        ? 'currently blocking an app'
+                        : Object.keys(appLimits).length > 0
+                          ? 'configured; no limit is currently reached'
+                          : 'not configured'}
+                    </Text>
+                    <Text style={[styles.text10Muted, { color: theme.textMuted }]}>
+                      Focus Session: {hasActiveFocusSession ? nativeStatus?.activeSession?.status : 'inactive'}
+                    </Text>
+                    {!hasActiveFocusSession && !nativeStatus?.manualBlockingActive &&
+                    !nativeStatus?.scheduledBlockingActive && !nativeStatus?.usageLimitBlockingActive ? (
+                      <Text style={[styles.text10Bold, { color: theme.amber }]}>No blocking source is active.</Text>
+                    ) : null}
+                    {nativeStatus?.blockingActivityLaunchFailed ? (
+                      <Text style={[styles.text10Bold, { color: theme.rose }]}>
+                        Android could not open the blocking screen; enforcement may be limited by device settings.
+                      </Text>
+                    ) : null}
+                  </View>
                 </View>
                 <TouchableOpacity
                   testID="focus-lock-open-focus-centre"
                   accessibilityRole="button"
                   accessibilityLabel="Open Focus Centre"
-                  onPress={() => navigation.navigate('FocusCenter')}
+                  onPress={() => {
+                    if (typeof navigation?.navigate === 'function') navigation.navigate('FocusCenter');
+                  }}
                   style={[styles.indigoSmallBtn, { alignItems: 'center', paddingVertical: 13 }]}
                 >
                   <Text style={[styles.textXsBold, { color: '#FFFFFF' }]}>Open Focus Centre</Text>
                 </TouchableOpacity>
-                {Platform.OS === 'android' && (!nativeStatus?.accessibilityEnabled || !nativeStatus.serviceRunning) ? (
+                {Platform.OS === 'android' && nativeStatus && (!nativeStatus.accessibilityEnabled || !nativeStatus.serviceRunning) ? (
                   <TouchableOpacity accessibilityRole="button" onPress={() => setScreen('settings')}>
                     <Text style={[styles.text10Bold, { color: theme.amber }]}>Set up Android protection</Text>
                   </TouchableOpacity>
@@ -2769,204 +2396,6 @@ export default function FocusLockScreen() {
           </View>
         );
 
-      case 'active_session': {
-        const isBreak = sessionState === 'break_active';
-        const isStrict = strictLevel >= 2;
-        const expectedEnd = sessionStartTime
-          ? new Date(sessionStartTime.getTime() + totalSessionSecs * 1000)
-          : new Date(screenNowMs + remainingSecs * 1000);
-
-        return (
-          <View style={styles.flex1}>
-            {renderSubHeader(
-              isBreak ? 'Smart Break Active' : 'Focus Lock Active',
-              `${activeMode.name} • Strictness Level ${strictLevel}`
-            )}
-            <ScrollView contentContainerStyle={[styles.scrollBody, { gap: 18 }]}>
-              <View style={{ alignItems: 'center' }}>
-                <View
-                  style={[
-                    styles.statusPill,
-                    {
-                      backgroundColor: isBreak ? theme.tealSoft : strictLevel === 3 ? theme.roseSoft : theme.emeraldSoft,
-                      borderColor: isBreak ? 'rgba(20,184,166,0.28)' : strictLevel === 3 ? 'rgba(244,63,94,0.3)' : 'rgba(16,185,129,0.28)',
-                    },
-                  ]}
-                >
-                  <Text
-                    style={[
-                      styles.text11Bold,
-                      { color: isBreak ? theme.teal : strictLevel === 3 ? theme.rose : theme.emerald },
-                    ]}
-                  >
-                    {isBreak
-                      ? 'Auto-resumes focus when timer ends'
-                      : strictLevel === 3
-                      ? 'Extreme Commitment Locked'
-                      : 'Distraction Shield Engaged'}
-                  </Text>
-                </View>
-              </View>
-
-              <CircularFocusTimer
-                totalSeconds={isBreak ? (breakConfig.breakDuration || 5) * 60 : totalSessionSecs}
-                remainingSeconds={isBreak ? breakRemainingSecs : remainingSecs}
-                label={isBreak ? 'BREAK REMAINING' : 'FOCUS REMAINING'}
-                sublabel={isBreak ? 'Step away from feeds' : `${selectedAppIds.length} apps shielded`}
-                tone={isBreak ? 'teal' : strictLevel === 3 ? 'rose' : 'indigo'}
-                theme={theme}
-              />
-
-              <View style={styles.controlsGrid}>
-                <View style={[styles.metaTile, { backgroundColor: theme.cardBg, borderColor: theme.border }]}>
-                  <Text style={[styles.text10Muted, { color: theme.textMuted }]}>Started At</Text>
-                  <Text style={[styles.textXsBold, { color: theme.textPrimary, marginTop: 2 }]}>
-                    {sessionStartTime ? formatClockTime(sessionStartTime) : formatClockTime(new Date())}
-                  </Text>
-                </View>
-                <View style={[styles.metaTile, { backgroundColor: theme.cardBg, borderColor: theme.border }]}>
-                  <Text style={[styles.text10Muted, { color: theme.textMuted }]}>Expected End</Text>
-                  <Text style={[styles.textXsBold, { color: theme.textPrimary, marginTop: 2 }]}>
-                    {formatClockTime(expectedEnd)}
-                  </Text>
-                </View>
-                <View style={[styles.metaTile, { backgroundColor: theme.cardBg, borderColor: theme.border }]}>
-                  <Text style={[styles.text10Muted, { color: theme.textMuted }]}>Active Profile</Text>
-                  <Text numberOfLines={1} style={[styles.textXsBold, { color: theme.textPrimary, marginTop: 2 }]}>
-                    {presetLists.find((p) => p.id === activeProfileId)?.name || 'Custom'}
-                  </Text>
-                </View>
-                <View style={[styles.metaTile, { backgroundColor: theme.cardBg, borderColor: theme.border }]}>
-                  <Text style={[styles.text10Muted, { color: theme.textMuted }]}>Strictness</Text>
-                  <Text style={[styles.textXsBold, { color: theme.indigoLight, marginTop: 2 }]}>
-                    Level {strictLevel} ({strictLevel === 3 ? 'Extreme' : strictLevel === 2 ? 'Strong' : 'Normal'})
-                  </Text>
-                </View>
-              </View>
-
-              <View style={{ gap: 10 }}>
-                {isBreak ? (
-                  <TouchableOpacity
-                    onPress={() => {
-                      setSessionState(isStrict ? 'active_strict' : 'active_focus');
-                      setIsPaused(false);
-                      if (Platform.OS === 'android' && focusLockNative?.resumeBlockingSession && sessionId) {
-                        void focusLockNative.resumeBlockingSession(sessionId).then((resumed) => {
-                          sessionEndMs.current = resumed.endsAt;
-                          setRemainingSecs(Math.max(0, Math.ceil((resumed.endsAt - Date.now()) / 1000)));
-                        }).catch(() => undefined);
-                      } else if (remainingSecs > 0) {
-                        sessionEndMs.current = Date.now() + remainingSecs * 1000;
-                      }
-                      showToast('Returned to Focus Lock early!');
-                    }}
-                    style={styles.indigoFullBtn}
-                  >
-                    <Text style={[styles.textXsBold, { color: '#FFFFFF' }]}>End Break Early & Resume Focus</Text>
-                  </TouchableOpacity>
-                ) : (
-                  <>
-                    <View style={styles.grid2}>
-                      <TouchableOpacity
-                        onPress={() => {
-                          if (strictLevel === 3) {
-                            showToast('Pause disabled in Extreme Mode');
-                            return;
-                          }
-                          if (isPaused) {
-                            setIsPaused(false);
-                            if (Platform.OS === 'android' && focusLockNative?.resumeBlockingSession && sessionId) {
-                              void focusLockNative.resumeBlockingSession(sessionId).then((resumed) => {
-                                sessionEndMs.current = resumed.endsAt;
-                                setRemainingSecs(Math.max(0, Math.ceil((resumed.endsAt - Date.now()) / 1000)));
-                              }).catch(() => undefined);
-                            } else {
-                              sessionEndMs.current = Date.now() + remainingSecs * 1000;
-                            }
-                          } else {
-                            if (sessionEndMs.current) setRemainingSecs(Math.max(0, Math.ceil((sessionEndMs.current - Date.now()) / 1000)));
-                            sessionEndMs.current = null;
-                            setIsPaused(true);
-                            if (Platform.OS === 'android' && focusLockNative?.pauseBlockingSession && sessionId) {
-                              void focusLockNative.pauseBlockingSession(sessionId).catch(() => undefined);
-                            }
-                          }
-                        }}
-                        style={[
-                          styles.outlineActionBtn,
-                          {
-                            backgroundColor: theme.cardBg,
-                            borderColor: theme.border,
-                            opacity: strictLevel === 3 ? 0.4 : 1,
-                          },
-                        ]}
-                      >
-                        {isPaused ? <Play size={14} color={theme.textPrimary} /> : <Pause size={14} color={theme.textPrimary} />}
-                        <Text style={[styles.textXsBold, { color: theme.textPrimary }]}>{isPaused ? 'Resume' : 'Pause'}</Text>
-                      </TouchableOpacity>
-
-                      <TouchableOpacity
-                        onPress={handleStartBreak}
-                        style={[styles.outlineActionBtn, { backgroundColor: theme.tealSoft, borderColor: 'rgba(20,184,166,0.3)' }]}
-                      >
-                        <Coffee size={14} color={theme.teal} />
-                        <Text style={[styles.textXsBold, { color: theme.teal }]}>Take Break</Text>
-                      </TouchableOpacity>
-                    </View>
-
-                    <View style={styles.grid2}>
-                      {strictLevel === 1 ? (
-                        <>
-                          <TouchableOpacity
-                            onPress={() => {
-                              setSessionState('interrupted');
-                              if (focusLockNative && sessionId) void focusLockNative.stopBlockingSession(sessionId, true).catch(() => undefined);
-                              completeSession(Date.now(), 'interrupted');
-                              setScreen('home');
-                              showToast('Session ended early');
-                            }}
-                            style={[styles.outlineActionBtn, { backgroundColor: theme.surfaceElevated, borderColor: theme.border }]}
-                          >
-                            <Text style={[styles.textXsBold, { color: theme.textPrimary }]}>End Session</Text>
-                          </TouchableOpacity>
-
-                          <TouchableOpacity
-                            onPress={() => {
-                              if (!canCompleteSessionEarly(strictLevel, Date.now(), sessionEndMs.current)) {
-                                showToast('Complete Session is locked in Strict Mode');
-                                return;
-                              }
-                              setRemainingSecs(0);
-                              setSessionState('completed');
-                              if (focusLockNative && sessionId) void focusLockNative.stopBlockingSession(sessionId, false).catch(() => undefined);
-                              completeSession(Date.now(), 'completed');
-                              setShowCompletionModal(true);
-                            }}
-                            style={[styles.outlineActionBtn, { backgroundColor: '#059669', borderColor: '#059669' }]}
-                          >
-                            <Text style={[styles.textXsBold, { color: '#FFFFFF' }]}>Complete Session</Text>
-                          </TouchableOpacity>
-                        </>
-                      ) : (
-                        <TouchableOpacity
-                          onPress={() => {
-                            setSessionState('emergency_requested');
-                            setShowEmergencyModal(true);
-                          }}
-                          style={[styles.outlineActionBtn, { backgroundColor: theme.roseSoft, borderColor: 'rgba(244,63,94,0.3)' }]}
-                        >
-                          <Text style={[styles.textXsBold, { color: theme.rose }]}>Emergency Access</Text>
-                        </TouchableOpacity>
-                      )}
-                    </View>
-                  </>
-                )}
-              </View>
-            </ScrollView>
-          </View>
-        );
-      }
-
       case 'modes':
         return (
           <View style={styles.flex1}>
@@ -2978,12 +2407,11 @@ export default function FocusLockScreen() {
                   mode={m}
                   selected={selectedModeId === m.id}
                   onSelect={(modeObj) => {
-                    const isSessionRunning = ['active_focus', 'active_strict', 'scheduled_lock', 'break_active'].includes(sessionState);
                     if (modeObj.supported === false) {
                       showToast(modeObj.unsupportedReason ?? `${modeObj.name} is not supported in this build`);
                       return;
                     }
-                    if (isSessionRunning && strictLevel >= 2) {
+                    if (hasActiveFocusSession && strictLevel >= 2) {
                       showToast('Cannot switch blocking mode during an active Strict session');
                       return;
                     }
@@ -2994,7 +2422,6 @@ export default function FocusLockScreen() {
                     } else if (modeObj.id === 'pomodoro') {
                       setAppStrategy('block');
                       setStrictLevel(modeObj.strictDefault);
-                      setBreakConfig((prev) => ({ ...prev, noBreakMode: false, autoResume: true }));
                     } else if (modeObj.id === 'deep') {
                       setAppStrategy('block');
                       if (strictLevel !== 3) setPendingExtremeConfirm(true);
@@ -3004,10 +2431,12 @@ export default function FocusLockScreen() {
                     } else if (modeObj.id === 'scheduled') {
                       setAppStrategy('block');
                       setStrictLevel(modeObj.strictDefault);
-                      showToast(`Next Study Planner session: ${nextScheduleText}`);
+                      setScheduledProtectionEnabled(true);
+                      showToast(`Scheduled protection enabled. Next Planner window: ${nextScheduleText}`);
                       return;
                     } else if (modeObj.id === 'emergency') {
-                      void handleStartFocus(45, 2);
+                      showToast('Emergency Access is available during a Focus Centre session');
+                      navigation.navigate('FocusCenter');
                       return;
                     } else {
                       setAppStrategy('block');
@@ -3170,9 +2599,8 @@ export default function FocusLockScreen() {
                     <PillToggle
                       value={opt.key === 'pinProtection' ? strictConfig.pinProtection && hasConfiguredPin : strictConfig[opt.key]}
                       onToggle={() => {
-                        const isSessionRunning = ['active_focus', 'active_strict', 'scheduled_lock'].includes(sessionState);
                         if (opt.key === 'pinProtection') {
-                          if (isSessionRunning && strictLevel >= 2) {
+                          if (hasActiveFocusSession && strictLevel >= 2) {
                             showToast('Cannot modify Exit PIN during an active Strict session');
                             return;
                           }
@@ -3196,7 +2624,7 @@ export default function FocusLockScreen() {
                   <View style={styles.rowGap8}>
                     <TouchableOpacity
                       onPress={() => {
-                        if (['active_focus', 'active_strict', 'scheduled_lock'].includes(sessionState) && strictLevel >= 2) {
+                        if (hasActiveFocusSession && strictLevel >= 2) {
                           showToast('Cannot change Exit PIN during an active Strict session');
                           return;
                         }
@@ -3211,7 +2639,7 @@ export default function FocusLockScreen() {
                     </TouchableOpacity>
                     <TouchableOpacity
                       onPress={() => {
-                        if (['active_focus', 'active_strict', 'scheduled_lock'].includes(sessionState) && strictLevel >= 2) {
+                        if (hasActiveFocusSession && strictLevel >= 2) {
                           showToast('Cannot remove Exit PIN during an active Strict session');
                           return;
                         }
@@ -3755,19 +3183,6 @@ export default function FocusLockScreen() {
             showToast('Emergency Access requires native Android Focus Lock.');
           }
           setEmergencyPackageId(null);
-        }}
-        theme={theme}
-      />
-
-      <SessionCompletionModal
-        open={showCompletionModal}
-        durationMins={computedDurationMins}
-        pointsEarned={45}
-        earnedScreenMins={Math.max(5, Math.round((computedDurationMins / earnRatioStudy) * earnRatioReward))}
-        onClose={() => {
-          setShowCompletionModal(false);
-          setSessionState('ready');
-          setScreen('home');
         }}
         theme={theme}
       />

@@ -300,10 +300,11 @@ export function FocusSessionSetupModal({
       setFocusLockApps(selectedAppIds.length);
       setFocusLockReady(Boolean(status?.accessibilityEnabled && status?.serviceRunning));
       if (value.focusLock === undefined) {
-        update({
+        onChange({
+          ...value,
           focusLock: {
             enabled: false,
-            profileId: snapshot?.selectedModeId,
+            profileId: snapshot?.activeProfileId || snapshot?.selectedModeId,
             selectedAppIds,
             strategy: snapshot?.appStrategy ?? 'block',
             strictLevel: snapshot?.strictLevel ?? 1,
@@ -707,6 +708,18 @@ export function FocusSessionSetupModal({
                               ? `${focusLockApps} selected app${focusLockApps === 1 ? '' : 's'} · service ready`
                               : 'Android service needs setup before protected focus can start.'}
                       </Txt>
+                      {value.focusLock?.enabled ? (
+                        <Pressable
+                          accessibilityRole="button"
+                          accessibilityLabel="Cycle Focus Lock strict level"
+                          onPress={() => update({ focusLock: { ...value.focusLock!, strictLevel: ((value.focusLock?.strictLevel ?? 1) % 3) + 1 } })}
+                          style={{ alignSelf: 'flex-start', marginTop: 2 }}
+                        >
+                          <Txt color={colors.blue} size={11} weight="800">
+                            {value.focusLock.profileId || 'Quick profile'} · Strict level {value.focusLock.strictLevel ?? 1}
+                          </Txt>
+                        </Pressable>
+                      ) : null}
                     </View>
                     <Pressable
                       accessibilityRole="switch"

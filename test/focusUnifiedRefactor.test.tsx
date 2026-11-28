@@ -149,6 +149,41 @@ const { retryPendingStudyMemberActivities, syncStudyMemberActivityWithRetry } = 
 const safeMetrics = { frame: { x: 0, y: 0, width: 390, height: 844 }, insets: { top: 24, right: 0, bottom: 20, left: 0 } };
 
 describe('Part 1: Inline Custom Duration Input', () => {
+  it('exposes and cycles the selected Focus Lock profile and strictness in setup', () => {
+    const setup = {
+      mode: 'timer' as const,
+      durationMinutes: 25,
+      selection: null as 'schedule' | 'manual' | null,
+      tag: '',
+      task: null as any,
+      focusLock: {
+        enabled: true,
+        profileId: 'exam-shield',
+        selectedAppIds: ['com.instagram.android'],
+        strategy: 'block' as const,
+        strictLevel: 2,
+      },
+    };
+    const onChange = jest.fn();
+    const view = render(
+      <SafeAreaProvider initialMetrics={safeMetrics}>
+        <FocusSessionSetupModal
+          visible
+          value={setup}
+          onChange={onChange}
+          onClose={jest.fn()}
+          onContinue={jest.fn()}
+        />
+      </SafeAreaProvider>,
+    );
+
+    expect(view.getByText('exam-shield · Strict level 2')).toBeTruthy();
+    fireEvent.press(view.getByRole('button', { name: 'Cycle Focus Lock strict level' }));
+    expect(onChange).toHaveBeenCalledWith(expect.objectContaining({
+      focusLock: expect.objectContaining({ profileId: 'exam-shield', strictLevel: 3 }),
+    }));
+  });
+
   it('transforms the 4th box into an inline numeric input with no separate Custom Duration section', () => {
     function Harness({ onContinue }: { onContinue: jest.Mock }) {
       const [setup, setSetup] = React.useState({
@@ -422,6 +457,8 @@ describe('Part 4 & 5: Unified ActiveSessionBar & Group Hall Exit', () => {
     fireEvent.press(view.getByTestId('start-focus'));
     const sessionId = view.getByTestId('active-session-id').props.children;
     expect(sessionId).not.toBe('none');
+    fireEvent.press(view.getByTestId('start-focus'));
+    expect(view.getByTestId('active-session-id').props.children).toBe(sessionId);
 
     // Case A without Hall: FocusCenter has no redundant bar
     expect(view.queryByTestId('active-session-bar')).toBeNull();

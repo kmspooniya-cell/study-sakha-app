@@ -15,6 +15,7 @@ const KOTLIN_FILES = [
   'FocusLockAlarm.kt',
   'FocusLockBootReceiver.kt',
   'FocusLockSessionTiming.kt',
+  'FocusLockProtectionSources.kt',
   'FocusLockUsageLimits.kt',
   'FocusLockPackage.kt',
 ];

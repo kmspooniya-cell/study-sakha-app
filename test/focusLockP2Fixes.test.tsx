@@ -209,7 +209,7 @@ describe('Focus Lock P2 Feature Completion', () => {
 
     fireEvent.press(view.getByText('Blocking Modes'));
     fireEvent.press(view.getByText('Custom Blocking'));
-    expect(view.getByText('Usage quotas & launch-limit rules are not supported in this build.')).toBeTruthy();
+    expect(view.getByText('Advanced launch rules are not supported in this build.')).toBeTruthy();
 
     fireEvent.press(view.getByText('Deep Focus'));
     expect(view.getByText('Activate Extreme Mode?')).toBeTruthy();

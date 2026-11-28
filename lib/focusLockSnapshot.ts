@@ -9,6 +9,7 @@ export type FocusLockSnapshot = {
   totalSessionSecs?: number;
   selectedAppIds?: string[];
   appStrategy?: 'block' | 'allow';
+  activeProfileId?: string;
   selectedModeId?: string;
   strictLevel?: number;
   blockedAttemptsToday?: number;
@@ -29,6 +30,7 @@ export async function readFocusLockSnapshot(userId?: string | null): Promise<Foc
       totalSessionSecs: typeof record.totalSessionSecs === 'number' && Number.isFinite(record.totalSessionSecs) ? record.totalSessionSecs : undefined,
       selectedAppIds: Array.isArray(record.selectedAppIds) ? record.selectedAppIds.filter((id): id is string => typeof id === 'string') : undefined,
       appStrategy: record.appStrategy === 'allow' || record.appStrategy === 'block' ? record.appStrategy : undefined,
+      activeProfileId: typeof record.activeProfileId === 'string' ? record.activeProfileId : undefined,
       selectedModeId: typeof record.selectedModeId === 'string' ? record.selectedModeId : undefined,
       strictLevel: typeof record.strictLevel === 'number' && Number.isFinite(record.strictLevel) ? record.strictLevel : undefined,
       blockedAttemptsToday: typeof record.blockedAttemptsToday === 'number' && Number.isFinite(record.blockedAttemptsToday) ? record.blockedAttemptsToday : undefined,
