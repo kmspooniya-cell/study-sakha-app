@@ -1,6 +1,6 @@
 import React from 'react';
 import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
-import { Pressable, Text } from 'react-native';
+import { Pressable, StyleSheet, Text } from 'react-native';
 import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
@@ -325,6 +325,11 @@ describe('Smart Draggable Floating Focus Bubble', () => {
     expect(bubble.props.collapsable).toBe(false);
     expect(bubble.props.pointerEvents).toBe('auto');
     expect(bubble.parent?.props.collapsable).toBe(false);
+    expect(StyleSheet.flatten(bubble.parent?.props.style)).toMatchObject({
+      position: 'absolute',
+      top: 0,
+      left: 0,
+    });
     const flatStyle = Object.assign({}, ...(Array.isArray(bubble.props.style) ? bubble.props.style : [bubble.props.style]));
     expect(flatStyle.width).toBe(58);
     expect(flatStyle.height).toBe(58);

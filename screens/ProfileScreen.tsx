@@ -23,7 +23,6 @@ import { Shell, useLayout } from '../components/Shell';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   getExamCardWidth,
-  getKpiCardWidth,
   getProfileContentMaxWidth,
 } from '../lib/profileLayout';
 import { dayKey, getDisplayName, useStore } from '../lib/store';
@@ -285,9 +284,6 @@ export default function StudySakhaProfileScreen() {
   } = useWindowDimensions();
   const profileContentMaxWidth = getProfileContentMaxWidth(profileViewportWidth);
   const isCompactPhone = profileViewportWidth < 380;
-  // Statistics KPI grid: one full-width column on narrow phones, two balanced
-  // columns once the viewport fits two readable cards.
-  const kpiCardWidth = getKpiCardWidth(profileViewportWidth);
   const { isMobile } = useLayout();
   const insets = useSafeAreaInsets();
   // Switch Exam Focus sheet grid: two columns on narrow mobile screens, three
@@ -1311,114 +1307,120 @@ export default function StudySakhaProfileScreen() {
               </SSDSCard>
 
               {/* 2x2 Bento KPI Grid */}
-              <View style={styles.kpiGrid}>
-                <SSDSCard
-                  variant="outlined"
-                  style={[styles.kpiCard, { width: kpiCardWidth }]}
-                >
-                  <View style={styles.kpiTopRow}>
-                    <View
-                      style={[
-                        styles.bentoIconBoxNoMargin,
-                        { backgroundColor: tokens.colors.accentSoft },
-                      ]}
-                    >
-                      <SSDSIcon icon={Flame} size={18} color="accent" />
-                    </View>
-                    <SSDSBadge variant="premium" size="sm">
-                      Active
-                    </SSDSBadge>
+              <View testID="profile-stats-kpi-grid" style={styles.kpiGrid}>
+                <View testID="profile-stats-kpi-row-1" style={styles.kpiRow}>
+                  <View testID="profile-stats-kpi-card-streak" style={styles.kpiCardSlot}>
+                    <SSDSCard variant="outlined" style={styles.kpiCard}>
+                      <View style={styles.kpiTopRow}>
+                        <View
+                          style={[
+                            styles.bentoIconBoxNoMargin,
+                            { backgroundColor: tokens.colors.accentSoft },
+                          ]}
+                        >
+                          <SSDSIcon icon={Flame} size={18} color="accent" />
+                        </View>
+                        <SSDSBadge variant="premium" size="sm">
+                          Active
+                        </SSDSBadge>
+                      </View>
+                      <SSDSText variant="SectionTitle" style={styles.kpiValue}>
+                        {streak}{' '}
+                        <SSDSText variant="BodySecondary" color="textTertiary">
+                          days
+                        </SSDSText>
+                      </SSDSText>
+                      <SSDSText variant="Caption" color="textSecondary">
+                        Study streak
+                      </SSDSText>
+                    </SSDSCard>
                   </View>
-                  <SSDSText variant="SectionTitle" style={styles.kpiValue}>
-                    {streak}{' '}
-                    <SSDSText variant="BodySecondary" color="textTertiary">
-                      days
-                    </SSDSText>
-                  </SSDSText>
-                  <SSDSText variant="Caption" color="textSecondary">
-                    Study streak
-                  </SSDSText>
-                </SSDSCard>
 
-                <SSDSCard
-                  variant="outlined"
-                  style={[styles.kpiCard, { width: kpiCardWidth }]}
-                >
-                  <View style={styles.kpiTopRow}>
-                    <View
-                      style={[
-                        styles.bentoIconBoxNoMargin,
-                        { backgroundColor: tokens.colors.primaryLight },
-                      ]}
-                    >
-                      <SSDSIcon icon={Clock} size={18} color="primary" />
-                    </View>
-                    <SSDSBadge variant="primary" size="sm">
-                      All time
-                    </SSDSBadge>
+                  <View testID="profile-stats-kpi-card-study-time" style={styles.kpiCardSlot}>
+                    <SSDSCard variant="outlined" style={styles.kpiCard}>
+                      <View style={styles.kpiTopRow}>
+                        <View
+                          style={[
+                            styles.bentoIconBoxNoMargin,
+                            { backgroundColor: tokens.colors.primaryLight },
+                          ]}
+                        >
+                          <SSDSIcon icon={Clock} size={18} color="primary" />
+                        </View>
+                        <SSDSBadge variant="primary" size="sm">
+                          All time
+                        </SSDSBadge>
+                      </View>
+                      <SSDSText variant="SectionTitle" style={styles.kpiValue}>
+                        {totalStudyMins}{' '}
+                        <SSDSText variant="BodySecondary" color="textTertiary">
+                          min
+                        </SSDSText>
+                      </SSDSText>
+                      <SSDSText variant="Caption" color="textSecondary">
+                        Total study time
+                      </SSDSText>
+                    </SSDSCard>
                   </View>
-                  <SSDSText variant="SectionTitle" style={styles.kpiValue}>
-                    {totalStudyMins}{' '}
-                    <SSDSText variant="BodySecondary" color="textTertiary">
-                      min
-                    </SSDSText>
-                  </SSDSText>
-                  <SSDSText variant="Caption" color="textSecondary">
-                    Total study time
-                  </SSDSText>
-                </SSDSCard>
+                </View>
 
-                <SSDSCard
-                  variant="outlined"
-                  interactive
-                  onPress={() => nav.navigate('StudyPlanner')}
-                  accessibilityLabel="Tasks completed"
-                  style={[styles.kpiCard, { width: kpiCardWidth }]}
-                >
-                  <View style={styles.kpiTopRow}>
-                    <View
-                      style={[
-                        styles.bentoIconBoxNoMargin,
-                        { backgroundColor: tokens.colors.successBackground },
-                      ]}
+                <View testID="profile-stats-kpi-row-2" style={styles.kpiRow}>
+                  <View testID="profile-stats-kpi-card-tasks" style={styles.kpiCardSlot}>
+                    <SSDSCard
+                      variant="outlined"
+                      interactive
+                      onPress={() => nav.navigate('StudyPlanner')}
+                      accessibilityLabel="Tasks completed"
+                      style={styles.kpiCard}
                     >
-                      <SSDSIcon icon={CheckCircle2} size={18} color="success" />
-                    </View>
-                    <SSDSIcon icon={Plus} size={16} color="textTertiary" />
+                      <View style={styles.kpiTopRow}>
+                        <View
+                          style={[
+                            styles.bentoIconBoxNoMargin,
+                            { backgroundColor: tokens.colors.successBackground },
+                          ]}
+                        >
+                          <SSDSIcon icon={CheckCircle2} size={18} color="success" />
+                        </View>
+                        <SSDSIcon icon={Plus} size={16} color="textTertiary" />
+                      </View>
+                      <SSDSText variant="SectionTitle" style={styles.kpiValue}>
+                        {completedTasksCount}
+                      </SSDSText>
+                      <SSDSText variant="Caption" color="textSecondary">
+                        Tasks completed
+                      </SSDSText>
+                    </SSDSCard>
                   </View>
-                  <SSDSText variant="SectionTitle" style={styles.kpiValue}>
-                    {completedTasksCount}
-                  </SSDSText>
-                  <SSDSText variant="Caption" color="textSecondary">
-                    Tasks completed
-                  </SSDSText>
-                </SSDSCard>
 
-                <SSDSCard
-                  variant="outlined"
-                  interactive
-                  onPress={() => nav.navigate('Tests')}
-                  accessibilityLabel="Tests taken"
-                  style={[styles.kpiCard, { width: kpiCardWidth }]}
-                >
-                  <View style={styles.kpiTopRow}>
-                    <View
-                      style={[
-                        styles.bentoIconBoxNoMargin,
-                        { backgroundColor: tokens.colors.secondaryLight },
-                      ]}
+                  <View testID="profile-stats-kpi-card-tests" style={styles.kpiCardSlot}>
+                    <SSDSCard
+                      variant="outlined"
+                      interactive
+                      onPress={() => nav.navigate('Tests')}
+                      accessibilityLabel="Tests taken"
+                      style={styles.kpiCard}
                     >
-                      <SSDSIcon icon={ChartNoAxesCombined} size={18} color="secondary" />
-                    </View>
-                    <SSDSIcon icon={ArrowUpRight} size={16} color="textTertiary" />
+                      <View style={styles.kpiTopRow}>
+                        <View
+                          style={[
+                            styles.bentoIconBoxNoMargin,
+                            { backgroundColor: tokens.colors.secondaryLight },
+                          ]}
+                        >
+                          <SSDSIcon icon={ChartNoAxesCombined} size={18} color="secondary" />
+                        </View>
+                        <SSDSIcon icon={ArrowUpRight} size={16} color="textTertiary" />
+                      </View>
+                      <SSDSText variant="SectionTitle" style={styles.kpiValue}>
+                        {state.results.length}
+                      </SSDSText>
+                      <SSDSText variant="Caption" color="textSecondary">
+                        Tests taken
+                      </SSDSText>
+                    </SSDSCard>
                   </View>
-                  <SSDSText variant="SectionTitle" style={styles.kpiValue}>
-                    {state.results.length}
-                  </SSDSText>
-                  <SSDSText variant="Caption" color="textSecondary">
-                    Tests taken
-                  </SSDSText>
-                </SSDSCard>
+                </View>
               </View>
 
               {/* Full-Width Analytics CTA */}
@@ -1659,7 +1661,6 @@ export default function StudySakhaProfileScreen() {
                   <SSDSSwitch
                     checked={isDark}
                     onChange={handleToggleDarkMode}
-                    label="Dark Appearance"
                     style={styles.switchCompact}
                   />
                 </View>
@@ -2403,16 +2404,26 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   kpiGrid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
+    width: '100%',
+    minWidth: 0,
+    flexDirection: 'column',
     gap: 12,
   },
+  kpiRow: {
+    width: '100%',
+    minWidth: 0,
+    flexDirection: 'row',
+    gap: 12,
+  },
+  kpiCardSlot: {
+    flex: 1,
+    flexShrink: 1,
+    minWidth: 0,
+  },
   kpiCard: {
-    // Responsive width (flexBasis) is applied per-card from `kpiCardWidth`:
-    // '100%' single full-width column on narrow phones, '48%' two balanced
-    // columns once the viewport fits two readable cards.
-    flexShrink: 0,
-    minWidth: 220,
+    width: '100%',
+    flexShrink: 1,
+    minWidth: 0,
   },
   kpiTopRow: {
     flexDirection: 'row',

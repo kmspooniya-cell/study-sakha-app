@@ -12,6 +12,7 @@ export type StudyFriendRecord = {
   exam_id: string | null;
   avatar_path: string | null;
   streak: number | null;
+  allow_group_invites?: boolean;
 };
 
 export type StudyFriendRequestRecord = {
@@ -28,6 +29,7 @@ export type StudyFriendPrivacy = {
   show_online_status: boolean;
   allow_group_invites: boolean;
   discoverable_in_search: boolean;
+  share_wake_target: boolean;
 };
 
 export type StudyFriendsDashboard = {
@@ -91,9 +93,20 @@ export async function getStudyFriendsDashboard(): Promise<StudyFriendsDashboard>
       show_online_status: true,
       allow_group_invites: true,
       discoverable_in_search: true,
+      share_wake_target: false,
     },
     blocked_users: Array.isArray(payload.blocked_users) ? payload.blocked_users : [],
   };
+}
+
+export async function getStudyFriendRelationship(
+  userId: string,
+): Promise<StudyFriendRelationshipStatus> {
+  const dashboard = await getStudyFriendsDashboard();
+  if (dashboard.friends.some((friend) => friend.user_id === userId)) return 'accepted';
+  if (dashboard.incoming_requests.some((request) => request.user_id === userId)) return 'incoming_pending';
+  if (dashboard.outgoing_requests.some((request) => request.user_id === userId)) return 'outgoing_pending';
+  return 'none';
 }
 
 export async function searchStudyUsers(query: string): Promise<StudyUserSearchResult[]> {
@@ -162,9 +175,34 @@ export async function updateStudyFriendPrivacy(privacy: StudyFriendPrivacy) {
     show_online_status: privacy.show_online_status,
     allow_group_invites: privacy.allow_group_invites,
     discoverable_in_search: privacy.discoverable_in_search,
+    share_wake_target: privacy.share_wake_target,
   });
   if (error) throw unavailableFeatureError(error, 'Friend privacy');
   if (data !== true) throw new Error('Could not save privacy settings.');
+}
+
+export async function saveStudyWakeTarget(targetTime: string) {
+  assertSupabaseConfigured();
+  const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+  const { data, error } = await supabase.rpc('upsert_my_alarm_wake_target', {
+    target_time: targetTime,
+    timezone_name: timeZone,
+  });
+  if (error) throw unavailableFeatureError(error, 'Wake-up accountability');
+  if (data !== true) throw new Error('Could not save your wake-up target.');
+}
+
+export async function recordAlarmWakeStatus(
+  status: 'awake' | 'snoozing' | 'sleeping' | 'unknown',
+  streak: number,
+) {
+  assertSupabaseConfigured();
+  const { data, error } = await supabase.rpc('record_my_alarm_wake_status', {
+    wake_status: status,
+    streak_count: streak,
+  });
+  if (error) throw unavailableFeatureError(error, 'Wake-up status');
+  if (data !== true) throw new Error('Could not update your wake-up status.');
 }
 
 export async function getStudyDirectConversation(targetUserId: string): Promise<string> {

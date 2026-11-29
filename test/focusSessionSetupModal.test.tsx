@@ -11,6 +11,14 @@ jest.mock('../lib/store', () => ({
   useStore: () => ({ state: mockState }),
 }));
 
+jest.mock('../lib/focusLockSnapshot', () => ({
+  readFocusLockSnapshot: jest.fn(async () => null),
+}));
+
+jest.mock('../lib/focusLockNative', () => ({
+  focusLockNative: null,
+}));
+
 jest.mock('../lib/theme', () => ({
   useTheme: () => ({
     scheme: 'light',

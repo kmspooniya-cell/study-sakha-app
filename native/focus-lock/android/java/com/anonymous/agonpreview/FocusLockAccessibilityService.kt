@@ -20,10 +20,15 @@ class FocusLockAccessibilityService : AccessibilityService() {
   @Volatile private var currentForegroundPackage: String? = null
   @Volatile private var currentForegroundSinceElapsed = 0L
   @Volatile private var currentForegroundBaseUsedMs = 0L
+  @Volatile private var currentForegroundDateKey: String? = null
   @Volatile private var foregroundGeneration = 0L
   @Volatile private var pendingBlockingPackage: String? = null
   @Volatile private var visibleBlockingPackage: String? = null
   @Volatile private var failedPresentationPackage: String? = null
+  @Volatile var usageLimitBlockingActive: Boolean = false
+    private set
+  @Volatile var blockingActivityLaunchFailed: Boolean = false
+    private set
 
   @Volatile private var cachedRawSession: String? = null
   @Volatile private var cachedSession: JSONObject? = null
@@ -46,10 +51,15 @@ class FocusLockAccessibilityService : AccessibilityService() {
     evaluatePackage(pkg, isTimerTick = true, forceUsageRefresh = false)
   }
 
+  usageLimitBlockingActive = false
   private val prefsListener = SharedPreferences.OnSharedPreferenceChangeListener { prefs, key ->
     when (key) {
       FocusLockModule.SESSION_KEY -> reloadSessionCache(prefs.getString(FocusLockModule.SESSION_KEY, null))
-      FocusLockUsageLimits.LIMITS_KEY -> reloadLimitsCache(prefs.getString(FocusLockUsageLimits.LIMITS_KEY, null))
+      FocusLockUsageLimits.LIMITS_KEY,
+      FocusLockUsageLimits.LIMITS_BY_USER_KEY,
+      FocusLockProtectionSources.ACTIVE_USER_KEY -> reloadLimitsCache()
+      FocusLockProtectionSources.MANUAL_KEY,
+      FocusLockProtectionSources.SCHEDULES_KEY -> refreshLimitsAndRecheck()
     }
   }
 
@@ -65,13 +75,16 @@ class FocusLockAccessibilityService : AccessibilityService() {
   private fun syncCachesFromPrefs() {
     val prefs = getSharedPreferences(FocusLockModule.PREFS, MODE_PRIVATE)
     reloadSessionCache(prefs.getString(FocusLockModule.SESSION_KEY, null))
-    reloadLimitsCache(prefs.getString(FocusLockUsageLimits.LIMITS_KEY, null))
+    reloadLimitsCache()
   }
 
-  private fun reloadLimitsCache(raw: String?) {
-    if (raw == cachedRawLimits) return
-    cachedRawLimits = raw
-    cachedLimits = FocusLockUsageLimits.getAppLimits(this)
+  private fun reloadLimitsCache() {
+    val prefs = getSharedPreferences(FocusLockModule.PREFS, MODE_PRIVATE)
+    val userId = FocusLockProtectionSources.activeUserId(this)
+    val cacheKey = "$userId:${prefs.getString(FocusLockUsageLimits.LIMITS_BY_USER_KEY, null)}:${prefs.getString(FocusLockUsageLimits.LIMITS_KEY, null)}"
+    if (cacheKey == cachedRawLimits) return
+    cachedRawLimits = cacheKey
+    cachedLimits = FocusLockUsageLimits.getAppLimits(this, userId)
     Log.i(TAG, "Limits cache updated; configuredApps=${cachedLimits.size}")
   }
 
@@ -158,6 +171,7 @@ class FocusLockAccessibilityService : AccessibilityService() {
         lastBlockedPackage = null
         currentForegroundPackage = null
         currentForegroundBaseUsedMs = 0L
+        currentForegroundDateKey = null
         foregroundGeneration += 1
         mainHandler.removeCallbacks(limitCheckRunnable)
       }
@@ -181,8 +195,11 @@ class FocusLockAccessibilityService : AccessibilityService() {
       currentForegroundPackage = packageId
       currentForegroundSinceElapsed = SystemClock.elapsedRealtime()
       currentForegroundBaseUsedMs = FocusLockUsageLimits.getCachedPackageUsedMsToday(this, packageId)
+      currentForegroundDateKey = FocusLockUsageLimits.todayDateKey()
       foregroundGeneration += 1
       if (failedPresentationPackage != packageId) failedPresentationPackage = null
+      blockingActivityLaunchFailed = false
+      usageLimitBlockingActive = false
       mainHandler.removeCallbacks(limitCheckRunnable)
       lastBlockedPackage = null
       Log.d(TAG, "Foreground package changed; usageMs=$currentForegroundBaseUsedMs")
@@ -233,10 +250,19 @@ class FocusLockAccessibilityService : AccessibilityService() {
     mainHandler.removeCallbacks(limitCheckRunnable)
     syncCachesFromPrefs()
     val nowMs = System.currentTimeMillis()
+    val today = FocusLockUsageLimits.todayDateKey(nowMs)
+    if (currentForegroundPackage == packageId && currentForegroundDateKey != today) {
+      currentForegroundDateKey = today
+      currentForegroundSinceElapsed = SystemClock.elapsedRealtime()
+      currentForegroundBaseUsedMs = FocusLockUsageLimits.getCachedPackageUsedMsToday(this, packageId, nowMs)
+      refreshUsageInBackground(packageId, foregroundGeneration, isTimerTick = true)
+    }
+    usageLimitBlockingActive = false
     val underEmergencyPass = FocusLockUsageLimits.isPackageUnderEmergencyPass(this, packageId, nowMs)
+    val activeUserId = FocusLockProtectionSources.activeUserId(this)
 
     // Policy A: Active Focus Lock Study Session
-    val activeSession = cachedSession
+    val activeSession = cachedSession?.takeIf { it.optString("userId") == activeUserId }
     if (activeSession != null) {
       if (FocusLockSessionTiming.isExpired(this, activeSession)) {
         val rawSnapshot = cachedRawSession
@@ -273,9 +299,34 @@ class FocusLockAccessibilityService : AccessibilityService() {
       }
     }
 
-    // Policy B: Independent Per-App Daily Usage Limit
+    // Independent manual and scheduled sources combine with the session source.
+    if (!underEmergencyPass && FocusLockProtectionSources.isPackageBlockedByManual(this, packageId, activeUserId)) {
+      launchIntervention(
+        packageId = packageId,
+        reason = "manual",
+        limitMins = 0,
+        usedMs = FocusLockUsageLimits.getCachedPackageUsedMsToday(this, packageId, nowMs),
+        isTimerTick = isTimerTick,
+      )
+      return
+    }
+    if (!underEmergencyPass && FocusLockProtectionSources.isPackageBlockedBySchedule(this, packageId, activeUserId, nowMs)) {
+      launchIntervention(
+        packageId = packageId,
+        reason = "scheduled",
+        limitMins = 0,
+        usedMs = FocusLockUsageLimits.getCachedPackageUsedMsToday(this, packageId, nowMs),
+        isTimerTick = isTimerTick,
+      )
+      return
+    }
+
+    // Independent Per-App Daily Usage Limit
     val limitMins = cachedLimits[packageId] ?: 0
-    if (limitMins <= 0) return
+    if (limitMins <= 0) {
+      usageLimitBlockingActive = false
+      return
+    }
 
     val suspended = FocusLockUsageLimits.isReminderSuspended(this, packageId, nowMs)
     if (suspended || underEmergencyPass) {
@@ -304,6 +355,7 @@ class FocusLockAccessibilityService : AccessibilityService() {
     }
 
     if (limitExceeded) {
+      usageLimitBlockingActive = true
       Log.i(TAG, "Blocking decision: decision=BLOCK reason=usage_limit usedMs=$usedMs limitMs=$limitMs")
       launchIntervention(
         packageId = packageId,
@@ -348,6 +400,7 @@ class FocusLockAccessibilityService : AccessibilityService() {
       .putExtra("reason", reason)
       .putExtra("limitMins", limitMins)
       .putExtra("usedMs", usedMs)
+      .putExtra("usageDate", FocusLockUsageLimits.todayDateKey())
     pendingBlockingPackage = packageId
     requestBlockingActivity(intent, packageId, reason, attempt = 0)
   }
@@ -366,6 +419,7 @@ class FocusLockAccessibilityService : AccessibilityService() {
         Log.w(TAG, "BlockingActivity visibility was not acknowledged after retry.")
         pendingBlockingPackage = null
         failedPresentationPackage = packageId
+        blockingActivityLaunchFailed = true
         if (currentForegroundPackage == packageId) {
           Log.w(TAG, "Returning to Home because the blocking screen could not be presented.")
           performGlobalAction(GLOBAL_ACTION_HOME)
@@ -376,6 +430,7 @@ class FocusLockAccessibilityService : AccessibilityService() {
 
   fun acknowledgeBlockingActivityVisible(packageId: String) {
     visibleBlockingPackage = packageId
+    blockingActivityLaunchFailed = false
     if (pendingBlockingPackage == packageId) pendingBlockingPackage = null
   }
 

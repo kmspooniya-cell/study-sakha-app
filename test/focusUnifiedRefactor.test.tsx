@@ -6,6 +6,7 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { classifySyncError, clearSyncLogCooldowns } from '../lib/groupSyncErrors';
+import type { FocusSessionSetup } from '../components/FocusSessionSetupModal';
 
 jest.mock('react-native-reanimated', () => {
   const { View: RNView } = jest.requireActual<typeof import('react-native')>('react-native');
@@ -149,14 +150,52 @@ const { retryPendingStudyMemberActivities, syncStudyMemberActivityWithRetry } = 
 const safeMetrics = { frame: { x: 0, y: 0, width: 390, height: 844 }, insets: { top: 24, right: 0, bottom: 20, left: 0 } };
 
 describe('Part 1: Inline Custom Duration Input', () => {
+  it('keeps Focus Lock out of session setup and strips legacy session protection settings', () => {
+    const setup = {
+      mode: 'timer' as const,
+      durationMinutes: 25,
+      selection: null as 'schedule' | 'manual' | null,
+      tag: '',
+      task: null as any,
+      focusLock: {
+        enabled: true,
+        profileId: 'exam-shield',
+        selectedAppIds: ['com.instagram.android'],
+        strategy: 'block' as const,
+        strictLevel: 2,
+      },
+    };
+    const onChange = jest.fn();
+    const onContinue = jest.fn();
+    const view = render(
+      <SafeAreaProvider initialMetrics={safeMetrics}>
+        <FocusSessionSetupModal
+          visible
+          value={setup}
+          onChange={onChange}
+          onClose={jest.fn()}
+          onContinue={onContinue}
+        />
+      </SafeAreaProvider>,
+    );
+
+    expect(view.queryByText('Focus Lock')).toBeNull();
+    expect(view.queryByRole('button', { name: 'Cycle Focus Lock strict level' })).toBeNull();
+    expect(onChange).not.toHaveBeenCalled();
+
+    fireEvent.press(view.getByText('Continue to Full Focus'));
+    expect(onContinue).toHaveBeenCalledTimes(1);
+    expect(onContinue.mock.calls[0]?.[0]).not.toHaveProperty('focusLock');
+  });
+
   it('transforms the 4th box into an inline numeric input with no separate Custom Duration section', () => {
     function Harness({ onContinue }: { onContinue: jest.Mock }) {
-      const [setup, setSetup] = React.useState({
+      const [setup, setSetup] = React.useState<FocusSessionSetup>({
         mode: 'timer' as const,
         durationMinutes: 25,
         selection: null as 'schedule' | 'manual' | null,
         tag: '',
-        task: null as any,
+        task: null,
       });
       return (
         <SafeAreaProvider initialMetrics={safeMetrics}>
@@ -213,12 +252,12 @@ describe('Part 1: Inline Custom Duration Input', () => {
 
   it('auto-fills the 4th inline Custom box from Add from Schedule and supports manual override', () => {
     function Harness({ onContinue }: { onContinue: jest.Mock }) {
-      const [setup, setSetup] = React.useState({
+      const [setup, setSetup] = React.useState<FocusSessionSetup>({
         mode: 'timer' as const,
         durationMinutes: 25,
         selection: null as 'schedule' | 'manual' | null,
         tag: '',
-        task: null as any,
+        task: null,
       });
       return (
         <SafeAreaProvider initialMetrics={safeMetrics}>
@@ -422,6 +461,8 @@ describe('Part 4 & 5: Unified ActiveSessionBar & Group Hall Exit', () => {
     fireEvent.press(view.getByTestId('start-focus'));
     const sessionId = view.getByTestId('active-session-id').props.children;
     expect(sessionId).not.toBe('none');
+    fireEvent.press(view.getByTestId('start-focus'));
+    expect(view.getByTestId('active-session-id').props.children).toBe(sessionId);
 
     // Case A without Hall: FocusCenter has no redundant bar
     expect(view.queryByTestId('active-session-bar')).toBeNull();

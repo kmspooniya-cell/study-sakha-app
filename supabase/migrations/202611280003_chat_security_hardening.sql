@@ -1,27 +1,4 @@
--- Forward-only hardening for Study Friends, Direct Chat, and Premium Group Chat.
-
-alter table public.profiles
-  add column if not exists premium_expires_at timestamptz;
-
-create or replace function public.study_chat_entitled(user_id uuid default auth.uid())
-returns boolean
-language sql
-stable
-security definer
-set search_path = pg_catalog, public
-as $$
-  select exists (
-    select 1
-    from public.profiles p
-    where p.id = coalesce(user_id, auth.uid())
-      and p.status = 'active'
-      and p.plan in ('Pro', 'Elite')
-      and (p.premium_expires_at is null or p.premium_expires_at > now())
-  );
-$$;
-
-revoke all on function public.send_study_group_message(text, text, text, text, text, text, jsonb, jsonb, uuid) from public, anon;
-grant execute on function public.send_study_group_message(text, text, text, text, text, text, jsonb, jsonb, uuid) to authenticated;
+-- Forward-only hardening for authenticated Study Friends and chat.
 
 create or replace function public.update_study_group_message(
   message_id uuid,
@@ -39,9 +16,6 @@ declare
   member_role text;
 begin
   if caller_id is null then raise exception 'Authentication required'; end if;
-  if not public.study_chat_entitled(caller_id) then
-    raise exception 'Premium membership is required for Group Chat';
-  end if;
   if action_name not in ('edit', 'delete', 'pin', 'unpin') then
     raise exception 'Invalid message action';
   end if;
@@ -93,7 +67,7 @@ drop policy if exists study_group_message_reactions_member_read on public.study_
 create policy study_group_message_reactions_member_read on public.study_group_message_reactions
   for select to authenticated
   using (
-    public.study_chat_entitled(auth.uid())
+    auth.uid() is not null
     and exists (
       select 1
       from public.study_group_messages m
@@ -118,9 +92,6 @@ declare
   cleaned text := btrim(coalesce(emoji, ''));
 begin
   if caller_id is null then raise exception 'Authentication required'; end if;
-  if not public.study_chat_entitled(caller_id) then
-    raise exception 'Premium membership is required for Group Chat';
-  end if;
   if char_length(cleaned) not between 1 and 16 then raise exception 'Invalid reaction'; end if;
 
   select * into message_rec
@@ -249,35 +220,56 @@ begin
   end if;
 end $$;
 
-revoke all on function public.study_chat_entitled(uuid) from public, anon, authenticated;
-
 -- Sensitive relationship helpers are private implementation details.
 revoke all on function public.is_study_friend(uuid, uuid) from public, anon, authenticated;
 revoke all on function public.is_study_blocked(uuid, uuid) from public, anon, authenticated;
 
--- Direct conversations require entitlement, friendship, and no block relationship.
+create or replace function public.study_direct_pair_authorized(user_a uuid, user_b uuid)
+returns boolean
+language sql
+stable
+security definer
+set search_path = pg_catalog, public
+as $$
+  select auth.uid() is not null
+    and (user_a = auth.uid() or user_b = auth.uid())
+    and exists (
+      select 1
+      from public.study_friendships f
+      where f.status = 'accepted'
+        and (
+          (f.requester_id = user_a and f.addressee_id = user_b)
+          or (f.requester_id = user_b and f.addressee_id = user_a)
+        )
+    )
+    and not exists (
+      select 1
+      from public.study_user_blocks b
+      where (b.blocker_id = user_a and b.blocked_id = user_b)
+         or (b.blocker_id = user_b and b.blocked_id = user_a)
+    );
+$$;
+revoke all on function public.study_direct_pair_authorized(uuid, uuid) from public, anon;
+grant execute on function public.study_direct_pair_authorized(uuid, uuid) to authenticated;
+
+-- Direct conversations require authentication, friendship, and no block relationship.
 drop policy if exists study_direct_conversations_participant on public.study_direct_conversations;
 create policy study_direct_conversations_participant on public.study_direct_conversations
   for select to authenticated
   using (
-    public.study_chat_entitled(auth.uid())
-    and (participant_a = auth.uid() or participant_b = auth.uid())
-    and public.is_study_friend(participant_a, participant_b)
-    and not public.is_study_blocked(participant_a, participant_b)
+    public.study_direct_pair_authorized(participant_a, participant_b)
   );
 
 drop policy if exists study_direct_messages_participant on public.study_direct_messages;
 create policy study_direct_messages_participant on public.study_direct_messages
   for select to authenticated
   using (
-    public.study_chat_entitled(auth.uid())
+    auth.uid() is not null
     and exists (
       select 1
       from public.study_direct_conversations c
       where c.id = conversation_id
-        and (c.participant_a = auth.uid() or c.participant_b = auth.uid())
-        and public.is_study_friend(c.participant_a, c.participant_b)
-        and not public.is_study_blocked(c.participant_a, c.participant_b)
+        and public.study_direct_pair_authorized(c.participant_a, c.participant_b)
     )
   );
 
@@ -296,21 +288,15 @@ set search_path = pg_catalog, public
 as $$
 declare
   caller_id uuid := auth.uid();
-  participant_a uuid;
-  participant_b uuid;
-  conversation_id uuid;
+  v_participant_a uuid;
+  v_participant_b uuid;
+  v_conversation_id uuid;
 begin
   if caller_id is null then
     raise exception 'Authentication required';
   end if;
   if target_user_id is null or target_user_id = caller_id then
     raise exception 'Invalid conversation';
-  end if;
-  if not public.study_chat_entitled(caller_id) then
-    raise exception 'Premium membership is required for Direct Chat';
-  end if;
-  if not public.study_chat_entitled(target_user_id) then
-    raise exception 'Direct Chat is available only while the other user has Premium';
   end if;
   if not public.is_study_friend(caller_id, target_user_id) then
     raise exception 'Direct chat is available only for accepted friends';
@@ -320,26 +306,26 @@ begin
   end if;
 
   if caller_id < target_user_id then
-    participant_a := caller_id;
-    participant_b := target_user_id;
+    v_participant_a := caller_id;
+    v_participant_b := target_user_id;
   else
-    participant_a := target_user_id;
-    participant_b := caller_id;
+    v_participant_a := target_user_id;
+    v_participant_b := caller_id;
   end if;
 
   insert into public.study_direct_conversations (participant_a, participant_b)
-  values (participant_a, participant_b)
+  values (v_participant_a, v_participant_b)
   on conflict (participant_a, participant_b) do nothing;
 
-  select c.id into conversation_id
-  from public.study_direct_conversations c
-  where c.participant_a = participant_a
-    and c.participant_b = participant_b;
+  select conversation.id into v_conversation_id
+  from public.study_direct_conversations as conversation
+  where conversation.participant_a = v_participant_a
+    and conversation.participant_b = v_participant_b;
 
-  if conversation_id is null then
+  if v_conversation_id is null then
     raise exception 'Could not open direct conversation';
   end if;
-  return conversation_id;
+  return v_conversation_id;
 end;
 $$;
 
@@ -366,9 +352,6 @@ declare
 begin
   if caller_id is null then
     raise exception 'Authentication required';
-  end if;
-  if not public.study_chat_entitled(caller_id) then
-    raise exception 'Premium membership is required for Direct Chat';
   end if;
   if char_length(cleaned) not between 1 and 2000 then
     raise exception 'Message must contain between 1 and 2000 characters';
@@ -435,9 +418,6 @@ begin
   if caller_id is null then
     raise exception 'Authentication required';
   end if;
-  if not public.study_chat_entitled(caller_id) then
-    raise exception 'Premium membership is required for Direct Chat';
-  end if;
   if action_name not in ('edit', 'delete', 'pin', 'unpin') then
     raise exception 'Invalid message action';
   end if;
@@ -491,15 +471,13 @@ drop policy if exists study_direct_message_reactions_participant_read on public.
 create policy study_direct_message_reactions_participant_read on public.study_direct_message_reactions
   for select to authenticated
   using (
-    public.study_chat_entitled(auth.uid())
+    auth.uid() is not null
     and exists (
       select 1
       from public.study_direct_messages dm
       join public.study_direct_conversations c on c.id = dm.conversation_id
       where dm.id = message_id
-        and (c.participant_a = auth.uid() or c.participant_b = auth.uid())
-        and public.is_study_friend(c.participant_a, c.participant_b)
-        and not public.is_study_blocked(c.participant_a, c.participant_b)
+        and public.study_direct_pair_authorized(c.participant_a, c.participant_b)
     )
   );
 
@@ -521,9 +499,6 @@ declare
   cleaned text := btrim(coalesce(emoji, ''));
 begin
   if caller_id is null then raise exception 'Authentication required'; end if;
-  if not public.study_chat_entitled(caller_id) then
-    raise exception 'Premium membership is required for Direct Chat';
-  end if;
   if char_length(cleaned) not between 1 and 16 then
     raise exception 'Invalid reaction';
   end if;
@@ -639,12 +614,12 @@ $$;
 revoke all on function public.respond_study_friend_request(uuid, text) from public, anon;
 grant execute on function public.respond_study_friend_request(uuid, text) to authenticated;
 
--- Premium Group Chat reads and writes.
+-- Group Chat reads and writes require authenticated group membership.
 drop policy if exists study_group_messages_member_read on public.study_group_messages;
 create policy study_group_messages_member_read on public.study_group_messages
   for select to authenticated
   using (
-    public.study_chat_entitled(auth.uid())
+    auth.uid() is not null
     and public.is_study_group_member(group_id)
   );
 
@@ -672,12 +647,12 @@ declare
   caller_id uuid := auth.uid();
   cleaned text := btrim(coalesce(message, ''));
   member_role text;
+  trusted_name text;
+  trusted_initials text;
   message_id uuid;
+  second_word text;
 begin
   if caller_id is null then raise exception 'Authentication required'; end if;
-  if not public.study_chat_entitled(caller_id) then
-    raise exception 'Premium membership is required for Group Chat';
-  end if;
   if not public.is_study_group_member(group_id) then
     raise exception 'Only group members can send messages';
   end if;
@@ -692,7 +667,7 @@ begin
     and membership.status = 'active';
 
   if channel_id = 'announcements'
-     and member_role not in ('Owner', 'Admin', 'Moderator', 'Mentor') then
+     and (member_role is null or member_role not in ('Owner', 'Admin', 'Moderator', 'Mentor')) then
     raise exception 'Only group administrators and mentors can post announcements';
   end if;
 
@@ -707,6 +682,18 @@ begin
     raise exception 'Reply target not found';
   end if;
 
+  select coalesce(nullif(btrim(p.display_name), ''), 'Study Sakha learner')
+  into trusted_name
+  from public.profiles p
+  where p.id = caller_id;
+
+  trusted_name := coalesce(trusted_name, 'Study Sakha learner');
+  trusted_initials := upper(substr(trusted_name, 1, 1));
+  second_word := split_part(btrim(trusted_name), ' ', 2);
+  if second_word <> '' then
+    trusted_initials := trusted_initials || upper(substr(second_word, 1, 1));
+  end if;
+
   insert into public.study_group_messages (
     group_id, channel_id, user_id, sender_name, sender_initials, sender_role,
     message, attachment, poll, reply_to_id
@@ -715,9 +702,9 @@ begin
     send_study_group_message.group_id,
     coalesce(channel_id, 'general-chat'),
     caller_id,
-    coalesce(nullif(btrim(sender_name), ''), 'Study Sakha learner'),
-    coalesce(nullif(btrim(sender_initials), ''), 'SS'),
-    coalesce(sender_role, 'Member'),
+    trusted_name,
+    trusted_initials,
+    coalesce(member_role, 'Member'),
     cleaned,
     attachment,
     poll,
@@ -727,3 +714,8 @@ begin
   return message_id;
 end;
 $$;
+
+revoke all on function public.send_study_group_message(text, text, text, text, text, text, jsonb, jsonb, uuid)
+  from public, anon;
+grant execute on function public.send_study_group_message(text, text, text, text, text, text, jsonb, jsonb, uuid)
+  to authenticated;

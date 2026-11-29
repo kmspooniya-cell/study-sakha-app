@@ -9,14 +9,11 @@
  *   node inject-brand-context.cjs [path-to-guidelines]
  *   node inject-brand-context.cjs --json [path-to-guidelines]
  *
- * Default path: docs/brand-guidelines.md
+ * The guidelines path must be supplied as an argument.
  */
 
 const fs = require("fs");
 const path = require("path");
-
-// Default brand guidelines path
-const DEFAULT_GUIDELINES_PATH = "docs/brand-guidelines.md";
 
 /**
  * Extract hex colors from text
@@ -310,7 +307,11 @@ Maintain consistent voice, colors, and messaging.
 function main() {
   const args = process.argv.slice(2);
   const jsonOutput = args.includes("--json");
-  const guidelinesPath = args.find((a) => !a.startsWith("--")) || DEFAULT_GUIDELINES_PATH;
+  const guidelinesPath = args.find((a) => !a.startsWith("--"));
+  if (!guidelinesPath) {
+    console.error("Specify a brand guidelines path.");
+    process.exit(1);
+  }
 
   // Resolve path
   const resolvedPath = path.isAbsolute(guidelinesPath)
@@ -320,7 +321,7 @@ function main() {
   // Check if file exists
   if (!fs.existsSync(resolvedPath)) {
     console.error(`Error: Brand guidelines not found at ${resolvedPath}`);
-    console.error(`Create brand guidelines at ${DEFAULT_GUIDELINES_PATH} or specify a path.`);
+    console.error(`Brand guidelines not found: ${resolvedPath}`);
     process.exit(1);
   }
 

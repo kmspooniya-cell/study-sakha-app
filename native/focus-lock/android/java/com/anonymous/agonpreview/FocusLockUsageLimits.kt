@@ -20,6 +20,7 @@ import java.util.Locale
  */
 object FocusLockUsageLimits {
   const val LIMITS_KEY = "app_usage_limits"
+  const val LIMITS_BY_USER_KEY = "app_usage_limits_by_user"
   const val SUSPENSIONS_KEY = "app_reminder_suspensions"
   const val USAGE_CACHE_KEY = "daily_usage_cache"
   const val USAGE_DATE_KEY = "daily_usage_date"
@@ -216,31 +217,63 @@ object FocusLockUsageLimits {
     return all[packageId] ?: 0L
   }
 
-  fun getAppLimits(context: Context): Map<String, Int> {
+  fun getAppLimits(
+    context: Context,
+    userId: String? = FocusLockProtectionSources.activeUserId(context),
+  ): Map<String, Int> {
     val prefs = context.getSharedPreferences(FocusLockModule.PREFS, Context.MODE_PRIVATE)
+    val scopedRaw = prefs.getString(LIMITS_BY_USER_KEY, null)
+    if (!userId.isNullOrBlank() && !scopedRaw.isNullOrBlank()) {
+      val scoped = runCatching { JSONObject(scopedRaw) }.getOrElse { JSONObject() }
+      val accountLimits = scoped.optJSONObject(userId)
+      if (accountLimits != null) return parseLimits(accountLimits)
+      if (scoped.length() > 0) return emptyMap()
+    }
+
     val raw = prefs.getString(LIMITS_KEY, null) ?: return emptyMap()
-    val result = mutableMapOf<String, Int>()
-    runCatching {
-      val obj = JSONObject(raw)
-      obj.keys().forEach { pkg ->
-        val mins = obj.optInt(pkg, 0)
-        if (mins > 0) result[pkg] = mins
+    val legacy = runCatching { JSONObject(raw) }.getOrElse { JSONObject() }
+    val parsed = parseLimits(legacy)
+    if (!userId.isNullOrBlank()) {
+      val scoped = if (scopedRaw.isNullOrBlank()) JSONObject() else runCatching { JSONObject(scopedRaw) }.getOrElse { JSONObject() }
+      if (scoped.length() == 0) {
+        scoped.put(userId, legacy)
+        prefs.edit().putString(LIMITS_BY_USER_KEY, scoped.toString()).remove(LIMITS_KEY).commit()
       }
+    }
+    return parsed
+  }
+
+  private fun parseLimits(obj: JSONObject): Map<String, Int> {
+    val result = mutableMapOf<String, Int>()
+    obj.keys().forEach { pkg ->
+      val mins = obj.optInt(pkg, 0)
+      if (mins > 0) result[pkg] = mins
     }
     return result
   }
 
-  fun setAppLimits(context: Context, limits: Map<String, Int>) {
+  fun setAppLimits(context: Context, limits: Map<String, Int>, userId: String? = null) {
     val prefs = context.getSharedPreferences(FocusLockModule.PREFS, Context.MODE_PRIVATE)
     val json = JSONObject()
     limits.forEach { (pkg, mins) ->
       if (pkg.isNotBlank() && mins > 0) json.put(pkg, mins)
     }
-    prefs.edit().putString(LIMITS_KEY, json.toString()).commit()
+    if (userId.isNullOrBlank()) {
+      prefs.edit().putString(LIMITS_KEY, json.toString()).commit()
+      return
+    }
+    val root = prefs.getString(LIMITS_BY_USER_KEY, null)
+      ?.let { runCatching { JSONObject(it) }.getOrNull() }
+      ?: JSONObject()
+    root.put(userId, json)
+    prefs.edit().putString(LIMITS_BY_USER_KEY, root.toString()).remove(LIMITS_KEY).commit()
   }
 
-  fun getPackageLimitMins(context: Context, packageId: String): Int =
-    getAppLimits(context)[packageId] ?: 0
+  fun getPackageLimitMins(
+    context: Context,
+    packageId: String,
+    userId: String? = FocusLockProtectionSources.activeUserId(context),
+  ): Int = getAppLimits(context, userId)[packageId] ?: 0
 
   fun getSuspensions(context: Context, nowMs: Long = System.currentTimeMillis()): JSONObject {
     val prefs = context.getSharedPreferences(FocusLockModule.PREFS, Context.MODE_PRIVATE)

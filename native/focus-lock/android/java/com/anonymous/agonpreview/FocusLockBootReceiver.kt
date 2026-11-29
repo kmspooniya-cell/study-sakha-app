@@ -16,6 +16,9 @@ class FocusLockBootReceiver : BroadcastReceiver() {
       action != Intent.ACTION_TIMEZONE_CHANGED
     ) return
 
+    FocusLockProtectionSources.refreshScheduleBoundary(context)
+    FocusLockAccessibilityService.instance?.refreshLimitsAndRecheck()
+
     synchronized(FocusLockModule.sessionLock) {
       val nextEmergencyElapsed = FocusLockUsageLimits.rebaseEmergencyPassOnBootOrClockChange(context)
       if (nextEmergencyElapsed != null) {

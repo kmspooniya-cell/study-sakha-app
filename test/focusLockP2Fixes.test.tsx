@@ -197,7 +197,7 @@ describe('Focus Lock P2 Feature Completion', () => {
     await waitFor(() => expect(view.getByText('1 blocked')).toBeTruthy());
 
     await act(async () => {
-      fireEvent.press(view.getByText('Save Profile'));
+      fireEvent.press(view.getByTestId('focus-lock-save-settings'));
     });
 
     await waitFor(() => expect(view.getByText('Quick Lock (1)')).toBeTruthy());
@@ -209,7 +209,7 @@ describe('Focus Lock P2 Feature Completion', () => {
 
     fireEvent.press(view.getByText('Blocking Modes'));
     fireEvent.press(view.getByText('Custom Blocking'));
-    expect(view.getByText('Usage quotas & launch-limit rules are not supported in this build.')).toBeTruthy();
+    expect(view.getByText('Advanced launch rules are not supported in this build.')).toBeTruthy();
 
     fireEvent.press(view.getByText('Deep Focus'));
     expect(view.getByText('Activate Extreme Mode?')).toBeTruthy();

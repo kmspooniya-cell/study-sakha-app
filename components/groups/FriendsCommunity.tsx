@@ -11,6 +11,7 @@ import {
 import { Search, Shield, UserMinus, X } from 'lucide-react-native';
 import { useTheme } from '../../lib/theme';
 import { useSSDSTheme, SSDSAvatar } from '../../lib/ssds';
+import { supabase, supabaseConfigured } from '../../lib/supabase';
 import {
   blockStudyUser,
   getStudyFriendsDashboard,
@@ -41,6 +42,7 @@ export function FriendsCommunity({ tab, onOpenChat, onToast }: FriendsCommunityP
   const [query, setQuery] = useState('');
   const [searchResults, setSearchResults] = useState<StudyUserSearchResult[]>([]);
   const [searchLoading, setSearchLoading] = useState(false);
+  const [searchError, setSearchError] = useState<string | null>(null);
   const [privacyOpen, setPrivacyOpen] = useState(false);
   const [profileTarget, setProfileTarget] = useState<
     StudyFriendRecord | StudyUserSearchResult | StudyFriendRequestRecord | null
@@ -77,19 +79,31 @@ export function FriendsCommunity({ tab, onOpenChat, onToast }: FriendsCommunityP
   }, []);
 
   useEffect(() => {
+    if (!supabaseConfigured) return undefined;
+    const channel = supabase
+      .channel('study-friends-community')
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'study_friendships' }, () => {
+        void loadDashboard();
+      })
+      .subscribe();
+    return () => {
+      void supabase.removeChannel(channel);
+    };
+  }, [loadDashboard]);
+
+  useEffect(() => {
     const cleaned = query.trim();
-    if (cleaned.length < 2) {
-      return;
-    }
+    if (cleaned.length < 2) return undefined;
     let cancelled = false;
     const timer = setTimeout(() => {
+      setSearchError(null);
       setSearchLoading(true);
       void searchStudyUsers(cleaned)
         .then((results) => {
           if (!cancelled) setSearchResults(results);
         })
         .catch((searchError) => {
-          if (!cancelled) setError(searchError instanceof Error ? searchError.message : 'Student search failed.');
+          if (!cancelled) setSearchError(searchError instanceof Error ? searchError.message : 'Student search failed.');
         })
         .finally(() => {
           if (!cancelled) setSearchLoading(false);
@@ -111,12 +125,13 @@ export function FriendsCommunity({ tab, onOpenChat, onToast }: FriendsCommunityP
       await action();
       onToast(successMessage);
       await loadDashboard();
+      if (query.trim().length >= 2) setSearchResults(await searchStudyUsers(query));
     } catch (actionError) {
       onToast(actionError instanceof Error ? actionError.message : 'Could not complete this action.');
     } finally {
       setActionId(null);
     }
-  }, [loadDashboard, onToast]);
+  }, [loadDashboard, onToast, query]);
 
   if (loading) {
     return (
@@ -167,8 +182,15 @@ export function FriendsCommunity({ tab, onOpenChat, onToast }: FriendsCommunityP
               <Search size={16} color={colors.textMuted} />
               <TextInput
                 value={query}
-                onChangeText={setQuery}
-                placeholder="Search by name or email"
+                onChangeText={(value) => {
+                  setQuery(value);
+                  if (value.trim().length < 2) {
+                    setSearchResults([]);
+                    setSearchError(null);
+                    setSearchLoading(false);
+                  }
+                }}
+                placeholder="Search by name, username or email"
                 placeholderTextColor={colors.textMuted}
                 style={{ flex: 1, color: colors.textPrimary, fontSize: f(13), paddingVertical: 8 }}
               />
@@ -244,9 +266,37 @@ export function FriendsCommunity({ tab, onOpenChat, onToast }: FriendsCommunityP
                       <Text style={{ color: '#FFFFFF', fontSize: f(12), fontWeight: '700' }}>Chat</Text>
                     </Pressable>
                   ) : student.relationship_status === 'incoming_pending' ? (
-                    <Text style={{ color: colors.warning, fontSize: f(11), fontWeight: '700' }}>Request</Text>
+                    <Pressable
+                      onPress={() => {
+                        const request = incoming.find((item) => item.user_id === student.user_id);
+                        if (request) {
+                          void runFriendAction(
+                            request.request_id,
+                            () => respondStudyFriendRequest(request.request_id, 'accept'),
+                            `You and ${student.display_name} are now friends`,
+                          );
+                        }
+                      }}
+                      style={{ minHeight: 36, borderRadius: 10, backgroundColor: colors.teal, paddingHorizontal: 12, justifyContent: 'center' }}
+                    >
+                      <Text style={{ color: '#FFFFFF', fontSize: f(12), fontWeight: '700' }}>Accept</Text>
+                    </Pressable>
                   ) : student.relationship_status === 'outgoing_pending' ? (
-                    <Text style={{ color: colors.textMuted, fontSize: f(11), fontWeight: '700' }}>Pending</Text>
+                    <Pressable
+                      onPress={() => {
+                        const request = outgoing.find((item) => item.user_id === student.user_id);
+                        if (request) {
+                          void runFriendAction(
+                            request.request_id,
+                            () => respondStudyFriendRequest(request.request_id, 'cancel'),
+                            `Cancelled request to ${student.display_name}`,
+                          );
+                        }
+                      }}
+                      style={{ minHeight: 36, borderRadius: 10, borderWidth: 1, borderColor: colors.border, paddingHorizontal: 12, justifyContent: 'center' }}
+                    >
+                      <Text style={{ color: colors.textMuted, fontSize: f(12), fontWeight: '700' }}>Cancel</Text>
+                    </Pressable>
                   ) : (
                     <Pressable
                       disabled={actionId === student.user_id}
@@ -275,8 +325,11 @@ export function FriendsCommunity({ tab, onOpenChat, onToast }: FriendsCommunityP
               ))}
               {searchResults.length === 0 && !searchLoading && (
                 <Text style={{ color: colors.textMuted, fontSize: f(12), textAlign: 'center', paddingVertical: 12 }}>
-                  No aspirants matched your search.
+                  {searchError ?? 'No aspirants matched your search.'}
                 </Text>
+              )}
+              {searchError && searchResults.length > 0 && (
+                <Text style={{ color: colors.danger, fontSize: f(12), textAlign: 'center' }}>{searchError}</Text>
               )}
             </View>
           ) : null}
@@ -476,6 +529,44 @@ export function FriendsCommunity({ tab, onOpenChat, onToast }: FriendsCommunityP
                     <Text style={{ color: '#FFFFFF', fontSize: f(13), fontWeight: '800' }}>Message</Text>
                   </Pressable>
                 )}
+                {'relationship_status' in profileTarget && profileTarget.relationship_status !== 'accepted' && (
+                  <Pressable
+                    onPress={() => {
+                      const status = profileTarget.relationship_status;
+                      if (status === 'none') {
+                        void runFriendAction(
+                          profileTarget.user_id,
+                          () => sendStudyFriendRequest(profileTarget.user_id),
+                          `Friend request sent to ${profileTarget.display_name}`,
+                        );
+                      } else {
+                        const request = (status === 'incoming_pending' ? incoming : outgoing)
+                          .find((item) => item.user_id === profileTarget.user_id);
+                        if (request) {
+                          void runFriendAction(
+                            request.request_id,
+                            () => respondStudyFriendRequest(
+                              request.request_id,
+                              status === 'incoming_pending' ? 'accept' : 'cancel',
+                            ),
+                            status === 'incoming_pending'
+                              ? `You and ${profileTarget.display_name} are now friends`
+                              : `Cancelled request to ${profileTarget.display_name}`,
+                          );
+                        }
+                      }
+                    }}
+                    style={{ flex: 1, minHeight: 44, borderRadius: 12, backgroundColor: colors.teal, alignItems: 'center', justifyContent: 'center' }}
+                  >
+                    <Text style={{ color: '#FFFFFF', fontSize: f(13), fontWeight: '800' }}>
+                      {profileTarget.relationship_status === 'none'
+                        ? 'Add Friend'
+                        : profileTarget.relationship_status === 'incoming_pending'
+                          ? 'Accept Request'
+                          : 'Cancel Request'}
+                    </Text>
+                  </Pressable>
+                )}
                 {'request_id' in profileTarget ? null : (
                   <Pressable
                     onPress={() => void runFriendAction(
@@ -510,6 +601,7 @@ export function FriendsCommunity({ tab, onOpenChat, onToast }: FriendsCommunityP
                   ['show_online_status', 'Show online status'],
                   ['allow_group_invites', 'Allow group invitations'],
                   ['discoverable_in_search', 'Discoverable in student search'],
+                  ['share_wake_target', 'Share wake-up target with accepted friends'],
                 ] as const).map(([key, label]) => (
                   <View key={key} style={{ minHeight: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
                     <Text style={{ flex: 1, color: colors.textPrimary, fontSize: f(13), fontWeight: '600' }}>{label}</Text>

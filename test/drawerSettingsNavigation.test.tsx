@@ -2,7 +2,7 @@ import React from 'react';
 import { act, fireEvent, render } from '@testing-library/react-native';
 import { beforeEach, describe, expect, it, jest } from '@jest/globals';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
-import { Platform, Share } from 'react-native';
+import { Platform, Share, StyleSheet } from 'react-native';
 
 const mockNavigate = jest.fn();
 const mockDispatch = jest.fn();
@@ -71,7 +71,7 @@ jest.mock('../lib/store', () => ({
 }));
 
 const { AppHeader } = require('../components/Shell') as typeof import('../components/Shell');
-const { ThemeProvider } = require('../lib/theme') as typeof import('../lib/theme');
+const { darkPalette, lightPalette, ThemeProvider } = require('../lib/theme') as typeof import('../lib/theme');
 
 function renderHeader(mode: 'light' | 'dark' = 'light') {
   return render(
@@ -117,6 +117,21 @@ describe('Header three-dot overflow menu and repeated Settings navigation', () =
     expect(view.getByText('Settings')).toBeTruthy();
     expect(view.getByText('Help')).toBeTruthy();
     expect(view.getByText('Share with friends')).toBeTruthy();
+  });
+
+  it('uses semantic overflow-menu surfaces in both themes', () => {
+    const lightView = renderHeader('light');
+    fireEvent.press(lightView.getByTestId('header-more-button'));
+    const lightMenu = StyleSheet.flatten(lightView.getByTestId('header-overflow-menu').props.style);
+    expect(lightMenu.backgroundColor).toBe(lightPalette.surface);
+    expect(lightMenu.borderColor).toBe(lightPalette.border);
+    lightView.unmount();
+
+    const darkView = renderHeader('dark');
+    fireEvent.press(darkView.getByTestId('header-more-button'));
+    const darkMenu = StyleSheet.flatten(darkView.getByTestId('header-overflow-menu').props.style);
+    expect(darkMenu.backgroundColor).toBe(darkPalette.surface);
+    expect(darkMenu.borderColor).toBe(darkPalette.border);
   });
 
   it('navigates to Settings reliably across 12 consecutive open/return cycles on Android', () => {

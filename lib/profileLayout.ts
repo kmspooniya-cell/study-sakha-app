@@ -3,23 +3,6 @@ export function getProfileContentMaxWidth(viewportWidth: number): number | undef
   return viewportWidth >= 900 ? 840 : undefined;
 }
 
-/**
- * Profile Statistics KPI grid responsive width.
- *
- * Narrow phones cannot fit two readable stat cards side by side, so the grid
- * collapses to a single full-width column. Once the viewport is wide enough
- * (matching the app's tablet breakpoint, `width >= 768`), the four cards render
- * as two balanced columns. Cards never shrink below a readable minWidth and
- * never flex-shrink, so labels such as "Tasks completed" and "Total study time"
- * wrap at word boundaries instead of breaking mid-word.
- */
-export const KPI_TWO_COLUMN_BREAKPOINT = 768;
-
-/** Card width for the Profile Statistics KPI grid at a given viewport width. */
-export function getKpiCardWidth(viewportWidth: number): '100%' | '48%' {
-  return viewportWidth >= KPI_TWO_COLUMN_BREAKPOINT ? '48%' : '100%';
-}
-
 // ============================================================================
 // Profile "Switch Exam Focus" bottom sheet grid
 // ============================================================================

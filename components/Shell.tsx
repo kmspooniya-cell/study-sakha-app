@@ -315,9 +315,9 @@ right: menuAnchor.right,
 minWidth: 212,
 maxWidth: Math.min(264, width - 24),
 borderRadius: 14,
-backgroundColor: scheme === 'dark' ? colors.surface : '#FFFFFF',
+backgroundColor: colors.surface,
 borderWidth: 1,
-borderColor: scheme === 'dark' ? colors.border : 'rgba(15, 23, 42, 0.08)',
+borderColor: colors.border,
 overflow: 'hidden',
 ...(Platform.OS === 'web'
 ? ({ boxShadow: scheme === 'dark' ? '0 10px 28px rgba(0,0,0,0.45)' : '0 8px 24px rgba(15,23,42,0.14)' } as any)

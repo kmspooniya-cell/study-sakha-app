@@ -9,7 +9,7 @@ const studyFriends = fs.readFileSync(path.join(process.cwd(), 'lib/studyFriends.
 const groupRooms = fs.readFileSync(path.join(process.cwd(), 'lib/groupRooms.ts'), 'utf8');
 
 describe('chat security hardening contracts', () => {
-  it('routes direct and group sends through entitlement-aware RPCs', () => {
+  it('routes direct and group sends through authorized RPCs', () => {
     expect(migration).toContain('send_study_direct_message');
     expect(migration).toContain('send_study_group_message');
     expect(studyFriends).toContain("rpc('send_study_direct_message'");
@@ -30,10 +30,14 @@ describe('chat security hardening contracts', () => {
     expect(migration).toContain('revoke all on function public.is_study_blocked');
   });
 
-  it('keeps Premium entitlement enforcement server-side without gating Group Chat presentation', () => {
-    expect(migration).toContain("p.plan in ('Pro', 'Elite')");
-    expect(migration).toContain('Premium membership is required for Group Chat');
-    expect(migration).toContain('Premium membership is required for Direct Chat');
+  it('keeps chat free while enforcing membership, friendship, and blocking server-side', () => {
+    expect(migration).not.toMatch(/\b(study_chat_entitled|premium_expires_at|premium|pro|elite)\b/i);
+    expect(migration).toContain('public.is_study_group_member(group_id)');
+    expect(migration).toContain('public.is_study_friend(caller_id, target_user_id)');
+    expect(migration).toContain('public.is_study_blocked(caller_id, target_user_id)');
+    expect(migration).toContain('create or replace function public.study_direct_pair_authorized');
+    expect(migration).toContain('public.study_direct_pair_authorized(c.participant_a, c.participant_b)');
+    expect(migration).toContain('and (user_a = auth.uid() or user_b = auth.uid())');
     expect(groupsScreen).not.toContain('PremiumFeatureCard');
     expect(groupsScreen).not.toContain('Preview Plus Experience Now');
     expect(groupsScreen).not.toContain('Study Sakha Plus');

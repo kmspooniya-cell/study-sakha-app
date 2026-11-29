@@ -171,7 +171,7 @@ describe('Focus Lock P3 Production Hardening', () => {
     jest.useRealTimers();
   });
 
-  it('acknowledges pending completions only after processing them', async () => {
+  it('leaves native Focus Centre completions and study credit to the unified session controller', async () => {
     const now = Date.now();
     mockPeekPendingCompletions.mockResolvedValueOnce([
       {
@@ -186,8 +186,10 @@ describe('Focus Lock P3 Production Hardening', () => {
     ]);
 
     renderWithSSDS(<FocusLockScreen />);
-    await waitFor(() => expect(mockAcknowledgePendingCompletions).toHaveBeenCalledWith(['pending-p3-1']));
-    expect(mockDispatch).toHaveBeenCalledWith(
+    await waitFor(() => expect(mockGetBlockingStatus).toHaveBeenCalled());
+    expect(mockPeekPendingCompletions).not.toHaveBeenCalled();
+    expect(mockAcknowledgePendingCompletions).not.toHaveBeenCalled();
+    expect(mockDispatch).not.toHaveBeenCalledWith(
       expect.objectContaining({ type: 'recordFocusStudy', id: 'pending-p3-1' }),
     );
   });

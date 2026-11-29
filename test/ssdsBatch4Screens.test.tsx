@@ -377,8 +377,126 @@ describe('Phase 6 Batch 4 Screen Migrations', () => {
     expect(mockNavigate).toHaveBeenCalledWith('Statistics');
 
     fireEvent.press(screen.getByText('Account'));
-    fireEvent.press(screen.getByLabelText('Dark Appearance'));
+    fireEvent.press(screen.getByRole('switch'));
     expect(mockDispatch).toHaveBeenCalledWith({
+      type: 'settings',
+      patch: { themeMode: 'dark' },
+    });
+  });
+
+  it('Profile Statistics renders four equal-width cards in two full-width rows', () => {
+    const screen = render(
+      <Providers>
+        <ProfileScreen />
+      </Providers>,
+    );
+
+    fireEvent.press(screen.getByText('Statistics'));
+
+    const flattenStyle = (styleProp: unknown) => {
+      const list = Array.isArray(styleProp) ? styleProp : [styleProp];
+      return Object.assign({}, ...list.filter(Boolean));
+    };
+
+    const grid = screen.getByTestId('profile-stats-kpi-grid');
+    expect(flattenStyle(grid.props.style)).toMatchObject({
+      width: '100%',
+      flexDirection: 'column',
+    });
+
+    const rows = [
+      screen.getByTestId('profile-stats-kpi-row-1'),
+      screen.getByTestId('profile-stats-kpi-row-2'),
+    ];
+    for (const row of rows) {
+      expect(flattenStyle(row.props.style)).toMatchObject({
+        width: '100%',
+        flexDirection: 'row',
+      });
+    }
+
+    const cards = [
+      'profile-stats-kpi-card-streak',
+      'profile-stats-kpi-card-study-time',
+      'profile-stats-kpi-card-tasks',
+      'profile-stats-kpi-card-tests',
+    ].map((testID) => screen.getByTestId(testID));
+    const cardStyles = cards.map((card) => flattenStyle(card.props.style));
+    expect(cardStyles).toHaveLength(4);
+    for (const style of cardStyles) {
+      expect(style).toMatchObject({ flex: 1, flexShrink: 1, minWidth: 0 });
+    }
+    expect(cardStyles.map(({ flex }) => flex)).toEqual([1, 1, 1, 1]);
+
+    // Exactly four KPI cards, each rendered once.
+    expect(screen.queryAllByText('Study streak')).toHaveLength(1);
+    expect(screen.queryAllByText('Total study time')).toHaveLength(1);
+    expect(screen.queryAllByText('Tasks completed')).toHaveLength(1);
+    expect(screen.queryAllByText('Tests taken')).toHaveLength(1);
+    expect(screen.getByText('Open Full Statistics')).toBeTruthy();
+  });
+
+  it('Profile Account options appear in order and retain navigation', () => {
+    const screen = render(
+      <Providers>
+        <ProfileScreen />
+      </Providers>,
+    );
+
+    fireEvent.press(screen.getByText('Account'));
+
+    // All three account options are present and visually grouped.
+    expect(screen.getByText('Admin Portal')).toBeTruthy();
+    expect(screen.getByText('Dark Appearance')).toBeTruthy();
+    expect(screen.getByText('Help & Support')).toBeTruthy();
+
+    // Admin Portal preserves its navigation and access restriction.
+    fireEvent.press(screen.getByText('Admin Portal'));
+    expect(mockNavigate).toHaveBeenLastCalledWith('Admin');
+
+    // Help & Support preserves its navigation destination.
+    fireEvent.press(screen.getByText('Help & Support'));
+    expect(mockNavigate).toHaveBeenLastCalledWith('AppGuide');
+  });
+
+  it('Profile Statistics cards navigate to their destinations', () => {
+    const screen = render(
+      <Providers>
+        <ProfileScreen />
+      </Providers>,
+    );
+
+    fireEvent.press(screen.getByText('Statistics'));
+
+    fireEvent.press(screen.getByText('Tasks completed'));
+    expect(mockNavigate).toHaveBeenLastCalledWith('StudyPlanner');
+
+    fireEvent.press(screen.getByText('Tests taken'));
+    expect(mockNavigate).toHaveBeenLastCalledWith('Tests');
+  });
+
+  it('Profile Account appearance row shows icon and label without overlap and keeps a working toggle', () => {
+    const screen = render(
+      <Providers>
+        <ProfileScreen />
+      </Providers>,
+    );
+
+    fireEvent.press(screen.getByText('Account'));
+
+    // Appearance icon beside the Dark Appearance label.
+    expect(screen.getByLabelText('Contrast')).toBeTruthy();
+    expect(screen.getByText('Dark Appearance')).toBeTruthy();
+
+    // Single label only: the switch no longer renders a duplicate label that
+    // would crowd/overlap the row text.
+    // The Switch renders its label inside the control row, and we verify
+    // there's no duplicate "Dark Appearance" outside it.
+    expect(screen.queryAllByText('Dark Appearance')).toHaveLength(1);
+
+    // Theme toggle remains functional and immediately updates appearance.
+    fireEvent.press(screen.getByRole('switch'));
+    expect(mockDispatch).toHaveBeenLastCalledWith({
       type: 'settings',
       patch: { themeMode: 'dark' },
     });

@@ -189,32 +189,16 @@ describe('Focus Lock P1 High-Priority Fixes', () => {
     expect(computeDurationSession(-10, morning)).toBeNull();
   });
 
-  it('synchronizes native Pause & Resume during active sessions', async () => {
+  it('keeps session pause and resume controls in Focus Centre, not Focus Lock', async () => {
     const view = renderWithSSDS(<FocusLockScreen />);
-    await waitFor(() => expect(mockGetInstalledApps).toHaveBeenCalled());
-
-    fireEvent.press(view.getByText('App Selection'));
-    fireEvent.press(view.getByText('Instagram'));
-    await act(async () => {
-      expect(capturedOnAndroidBack?.()).toBe(true);
-    });
-
-    fireEvent.press(view.getByText('Blocking Modes'));
-    await act(async () => {
-      fireEvent.press(view.getByText('Emergency Focus'));
-    });
-
-    await waitFor(() => expect(view.getByText('Pause')).toBeTruthy());
-    await act(async () => {
-      fireEvent.press(view.getByText('Pause'));
-    });
-    expect(mockPauseBlockingSession).toHaveBeenCalled();
-
-    await waitFor(() => expect(view.getByText('Resume')).toBeTruthy());
-    await act(async () => {
-      fireEvent.press(view.getByText('Resume'));
-    });
-    expect(mockResumeBlockingSession).toHaveBeenCalled();
+    await waitFor(() => expect(view.getByTestId('focus-lock-save-settings')).toBeTruthy());
+    expect(view.queryByText('Open Focus Centre')).toBeNull();
+    expect(view.queryByText('Pause')).toBeNull();
+    expect(view.queryByText('Resume')).toBeNull();
+    expect(view.queryByText('Start Focus Session')).toBeNull();
+    expect(mockStartBlockingSession).not.toHaveBeenCalled();
+    expect(mockPauseBlockingSession).not.toHaveBeenCalled();
+    expect(mockResumeBlockingSession).not.toHaveBeenCalled();
   });
 
   it('calculates Android Protection Readiness dynamically from all 5 real permissions', async () => {
@@ -240,7 +224,7 @@ describe('Focus Lock P1 High-Priority Fixes', () => {
     await waitFor(() => expect(viewPartial.getByText('33%')).toBeTruthy());
   });
 
-  it('handles nested Hardware Back navigation and prevents accidental exit during active session', async () => {
+  it('handles nested Hardware Back navigation without taking ownership of a session', async () => {
     const view = renderWithSSDS(<FocusLockScreen />);
     await waitFor(() => expect(view.getByText('Blocking Modes')).toBeTruthy());
 
@@ -255,21 +239,13 @@ describe('Focus Lock P1 High-Priority Fixes', () => {
     });
     expect(view.getByText('DISCIPLINE CONTROLS')).toBeTruthy();
 
-    // Active session -> prevents accidental exit
     fireEvent.press(view.getByText('App Selection'));
     fireEvent.press(view.getByText('Instagram'));
     await act(async () => {
       expect(capturedOnAndroidBack?.()).toBe(true);
     });
-    fireEvent.press(view.getByText('Blocking Modes'));
-    await act(async () => {
-      fireEvent.press(view.getByText('Emergency Focus'));
-    });
-    await waitFor(() => expect(view.getByText('Emergency Access')).toBeTruthy());
-    await act(async () => {
-      expect(capturedOnAndroidBack?.()).toBe(true);
-    });
-    expect(view.getByText('Emergency Access')).toBeTruthy();
+    expect(view.getByText('DISCIPLINE CONTROLS')).toBeTruthy();
+    expect(mockStartBlockingSession).not.toHaveBeenCalled();
   });
 
   it('verifies Exact Alarm manifest/runtime handling and Accessibility burst debounce invariants', () => {

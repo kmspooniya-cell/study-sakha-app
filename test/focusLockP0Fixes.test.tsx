@@ -14,6 +14,7 @@ const mockStopBlockingSession = jest.fn<(...args: unknown[]) => Promise<unknown>
 const mockGetInstalledApps = jest.fn<(...args: unknown[]) => Promise<unknown>>();
 const mockGetBlockingStatus = jest.fn<(...args: unknown[]) => Promise<unknown>>();
 const mockGetUsageStats = jest.fn<(...args: unknown[]) => Promise<unknown>>();
+const mockSetManualProtection = jest.fn<(...args: unknown[]) => Promise<unknown>>();
 const mockConsumePendingCompletions = jest.fn<(...args: unknown[]) => Promise<unknown>>();
 const mockAppendFocusHistory = jest.fn<(...args: unknown[]) => Promise<unknown[]>>(async () => []);
 
@@ -101,6 +102,7 @@ jest.mock('../lib/focusLockNative', () => ({
     getInstalledApps: (...args: unknown[]) => mockGetInstalledApps(...args),
     getBlockingStatus: (...args: unknown[]) => mockGetBlockingStatus(...args),
     getUsageStats: (...args: unknown[]) => mockGetUsageStats(...args),
+    setManualProtection: (...args: unknown[]) => mockSetManualProtection(...args),
     startBlockingSession: (...args: unknown[]) => mockStartBlockingSession(...args),
     stopBlockingSession: (...args: unknown[]) => mockStopBlockingSession(...args),
     consumePendingCompletions: (...args: unknown[]) => mockConsumePendingCompletions(...args),
@@ -113,7 +115,6 @@ jest.mock('../lib/focusHistory', () => ({
 }));
 
 import FocusLockScreen, {
-  canCompleteSessionEarly,
   resolveBlockedPackages,
   type InstalledApp,
 } from '../screens/FocusLockScreen';
@@ -176,6 +177,20 @@ describe('Focus Lock P0 Critical Fixes', () => {
       serviceRunning: true,
       activeSession: null,
       blockedAttemptsToday: 0,
+      manualProtectionEnabled: false,
+    });
+    mockSetManualProtection.mockImplementation(async (...args: unknown[]) => {
+      const { enabled } = args[0] as { enabled: boolean };
+      mockGetBlockingStatus.mockResolvedValue({
+        available: true,
+        accessibilityEnabled: true,
+        usageAccessEnabled: true,
+        serviceRunning: true,
+        activeSession: null,
+        blockedAttemptsToday: 0,
+        manualProtectionEnabled: enabled,
+        manualBlockingActive: enabled,
+      });
     });
     mockStartBlockingSession.mockResolvedValue({
       id: 'session-1',
@@ -203,7 +218,7 @@ describe('Focus Lock P0 Critical Fixes', () => {
     ]);
   });
 
-  it('exposes a normal session start action and does not start when monitoring is disconnected', async () => {
+  it('distinguishes Android permission enabled from a disconnected monitoring service', async () => {
     mockGetBlockingStatus.mockResolvedValue({
       available: true,
       accessibilityPermissionGranted: true,
@@ -213,15 +228,13 @@ describe('Focus Lock P0 Critical Fixes', () => {
       activeSession: null,
     });
     const view = renderWithSSDS(<FocusLockScreen />);
-    const startButton = await view.findByTestId('focus-lock-start-button');
     await waitFor(() => expect(mockGetBlockingStatus).toHaveBeenCalled());
-    expect(startButton.props.accessibilityState.disabled).toBe(true);
-    expect(view.getByText('Accessibility is enabled, but monitoring is disconnected.')).toBeTruthy();
-    fireEvent.press(startButton);
+    await waitFor(() => expect(view.getByText('Accessibility permission is enabled, but the service is disconnected.')).toBeTruthy());
+    expect(view.queryByTestId('focus-lock-start-button')).toBeNull();
     expect(mockStartBlockingSession).not.toHaveBeenCalled();
   });
 
-  it('clears persisted active UI state when Android reports no active session', async () => {
+  it('ignores legacy Focus Lock session timer snapshots', async () => {
     mockAsyncStorage.set('study-sakha-focus-lock-v2:user:u1', JSON.stringify({
       sessionState: 'active_focus',
       sessionStartTime: new Date().toISOString(),
@@ -232,6 +245,7 @@ describe('Focus Lock P0 Critical Fixes', () => {
     await waitFor(() => expect(mockGetBlockingStatus).toHaveBeenCalled());
     await waitFor(() => expect(view.queryByText('Focus Lock session active')).toBeNull());
     expect(mockStartBlockingSession).not.toHaveBeenCalled();
+    expect(mockStopBlockingSession).not.toHaveBeenCalled();
   });
 
   it('does not present a native session as active when monitoring is disconnected', async () => {
@@ -252,86 +266,46 @@ describe('Focus Lock P0 Critical Fixes', () => {
       },
     });
     const view = renderWithSSDS(<FocusLockScreen />);
-    await waitFor(() => expect(view.getByText('ANDROID PERMISSIONS & SERVICE HEALTH')).toBeTruthy());
-    expect(view.queryByText('Focus Lock session active')).toBeNull();
+    await waitFor(() => expect(view.getByText('Accessibility permission is enabled, but the service is disconnected.')).toBeTruthy());
+    expect(view.getByText('Focus Session: inactive')).toBeTruthy();
   });
 
-  it('prevents duplicate starts while the native start promise is pending', async () => {
-    let resolveStart: ((value: unknown) => void) | undefined;
-    mockStartBlockingSession.mockReturnValue(new Promise((resolve) => { resolveStart = resolve; }));
-    const view = renderWithSSDS(<FocusLockScreen />);
-    await waitFor(() => expect(view.getByTestId('focus-lock-start-button').props.accessibilityState.disabled).toBe(true));
-    fireEvent.press(view.getByText('App Selection'));
-    fireEvent.press(await view.findByText('Instagram'));
-    const back = view.UNSAFE_getAllByType(require('react-native').TouchableOpacity)[0];
-    await act(async () => fireEvent.press(back));
-    await waitFor(() => expect(view.getByText('Start a Focus Lock session')).toBeTruthy());
-    const start = view.getByTestId('focus-lock-start-button');
-    await act(async () => {
-      fireEvent.press(start);
-      fireEvent.press(start);
-    });
-    expect(mockStartBlockingSession).toHaveBeenCalledTimes(1);
-    await act(async () => resolveStart?.({
-      id: 'session-1',
-      userId: 'u1',
-      startedAt: Date.now(),
-      endsAt: Date.now() + 50 * 60 * 1000,
-      packageIds: ['com.instagram.android'],
-      status: 'active',
-    }));
-  });
-
-  it('sends non-selected packages to native startBlockingSession in Allowlist mode', async () => {
+  it('keeps Focus Lock focused on protection management instead of session controls', async () => {
     const view = renderWithSSDS(<FocusLockScreen />);
     await waitFor(() => expect(mockGetInstalledApps).toHaveBeenCalled());
-
-    fireEvent.press(view.getByText('App Selection'));
-    fireEvent.press(view.getByText('Allow Only Selected'));
-    fireEvent.press(view.getByText('AnkiDroid'));
-
-    const backButtons = view.UNSAFE_getAllByType(require('react-native').TouchableOpacity);
-    await act(async () => {
-      fireEvent.press(backButtons[0]);
-    });
-
-    await waitFor(() => expect(view.getByText('Blocking Modes')).toBeTruthy());
-    fireEvent.press(view.getByText('Blocking Modes'));
-    await act(async () => {
-      fireEvent.press(view.getByText('Emergency Focus'));
-    });
-
-    await waitFor(() => expect(mockStartBlockingSession).toHaveBeenCalled());
-    const callArg = mockStartBlockingSession.mock.calls[0][0] as { packageIds: string[]; strategy: string };
-    expect(callArg.strategy).toBe('allow');
-    expect(callArg.packageIds).toEqual(['com.instagram.android', 'com.google.android.youtube']);
-  });
-
-  it('prevents early session completion in Strict Mode Level 2/3', async () => {
-    const now = Date.now();
-    expect(canCompleteSessionEarly(1, now, now + 60_000)).toBe(true);
-    expect(canCompleteSessionEarly(2, now, now + 60_000)).toBe(false);
-    expect(canCompleteSessionEarly(3, now, now + 60_000)).toBe(false);
-    expect(canCompleteSessionEarly(2, now + 60_000, now + 60_000)).toBe(true);
-
-    const view = renderWithSSDS(<FocusLockScreen />);
-    await waitFor(() => expect(mockGetInstalledApps).toHaveBeenCalled());
-
-    fireEvent.press(view.getByText('App Selection'));
-    fireEvent.press(view.getByText('Instagram'));
-    const backButtons = view.UNSAFE_getAllByType(require('react-native').TouchableOpacity);
-    await act(async () => {
-      fireEvent.press(backButtons[0]);
-    });
-
-    await waitFor(() => expect(view.getByText('Blocking Modes')).toBeTruthy());
-    fireEvent.press(view.getByText('Blocking Modes'));
-    await act(async () => {
-      fireEvent.press(view.getByText('Emergency Focus'));
-    });
-
-    await waitFor(() => expect(view.getByText('Emergency Access')).toBeTruthy());
+    expect(view.getByText('Manual protection')).toBeTruthy();
+    expect(view.getByText('Scheduled protection')).toBeTruthy();
+    expect(view.queryByText('Open Focus Centre')).toBeNull();
+    expect(view.getByTestId('focus-lock-save-settings')).toBeTruthy();
+    expect(view.queryByText('Start Focus Session')).toBeNull();
     expect(view.queryByText('Complete Session')).toBeNull();
+    expect(view.queryByText('Take Break')).toBeNull();
+    const source = fs.readFileSync(path.resolve(__dirname, '../screens/FocusLockScreen.tsx'), 'utf8');
+    expect(source).not.toContain('startBlockingSession');
+    expect(source).not.toContain('pauseBlockingSession');
+    expect(source).not.toContain('stopBlockingSession');
+    expect(view.queryByText('Complete Session')).toBeNull();
+  });
+
+  it('enables manual native protection without starting a Focus Session', async () => {
+    mockAsyncStorage.set('study-sakha-focus-lock-v2:user:u1', JSON.stringify({
+      selectedAppIds: ['com.instagram.android'],
+      appStrategy: 'block',
+    }));
+    const view = renderWithSSDS(<FocusLockScreen />);
+
+    await waitFor(() => expect(view.getByText('1 blocked')).toBeTruthy());
+    fireEvent.press(await view.findByRole('switch', { name: 'Manual protection' }));
+
+    await waitFor(() => expect(mockSetManualProtection).toHaveBeenCalledWith({
+      userId: 'u1',
+      enabled: true,
+      strategy: 'block',
+      packageIds: ['com.instagram.android'],
+      allowedPackageIds: undefined,
+    }));
+    expect(mockStartBlockingSession).not.toHaveBeenCalled();
+    await waitFor(() => expect(view.getByText('Manual protection: actively blocking')).toBeTruthy());
   });
 
   it('handles Exit PIN setup, validation, empty PIN rejection, and recovery reset', async () => {
@@ -355,40 +329,13 @@ describe('Focus Lock P0 Critical Fixes', () => {
     expect(view.getByText('PIN protection (Not configured)')).toBeTruthy();
   });
 
-  it('processes background pending completions idempotently without duplicate rewards', async () => {
-    const startedAt = Date.now() - 25 * 60 * 1000;
-    const endsAt = Date.now() - 5000;
-    const pendingRecord = {
-      id: 'focus-lock-bg-1',
-      userId: 'u1',
-      startedAt,
-      endsAt,
-      completedAt: endsAt,
-      packageIds: ['com.instagram.android'],
-      strategy: 'block',
-    };
-    mockConsumePendingCompletions
-      .mockResolvedValueOnce([pendingRecord, pendingRecord])
-      .mockResolvedValueOnce([]);
-
+  it('does not consume Focus Centre completions or credit study time', async () => {
     const view = renderWithSSDS(<FocusLockScreen />);
-    await waitFor(() => expect(mockConsumePendingCompletions).toHaveBeenCalled());
-
-    await waitFor(() => {
-      expect(mockDispatch).toHaveBeenCalledWith(
-        expect.objectContaining({
-          type: 'recordFocusStudy',
-          id: 'focus-lock-bg-1',
-          category: 'Focus Lock',
-          status: 'completed',
-        }),
-      );
-    });
-    const studyCalls = mockDispatch.mock.calls.filter(
-      (call) => (call[0] as { type?: string }).type === 'recordFocusStudy',
-    );
-    expect(studyCalls).toHaveLength(1);
-    expect(view.getByText('Discipline Victory!')).toBeTruthy();
+    await waitFor(() => expect(mockGetInstalledApps).toHaveBeenCalled());
+    expect(mockConsumePendingCompletions).not.toHaveBeenCalled();
+    expect(mockDispatch).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'recordFocusStudy' }));
+    expect(mockDispatch).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'upsertFocusHistory' }));
+    view.unmount();
   });
 
   it('verifies native Kotlin clock-change, monotonic timing, and pending completion invariants', () => {
@@ -399,6 +346,7 @@ describe('Focus Lock P0 Critical Fixes', () => {
     const serviceKt = fs.readFileSync(path.join(nativeDir, 'FocusLockAccessibilityService.kt'), 'utf8');
     const moduleKt = fs.readFileSync(path.join(nativeDir, 'FocusLockModule.kt'), 'utf8');
     const blockingActivityKt = fs.readFileSync(path.join(nativeDir, 'FocusLockBlockingActivity.kt'), 'utf8');
+    const protectionSourcesKt = fs.readFileSync(path.join(nativeDir, 'FocusLockProtectionSources.kt'), 'utf8');
 
     expect(timingKt).toContain('SystemClock.elapsedRealtime()');
     expect(timingKt).toContain('Settings.Global.BOOT_COUNT');
@@ -421,6 +369,17 @@ describe('Focus Lock P0 Critical Fixes', () => {
     expect(serviceKt).toContain('refreshUsageInBackground');
     expect(serviceKt).toContain('visibility was not acknowledged');
     expect(serviceKt).toContain('performGlobalAction(GLOBAL_ACTION_HOME)');
+    expect(serviceKt).toContain('FocusLockProtectionSources.isPackageBlockedByManual');
+    expect(serviceKt).toContain('FocusLockProtectionSources.isPackageBlockedBySchedule');
+    expect(blockingActivityKt).toContain('FocusLockProtectionSources.isPackageBlockedByManual');
+    expect(blockingActivityKt).toContain('FocusLockProtectionSources.isPackageBlockedBySchedule');
+    expect(blockingActivityKt).toContain('SCHEDULE_EVALUATION_KEY');
+    expect(blockingActivityKt).not.toContain('forceRefresh = true');
+    expect(protectionSourcesKt).toContain('fun setManual');
+    expect(protectionSourcesKt).toContain('fun setSchedules');
+    expect(protectionSourcesKt).toContain('FocusLockAlarm.scheduleScheduleBoundary');
+    expect(alarmKt).toContain('SCHEDULE_EVALUATION_KEY');
+    expect(bootKt).toContain('FocusLockProtectionSources.refreshScheduleBoundary(context)');
     expect(blockingActivityKt).toContain('studysakha://focus/lock?emergencyPkg=');
     expect(blockingActivityKt).toContain('acknowledgeBlockingActivityVisible');
   });

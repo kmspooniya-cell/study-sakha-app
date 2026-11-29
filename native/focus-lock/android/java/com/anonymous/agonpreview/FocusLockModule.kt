@@ -97,6 +97,7 @@ class FocusLockModule(private val reactContext: ReactApplicationContext) : React
   @ReactMethod
   fun getBlockingStatus(promise: Promise) {
     try {
+      val activeUserId = FocusLockProtectionSources.activeUserId(reactContext)
       val active = synchronized(sessionLock) {
         val current = readSessionJson()
         val status = current?.optString("status")
@@ -107,10 +108,13 @@ class FocusLockModule(private val reactContext: ReactApplicationContext) : React
         } else if (current != null && status != "active" && status != "paused") {
           clearSession()
           null
+        } else if (current != null && current.optString("userId") != activeUserId) {
+          null
         } else {
           current?.let { jsonToWritableMap(it) }
         }
       }
+      val serviceConnected = isAccessibilityEnabled() && FocusLockAccessibilityService.instance != null
       promise.resolve(Arguments.createMap().apply {
         putBoolean("available", true)
         putBoolean("accessibilityPermissionGranted", isAccessibilityEnabled())
@@ -121,11 +125,56 @@ class FocusLockModule(private val reactContext: ReactApplicationContext) : React
         putBoolean("batteryOptimizationIgnored", isBatteryOptimizationIgnored())
         putBoolean("dndAccessEnabled", isDndAccessGranted())
         putBoolean("serviceRunning", FocusLockAccessibilityService.instance != null)
+        val manualEnabled = FocusLockProtectionSources.manualEnabled(reactContext, activeUserId)
+        val scheduledEnabled = FocusLockProtectionSources.scheduledEnabled(reactContext, activeUserId)
+        putBoolean("manualProtectionEnabled", manualEnabled)
+        putBoolean("manualBlockingActive", manualEnabled && serviceConnected)
+        putBoolean("scheduledProtectionEnabled", scheduledEnabled)
+        putBoolean("scheduledBlockingActive", scheduledEnabled && serviceConnected && FocusLockProtectionSources.scheduledActive(reactContext, activeUserId))
+        putBoolean("usageLimitBlockingActive", serviceConnected && FocusLockAccessibilityService.instance?.usageLimitBlockingActive == true)
+        putBoolean("blockingActivityLaunchFailed", FocusLockAccessibilityService.instance?.blockingActivityLaunchFailed == true)
         putInt("blockedAttemptsToday", blockedAttemptsToday())
         putMap("activeSession", active)
       })
     } catch (error: Exception) {
       promise.reject("E_STATUS_FAILED", "Blocking status could not be read.", error)
+    }
+  }
+
+  @ReactMethod
+  fun setActiveUser(userId: String, promise: Promise) {
+    try {
+      FocusLockProtectionSources.setActiveUser(reactContext, userId)
+      FocusLockAccessibilityService.instance?.refreshLimitsAndRecheck()
+      promise.resolve(null)
+    } catch (error: Exception) {
+      promise.reject("E_ACTIVE_USER", error.message ?: "Protection account could not be selected.", error)
+    }
+  }
+
+  @ReactMethod
+  fun setManualProtection(config: ReadableMap, promise: Promise) {
+    try {
+      val source = org.json.JSONObject(config.toHashMap())
+      val enabled = source.optBoolean("enabled")
+      if (enabled) {
+        require(isAccessibilityEnabled()) { "Enable the Focus Lock Accessibility service first." }
+        require(FocusLockAccessibilityService.instance != null) { "Accessibility monitoring is disconnected." }
+      }
+      FocusLockProtectionSources.setManual(reactContext, source)
+      promise.resolve(null)
+    } catch (error: Exception) {
+      promise.reject("E_MANUAL_PROTECTION", error.message ?: "Manual protection could not be updated.", error)
+    }
+  }
+
+  @ReactMethod
+  fun setScheduledProtection(config: ReadableMap, promise: Promise) {
+    try {
+      FocusLockProtectionSources.setSchedules(reactContext, org.json.JSONObject(config.toHashMap()))
+      promise.resolve(null)
+    } catch (error: Exception) {
+      promise.reject("E_SCHEDULED_PROTECTION", error.message ?: "Scheduled protection could not be updated.", error)
     }
   }
 
@@ -224,6 +273,7 @@ class FocusLockModule(private val reactContext: ReactApplicationContext) : React
       require(endsAt > startedAt && endsAt - startedAt <= MAX_SESSION_MS) { "Invalid session duration" }
       require(isAccessibilityEnabled()) { "Accessibility service is disabled" }
       require(FocusLockAccessibilityService.instance != null) { "Accessibility monitoring service is disconnected" }
+      FocusLockProtectionSources.setActiveUser(reactContext, userId)
       val session = synchronized(sessionLock) {
         val existing = readSessionJson()
         val existingStatus = existing?.optString("status")
@@ -486,8 +536,11 @@ class FocusLockModule(private val reactContext: ReactApplicationContext) : React
   @ReactMethod fun removeBlockedPackage(packageId: String, promise: Promise) = updatePackages(packageId, false, promise)
 
   @ReactMethod
-  fun setAppUsageLimits(limits: ReadableMap, promise: Promise) {
+  fun setAppUsageLimits(limits: ReadableMap, userId: String, promise: Promise) {
     try {
+      require(userId.isNotBlank() && userId == FocusLockProtectionSources.activeUserId(reactContext)) {
+        "Protection account changed; refresh and try again."
+      }
       val map = mutableMapOf<String, Int>()
       val iterator = limits.keySetIterator()
       while (iterator.hasNextKey()) {
@@ -497,7 +550,7 @@ class FocusLockModule(private val reactContext: ReactApplicationContext) : React
           if (mins > 0) map[pkg] = mins
         }
       }
-      FocusLockUsageLimits.setAppLimits(reactContext, map)
+      FocusLockUsageLimits.setAppLimits(reactContext, map, userId)
       FocusLockAccessibilityService.instance?.refreshLimitsAndRecheck()
       promise.resolve(null)
     } catch (error: Exception) {
@@ -506,9 +559,10 @@ class FocusLockModule(private val reactContext: ReactApplicationContext) : React
   }
 
   @ReactMethod
-  fun getAppUsageLimits(promise: Promise) {
+  fun getAppUsageLimits(userId: String, promise: Promise) {
     try {
-      val limits = FocusLockUsageLimits.getAppLimits(reactContext)
+      require(userId.isNotBlank()) { "Invalid protection account" }
+      val limits = FocusLockUsageLimits.getAppLimits(reactContext, userId)
       val result = Arguments.createMap()
       limits.forEach { (pkg, mins) -> result.putInt(pkg, mins) }
       promise.resolve(result)

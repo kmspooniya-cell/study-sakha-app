@@ -1312,7 +1312,7 @@ type Ctx = {
   unread: number;
   badges: typeof BADGES;
   signIn: (email: string, password: string) => Promise<{ ok: boolean; error?: string }>;
-  signUp: (name: string, email: string, password: string, exam: ExamId) => Promise<{ ok: boolean; error?: string; needsEmailConfirmation?: boolean }>;
+  signUp: (name: string, email: string, password: string, exam: ExamId, username: string) => Promise<{ ok: boolean; error?: string; needsEmailConfirmation?: boolean }>;
   signOut: () => Promise<{ ok: boolean; error?: string }>;
   saveProfile: (
     patch: Partial<Pick<User, 'name' | 'email' | 'exam' | 'photoUri' | 'birthday' | 'phoneNumber' | 'currentCity' | 'examFocus'>>
@@ -2602,15 +2602,25 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     return error ? { ok: false, error: error.message } : { ok: true };
   }, []);
 
-  const signUp = useCallback(async (name: string, email: string, password: string, exam: ExamId) => {
+  const signUp = useCallback(async (name: string, email: string, password: string, exam: ExamId, username: string) => {
     if (!supabaseConfigured) return { ok: false, error: 'Authentication is not configured for this app.' };
     if (name.trim().length < 2) return { ok: false, error: 'Please enter your full name.' };
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) return { ok: false, error: 'Enter a valid email address.' };
     if (password.length < 6) return { ok: false, error: 'Password must be at least 6 characters.' };
+    const normalizedUsername = username?.trim().toLowerCase();
+    if (!normalizedUsername || !/^[a-z0-9._]{3,24}$/.test(normalizedUsername)) {
+      return { ok: false, error: 'Username must be 3–24 characters using letters, numbers, dots or underscores.' };
+    }
     const { data, error } = await supabase.auth.signUp({
       email: email.trim(),
       password,
-      options: { data: { display_name: name.trim(), exam_id: exam } },
+      options: {
+        data: {
+          display_name: name.trim(),
+          exam_id: exam,
+          username: normalizedUsername,
+        },
+      },
     });
     return error
       ? { ok: false, error: error.message }

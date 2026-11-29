@@ -5,13 +5,19 @@ import { act, fireEvent, waitFor } from '@testing-library/react-native';
 import { renderWithSSDS } from './ssdsTestUtils';
 import { beforeEach, describe, expect, it, jest } from '@jest/globals';
 import { Platform } from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { FOCUS_LOCK_STORAGE_KEY } from '../lib/focusLockSnapshot';
 
 const mockGetInstalledApps = jest.fn<(...args: unknown[]) => Promise<unknown[]>>();
 const mockGetBlockingStatus = jest.fn<(...args: unknown[]) => Promise<unknown>>();
 const mockGetUsageStats = jest.fn<(...args: unknown[]) => Promise<unknown[]>>();
 const mockSetAppUsageLimits = jest.fn<(...args: unknown[]) => Promise<void>>(async () => undefined);
+const mockGetAppUsageLimits = jest.fn<(...args: unknown[]) => Promise<Record<string, number>>>(async () => ({}));
 const mockSuspendAppReminder = jest.fn<(...args: unknown[]) => Promise<unknown>>();
 const mockRequestEmergencyAccess = jest.fn<(...args: unknown[]) => Promise<unknown>>();
+const mockSetManualProtection = jest.fn<(...args: unknown[]) => Promise<void>>();
+let mockManualProtectionEnabled = false;
+const mockFocusLockStorage = new Map<string, string>();
 
 jest.mock('lucide-react-native', () => new Proxy({}, { get: () => () => null }));
 
@@ -37,9 +43,13 @@ jest.mock('expo-secure-store', () => ({
 }));
 
 jest.mock('@react-native-async-storage/async-storage', () => ({
-  getItem: jest.fn(async () => null),
-  setItem: jest.fn(async () => undefined),
-  removeItem: jest.fn(async () => undefined),
+  getItem: jest.fn(async (key: string) => mockFocusLockStorage.get(key) ?? null),
+  setItem: jest.fn(async (key: string, value: string) => {
+    mockFocusLockStorage.set(key, value);
+  }),
+  removeItem: jest.fn(async (key: string) => {
+    mockFocusLockStorage.delete(key);
+  }),
 }));
 
 jest.mock('../components/Shell', () => ({
@@ -93,7 +103,9 @@ jest.mock('../lib/focusLockNative', () => ({
   focusLockNative: {
     getInstalledApps: (...args: unknown[]) => mockGetInstalledApps(...args),
     getBlockingStatus: (...args: unknown[]) => mockGetBlockingStatus(...args),
+    setManualProtection: (...args: unknown[]) => mockSetManualProtection(...args),
     getUsageStats: (...args: unknown[]) => mockGetUsageStats(...args),
+    getAppUsageLimits: (...args: unknown[]) => mockGetAppUsageLimits(...args),
     setAppUsageLimits: (...args: unknown[]) => mockSetAppUsageLimits(...args),
     suspendAppReminder: (...args: unknown[]) => mockSuspendAppReminder(...args),
     requestEmergencyAccess: (...args: unknown[]) => mockRequestEmergencyAccess(...args),
@@ -118,6 +130,8 @@ import {
 describe('Focus Lock Real Blocking, Usage Limits & Profiles Cleanup', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    mockManualProtectionEnabled = false;
+    mockFocusLockStorage.clear();
     Platform.OS = 'android';
     mockGetInstalledApps.mockResolvedValue([
       { packageId: 'com.android.chrome', name: 'Chrome' },
@@ -126,7 +140,7 @@ describe('Focus Lock Real Blocking, Usage Limits & Profiles Cleanup', () => {
     mockGetUsageStats.mockResolvedValue([
       { packageId: 'com.android.chrome', dailyMins: 5.5, usedMs: 330_000, launches: 4 },
     ]);
-    mockGetBlockingStatus.mockResolvedValue({
+    mockGetBlockingStatus.mockImplementation(async () => ({
       available: true,
       accessibilityEnabled: true,
       usageAccessEnabled: true,
@@ -135,8 +149,16 @@ describe('Focus Lock Real Blocking, Usage Limits & Profiles Cleanup', () => {
       batteryOptimizationIgnored: true,
       dndAccessEnabled: true,
       serviceRunning: true,
+      manualProtectionEnabled: mockManualProtectionEnabled,
+      manualBlockingActive: mockManualProtectionEnabled,
       activeSession: null,
       blockedAttemptsToday: 0,
+    }));
+    mockSetManualProtection.mockImplementation(async (...args) => {
+      const config = args[0];
+      if (config && typeof config === 'object' && 'enabled' in config && typeof config.enabled === 'boolean') {
+        mockManualProtectionEnabled = config.enabled;
+      }
     });
     mockSuspendAppReminder.mockResolvedValue({
       packageId: 'com.android.chrome',
@@ -169,6 +191,7 @@ describe('Focus Lock Real Blocking, Usage Limits & Profiles Cleanup', () => {
     const nativeDir = path.join(process.cwd(), 'native', 'focus-lock', 'android', 'java', 'com', 'anonymous', 'agonpreview');
     const usageLimitsKt = fs.readFileSync(path.join(nativeDir, 'FocusLockUsageLimits.kt'), 'utf8');
     const serviceKt = fs.readFileSync(path.join(nativeDir, 'FocusLockAccessibilityService.kt'), 'utf8');
+    const protectionSourcesKt = fs.readFileSync(path.join(nativeDir, 'FocusLockProtectionSources.kt'), 'utf8');
     const activityKt = fs.readFileSync(path.join(nativeDir, 'FocusLockBlockingActivity.kt'), 'utf8');
     const alarmKt = fs.readFileSync(path.join(nativeDir, 'FocusLockAlarm.kt'), 'utf8');
     const pluginJs = fs.readFileSync(path.join(process.cwd(), 'plugins', 'withFocusLock.js'), 'utf8');
@@ -191,6 +214,7 @@ describe('Focus Lock Real Blocking, Usage Limits & Profiles Cleanup', () => {
     expect(serviceKt).toContain('mainHandler.postDelayed(limitCheckRunnable, BURST_DEBOUNCE_MS)');
     expect(serviceKt).toContain('FocusLockUsageLimits.isPackageUnderEmergencyPass');
     expect(serviceKt).toContain('reason = "usage_limit"');
+    expect(serviceKt).toContain('FocusLockProtectionSources.isPackageBlockedByManual(this, packageId, activeUserId)');
     expect(serviceKt).toContain('recheckForegroundOnEmergencyExpiry');
     expect(serviceKt).toContain('evaluatePackage(pkg, isTimerTick = true, forceUsageRefresh = false)');
     expect(serviceKt).toContain('BlockingActivity visibility was not acknowledged');
@@ -205,9 +229,20 @@ describe('Focus Lock Real Blocking, Usage Limits & Profiles Cleanup', () => {
     expect(activityKt).toContain('Till tomorrow');
     expect(activityKt).toContain('7 days');
     expect(activityKt).toContain('if (authorized && targetPackageId.isNotBlank())');
+    const manualPolicyStart = protectionSourcesKt.indexOf('fun isPackageBlockedByManual');
+    const manualPolicyEnd = protectionSourcesKt.indexOf('fun isPackageBlockedBySchedule', manualPolicyStart);
+    const manualPolicy = protectionSourcesKt.slice(manualPolicyStart, manualPolicyEnd);
+    expect(manualPolicy).toContain('manualEnabled(context, userId)');
+    expect(manualPolicy).not.toContain('SESSION_KEY');
+    expect(protectionSourcesKt).toContain('.putString(MANUAL_KEY, source.toString())');
 
     const moduleKt = fs.readFileSync(path.join(nativeDir, 'FocusLockModule.kt'), 'utf8');
     expect(moduleKt).toContain('FocusLockAccessibilityService.instance?.refreshLimitsAndRecheck()');
+    const stopSessionStart = moduleKt.indexOf('fun stopBlockingSession');
+    const stopSessionEnd = moduleKt.indexOf('fun pauseBlockingSession', stopSessionStart);
+    const stopSession = moduleKt.slice(stopSessionStart, stopSessionEnd);
+    expect(stopSession).toContain('current.putString("status", "stopped")');
+    expect(stopSession).not.toContain('MANUAL_KEY');
 
     expect(alarmKt).toContain('FOCUS_LOCK_EMERGENCY_EXPIRED');
     expect(alarmKt).toContain('scheduleEmergencyExpiry');
@@ -217,19 +252,19 @@ describe('Focus Lock Real Blocking, Usage Limits & Profiles Cleanup', () => {
     mockGetInstalledApps.mockResolvedValue([
       { packageId: 'com.android.chrome', name: 'Chrome' },
     ]);
-    const mockGetAppUsageLimits = jest.fn(async () => ({ 'com.android.chrome': 5 }));
+    const mockReadNativeLimits = jest.fn(async () => ({ 'com.android.chrome': 5 }));
     const { focusLockNative } = require('../lib/focusLockNative');
     const prevGetLimits = focusLockNative.getAppUsageLimits;
     const prevGetSusp = focusLockNative.getReminderSuspensions;
     const prevGetEmg = focusLockNative.getEmergencyAccessState;
-    focusLockNative.getAppUsageLimits = mockGetAppUsageLimits;
+    focusLockNative.getAppUsageLimits = mockReadNativeLimits;
     focusLockNative.getReminderSuspensions = jest.fn(async () => ({}));
     focusLockNative.getEmergencyAccessState = jest.fn(async () => null);
 
     try {
       const view = renderWithSSDS(<FocusLockScreen />);
-      await waitFor(() => expect(mockGetAppUsageLimits).toHaveBeenCalled());
-      await waitFor(() => expect(mockSetAppUsageLimits).toHaveBeenCalledWith({ 'com.android.chrome': 5 }));
+      await waitFor(() => expect(mockReadNativeLimits).toHaveBeenCalled());
+      await waitFor(() => expect(mockSetAppUsageLimits).toHaveBeenCalledWith({ 'com.android.chrome': 5 }, 'u1'));
       expect(mockSetAppUsageLimits).not.toHaveBeenCalledWith({});
       view.unmount();
     } finally {
@@ -239,20 +274,23 @@ describe('Focus Lock Real Blocking, Usage Limits & Profiles Cleanup', () => {
     }
   });
 
-  it('removes Duplicate and Save Focus Profile modal and saves+applies directly', async () => {
+  it('saves profiles and enables persistent native blocking without a Focus Session', async () => {
     const view = renderWithSSDS(<FocusLockScreen />);
     await waitFor(() => expect(mockGetInstalledApps).toHaveBeenCalled());
 
     expect(view.queryByText('Duplicate')).toBeNull();
     expect(view.queryByText('Save Focus Profile')).toBeNull();
-    expect(view.getByText('Save Profile')).toBeTruthy();
+    const saveButton = view.getByTestId('focus-lock-save-settings');
+    await waitFor(() => expect(saveButton.props.disabled).not.toBe(true));
 
-    // Empty selection should not create a profile
-    fireEvent.press(view.getByText('Save Profile'));
+    fireEvent.press(saveButton);
+    await waitFor(() => expect(mockSetManualProtection).toHaveBeenLastCalledWith(expect.objectContaining({
+      enabled: false,
+      packageIds: [],
+    })));
     expect(view.queryByText('Save Focus Profile')).toBeNull();
-    expect(view.getByText('Select at least one app before saving a profile')).toBeTruthy();
 
-    // Select Chrome, then save profile directly
+    // Saving a selected app persists it and enables the native manual source.
     fireEvent.press(view.getByText('App Selection'));
     fireEvent.press(view.getByText('Chrome'));
     const backButtons = view.UNSAFE_getAllByType(require('react-native').TouchableOpacity);
@@ -260,11 +298,31 @@ describe('Focus Lock Real Blocking, Usage Limits & Profiles Cleanup', () => {
       fireEvent.press(backButtons[0]);
     });
 
-    await waitFor(() => expect(view.getByText('Save Profile')).toBeTruthy());
-    fireEvent.press(view.getByText('Save Profile'));
+    await waitFor(() => expect(view.getByTestId('focus-lock-save-settings').props.disabled).not.toBe(true));
+    fireEvent.press(view.getByTestId('focus-lock-save-settings'));
+    await waitFor(() => expect(mockSetManualProtection).toHaveBeenLastCalledWith(expect.objectContaining({
+      enabled: true,
+      strategy: 'block',
+      packageIds: ['com.android.chrome'],
+    })));
+    await waitFor(() => expect(AsyncStorage.setItem).toHaveBeenCalledWith(
+      `${FOCUS_LOCK_STORAGE_KEY}:user:u1`,
+      expect.stringContaining('"selectedAppIds":["com.android.chrome"]'),
+    ));
     expect(view.queryByText('Save Focus Profile')).toBeNull();
     expect(view.queryByText('Duplicate')).toBeNull();
     expect(view.getByText('Quick Lock (1)')).toBeTruthy();
+
+    view.unmount();
+    const restoredView = renderWithSSDS(<FocusLockScreen />);
+    await waitFor(() => expect(restoredView.getByText('Quick Lock (1)')).toBeTruthy());
+    expect(restoredView.getByText('Manual protection: actively blocking')).toBeTruthy();
+
+    fireEvent.press(restoredView.getByRole('switch', { name: 'Manual protection' }));
+    await waitFor(() => expect(mockSetManualProtection).toHaveBeenLastCalledWith(expect.objectContaining({
+      enabled: false,
+      packageIds: ['com.android.chrome'],
+    })));
   });
 
   it('allows setting per-app daily usage limits and temporary reminder suspension', async () => {
@@ -276,7 +334,7 @@ describe('Focus Lock Real Blocking, Usage Limits & Profiles Cleanup', () => {
     fireEvent.press(limitButtons[0]);
 
     await waitFor(() => expect(view.getByText('Daily Limit: 5m')).toBeTruthy());
-    expect(mockSetAppUsageLimits).toHaveBeenCalledWith({ 'com.android.chrome': 5 });
+    await waitFor(() => expect(mockSetAppUsageLimits).toHaveBeenCalledWith({ 'com.android.chrome': 5 }, 'u1'));
 
     fireEvent.press(view.getByText('Turn Off Reminder'));
     expect(view.getByText('Rest of the day')).toBeTruthy();
@@ -325,8 +383,8 @@ describe('Focus Lock Real Blocking, Usage Limits & Profiles Cleanup', () => {
       fireEvent.press(backButtons[0]);
     });
 
-    await waitFor(() => expect(view.getByText('Save Profile')).toBeTruthy());
-    fireEvent.press(view.getByText('Save Profile'));
-    expect(view.getByText('Quick Lock (2)')).toBeTruthy();
+    await waitFor(() => expect(view.getByTestId('focus-lock-save-settings').props.disabled).not.toBe(true));
+    fireEvent.press(view.getByTestId('focus-lock-save-settings'));
+    await waitFor(() => expect(view.getByText('Quick Lock (2)')).toBeTruthy());
   });
 });

@@ -19,7 +19,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import Svg, { Path, Circle, Rect, Ellipse } from 'react-native-svg';
 import { useNavigation } from '@react-navigation/native';
 import { SafeAreaInsetsContext } from 'react-native-safe-area-context';
-import { PlannerScheduleItem, useStore } from '../lib/store';
+import { getUserScopedStorageKey, PlannerScheduleItem, useStore } from '../lib/store';
 import { getPreferredSubjectOptions } from '../lib/subjectRegistry';
 import { submitStudyMemberActivityToJoinedGroups } from '../lib/groupRooms';
 import { useTheme as useAppTheme } from '../lib/theme';
@@ -39,6 +39,8 @@ import {
   stripInvalidTimeFromRecord,
   type PlannerRecoveryEntry,
 } from '../lib/plannerSchedule';
+import { buildFocusLockSchedules, focusLockNative } from '../lib/focusLockNative';
+import { FOCUS_LOCK_STORAGE_KEY } from '../lib/focusLockSnapshot';
 
 /* ========================================================================= */
 /* DESIGN TOKENS & CATEGORY CONFIGURATION (1:1 FROM HTML TAILWIND THEME)     */
@@ -1617,6 +1619,40 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
     [toastOpacity, toastScale, toastTranslateY]
   );
 
+  useEffect(() => {
+    const userId = state.user?.id;
+    if (
+      Platform.OS !== 'android' ||
+      !state.storageReady ||
+      !userId ||
+      !focusLockNative?.setScheduledProtection
+    ) return;
+    let active = true;
+    void (async () => {
+      const raw = await AsyncStorage.getItem(getUserScopedStorageKey(FOCUS_LOCK_STORAGE_KEY, userId));
+      if (!active || !raw) return;
+      const config: unknown = JSON.parse(raw);
+      if (!config || typeof config !== 'object') return;
+      const saved = config as Record<string, unknown>;
+      if (typeof saved.scheduledProtectionEnabled !== 'boolean') return;
+      const selectedAppIds = Array.isArray(saved.selectedAppIds)
+        ? saved.selectedAppIds.filter((id): id is string => typeof id === 'string')
+        : [];
+      const strategy = saved.appStrategy === 'allow' ? 'allow' : 'block';
+      await focusLockNative.setActiveUser?.(userId);
+      await focusLockNative.setScheduledProtection({
+        userId,
+        enabled: saved.scheduledProtectionEnabled,
+        schedules: buildFocusLockSchedules(state.plannerScheduleItems ?? [], selectedAppIds, strategy),
+      });
+    })().catch((error) => {
+      if (!active) return;
+      console.error('[StudyPlanner] Scheduled protection could not be synchronized.', error);
+      showToast('Scheduled protection could not be synchronized.');
+    });
+    return () => { active = false; };
+  }, [showToast, state.plannerScheduleItems, state.storageReady, state.user?.id]);
+
   /* ----------------------------------------------------------------------- */
   /* BOTTOM SHEET OPEN / CLOSE ANIMATION                                     */
   /* ----------------------------------------------------------------------- */
@@ -1880,11 +1916,10 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
     }
 
     const usesRangeDuration = formCategory === 'task' || formCategory === 'class';
-    const parsedDurationInput = !usesRangeDuration && formDurationText.trim()
+    const parsedDurationInput = formDurationText.trim()
       ? Number(formDurationText.trim())
       : null;
     if (
-      !usesRangeDuration &&
       formCategory !== 'exam' &&
       formCategory !== 'vacation' &&
       parsedDurationInput !== null &&
@@ -1899,7 +1934,7 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
       ? formExamDuration
       : formCategory === 'vacation'
         ? null
-        : usesRangeDuration
+        : usesRangeDuration && !formDurationTouched
           ? computedFromRange
           : parsedDurationInput !== null
             ? Math.round(parsedDurationInput)
@@ -2976,6 +3011,7 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
                 </View>
 
                 {renderStandardWhenSection(false)}
+                {renderDurationControl()}
 
                 <View>
                   <Text style={[styles.formLabel, { color: theme.textMuted }]}>DETAILS</Text>
@@ -4432,6 +4468,13 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
                   <Text style={{ fontSize: 14, color: theme.textMuted, marginTop: 4, textAlign: 'center', maxWidth: 300 }}>
                     Tap "Add Plan" or pick any date on the calendar to schedule tasks, classes, exams, or activities.
                   </Text>
+                  <TouchableOpacity
+                    accessibilityRole="button"
+                    onPress={() => openNewPlanFormForDate(selectedDate, 'task')}
+                    style={[styles.primarySaveBtn, { backgroundColor: theme.blue600, marginTop: 16 }]}
+                  >
+                    <Text style={{ fontSize: 14, fontWeight: '700', color: '#FFFFFF' }}>Add Plan</Text>
+                  </TouchableOpacity>
                 </View>
               ) : (
                 <View style={{ gap: 12 }}>

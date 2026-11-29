@@ -100,6 +100,13 @@ function localToday() {
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
 }
 
+async function openTodayPlanDetail(view: ReturnType<typeof render>) {
+  await waitFor(() => expect(view.getByLabelText(/1 plans$/)).toBeTruthy());
+  fireEvent.press(view.getByLabelText(/1 plans$/));
+  await waitFor(() => expect(view.getByLabelText('View details')).toBeTruthy());
+  fireEvent.press(view.getByLabelText('View details'));
+}
+
 describe('Study Planner real task data & focus integration', () => {
   beforeEach(() => {
     mockStorage.clear();
@@ -167,6 +174,7 @@ describe('Study Planner real task data & focus integration', () => {
     );
 
     await waitFor(() => expect(view.getByText('Old Demo Task')).toBeTruthy());
+    fireEvent.press(view.getByLabelText(/1 plans$/));
     fireEvent.press(view.getByLabelText('Delete plan'));
     fireEvent.press(view.getByText('Delete'));
 
@@ -210,7 +218,7 @@ describe('Study Planner real task data & focus integration', () => {
     fireEvent.press(view.getByText('Current Affairs'));
 
     expect(view.getByText('45 min')).toBeTruthy();
-    expect(view.getByText('0m focused / 45m planned · 0%')).toBeTruthy();
+    expect(view.getAllByText('0m focused / 45m planned · 0%')).toHaveLength(2);
 
     fireEvent.press(view.getByText('Edit Plan'));
     fireEvent.changeText(view.getByLabelText('Planned duration minutes'), '60');
@@ -219,7 +227,7 @@ describe('Study Planner real task data & focus integration', () => {
     await waitFor(() => expect(view.getByText('Current Affairs')).toBeTruthy());
     fireEvent.press(view.getByText('Current Affairs'));
     expect(view.getByText('60 min')).toBeTruthy();
-    expect(view.getByText('0m focused / 60m planned · 0%')).toBeTruthy();
+    expect(view.getAllByText('0m focused / 60m planned · 0%')).toHaveLength(2);
 
     const storageKey = getUserScopedStorageKey('sakha-store-v1', mockUser.id);
     const saved = JSON.parse(mockStorage.get(storageKey) ?? '{}');
@@ -355,8 +363,7 @@ describe('Study Planner real task data & focus integration', () => {
       </StoreProvider>,
     );
 
-    await waitFor(() => expect(view.getByText('Current Affairs')).toBeTruthy());
-    fireEvent.press(view.getByText('Current Affairs'));
+    await openTodayPlanDetail(view);
 
     expect(view.getByText('60 min')).toBeTruthy();
     expect(view.getByText('45m')).toBeTruthy();
@@ -370,8 +377,7 @@ describe('Study Planner real task data & focus integration', () => {
         <StudyPlannerScreen />
       </StoreProvider>,
     );
-    await waitFor(() => expect(restarted.getByText('Current Affairs')).toBeTruthy());
-    fireEvent.press(restarted.getByText('Current Affairs'));
+    await openTodayPlanDetail(restarted);
     expect(restarted.getAllByText('45m focused / 60m planned · 75%').length).toBeGreaterThan(0);
     restarted.unmount();
   });

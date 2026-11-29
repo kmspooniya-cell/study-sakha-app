@@ -59,8 +59,7 @@ Expo ships breaking changes every SDK release. APIs you remember are likely rena
 ├── test/                    # 34 Jest + RNTL test suites and test/mocks/native.ts
 ├── .maestro/                # 12 Maestro E2E YAML flows
 ├── .github/workflows/       # CI workflows (mobile-quality.yml, main.yml)
-├── scripts/                 # run-jest.cjs, validate-release-config.cjs
-└── docs/                    # Technical audits and docs/ai-memory/ persistent memory system
+└── scripts/                 # run-jest.cjs, validate-release-config.cjs
 ```
 
 ---
@@ -128,7 +127,7 @@ pnpm run dev                       # Start Express API + Metro dev server (serve
 EAS builds (cloud): `npx eas-cli@latest build --platform android --profile <preview|arm64-apk|production|production-apk>`.
 
 ### Security Requirements
-- Never place `GEMINI_API_KEY`, Supabase service-role keys, passwords, or access tokens in client code, `EXPO_PUBLIC_*` variables, or documentation/memory files.
+- Never place `GEMINI_API_KEY`, Supabase service-role keys, passwords, or access tokens in client code or `EXPO_PUBLIC_*` variables.
 - Native/production builds require `EXPO_PUBLIC_API_BASE_URL` to be an absolute `https://` URL without embedded credentials (`lib/apiConfig.ts`, `app.config.js`).
 - Keep `allowBackup: false` and `SYSTEM_ALERT_WINDOW` blocked in `app.json` / `app.config.js`.
 - All Supabase authorization must remain enforced via RLS and `SECURITY DEFINER` RPCs (`set search_path = pg_catalog, public`), never client-only checks.
@@ -140,47 +139,11 @@ EAS builds (cloud): `npx eas-cli@latest build --platform android --profile <prev
 
 ---
 
-## 10. Permanent AI Project Memory System (`docs/ai-memory/`)
+## 10. Working Policy
 
-The `docs/ai-memory/` directory is the repository's persistent source of truth across restarts, new conversations, and model switches:
-- `docs/ai-memory/PROJECT_CONTEXT.md` — Technical architecture & repository overview
-- `docs/ai-memory/FEATURE_STATUS.md` — Feature classification (`Complete`, `In Progress`, `Partially Implemented`, `Broken`, `Pending`, `Not Verified`)
-- `docs/ai-memory/DEVELOPMENT_LOG.md` — Chronological record of significant work
-- `docs/ai-memory/BUG_TRACKER.md` — Confirmed bugs, severity, root causes, fixes, verification status
-- `docs/ai-memory/NEXT_TASK.md` — Current task, completed/pending steps, blockers, exact next action
-- `docs/ai-memory/DECISIONS.md` — Architectural decisions, rationale, and constraints
-- `docs/ai-memory/TESTING_STATUS.md` — Executed tests, results, build status, unverified areas
-
-### Mandatory Automatic Memory Update Rule
-After every significant development task:
-1. Update `docs/ai-memory/DEVELOPMENT_LOG.md` (append; never overwrite useful history).
-2. Update `docs/ai-memory/FEATURE_STATUS.md` if any feature status changed.
-3. Update `docs/ai-memory/BUG_TRACKER.md` if bugs were discovered or fixed.
-4. Update `docs/ai-memory/NEXT_TASK.md` with actual remaining work and exact next action.
-5. Update `docs/ai-memory/TESTING_STATUS.md` with executed validation results.
-6. Update `docs/ai-memory/DECISIONS.md` when an architectural decision is made.
-
-**Never claim a fix or test is verified unless the relevant test or validation was actually executed in the current session.**
-
-### Mandatory Session Recovery System
-Whenever a new Antigravity session starts, **before making code changes**:
-1. Read `AGENTS.md`.
-2. Read all 7 files in `docs/ai-memory/` (`PROJECT_CONTEXT.md`, `FEATURE_STATUS.md`, `DEVELOPMENT_LOG.md`, `BUG_TRACKER.md`, `NEXT_TASK.md`, `DECISIONS.md`, `TESTING_STATUS.md`).
-3. Run `git status` and inspect any uncommitted changes.
-4. Compare documentation with actual source code.
-5. Provide a short context recovery summary covering:
-   - What this project does
-   - Current architecture
-   - Last completed work
-   - Existing uncommitted changes
-   - Known bugs
-   - Pending work
-   - Recommended next action
-
-Never assume the previous task completed successfully.
-
-### Context Preservation Rules
-- Never overwrite useful project history; append new entries.
-- Keep documentation concise and technically accurate.
-- Preserve existing architecture unless explicitly approved; never remove existing features to simplify implementation.
-- Never overwrite user changes, invent test results, or store secrets/tokens/passwords in memory files.
+- Inspect the source code, types, tests, database migrations, and configuration before implementation.
+- Treat those application files as the source of truth; do not scan documentation directories.
+- Make targeted code changes only. Do not create audit reports, development logs, or other documentation automatically.
+- Do not generate documentation after routine bug fixes or update unrelated Markdown files.
+- Preserve existing architecture, functionality, security rules, and build conventions.
+- Run relevant tests and report actual results only.

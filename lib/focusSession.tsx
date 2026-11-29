@@ -859,6 +859,12 @@ export function FocusSessionProvider({
     setup: FocusSessionSetup,
     roomFocus?: GroupRoomFocusContext | null,
   ): ActiveFocusSession | null => {
+    const active = sessionRef.current;
+    if (active) {
+      if (setup.sessionId === active.id) return active;
+      setSaveError('A focus session is already active.');
+      return null;
+    }
     if (!isValidFocusSessionSetup(setup)) {
       setSaveError('This focus session setup is invalid. Please choose the duration again.');
       return null;

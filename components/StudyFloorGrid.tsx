@@ -2,6 +2,7 @@ import React from 'react';
 import { Text, View, StyleSheet } from 'react-native';
 import { StudyChairCard } from './StudyChairCard';
 import type { ResponsiveMetrics, StudyMember } from '../lib/smartStudyRoomTypes';
+import { useTheme } from '../lib/theme';
 
 export interface StudyFloorGridProps {
   chairs: StudyMember[];
@@ -18,6 +19,7 @@ export const StudyFloorGrid: React.FC<StudyFloorGridProps> = ({
   metrics,
   onSelectChair,
 }) => {
+  const { colors } = useTheme();
   const maxContentWidth = Math.min(metrics.width, 896);
   const availableWidth = maxContentWidth - metrics.containerPaddingX * 2;
   const cardWidth = Math.floor((availableWidth - metrics.gridGap * 3) / 4);
@@ -33,38 +35,39 @@ export const StudyFloorGrid: React.FC<StudyFloorGridProps> = ({
       ]}
     >
       <View
+        testID="study-floor-banner"
         style={[
           styles.floorBanner,
           {
-            backgroundColor: isDark ? '#111722' : 'rgba(255, 255, 255, 0.78)',
-            borderColor: isDark ? 'rgba(30, 41, 59, 0.85)' : 'rgba(226, 232, 240, 0.85)',
+            backgroundColor: colors.surface,
+            borderColor: colors.borderSubtle,
           },
         ]}
       >
         <Text
           style={[
             styles.floorBannerTitle,
-            { color: isDark ? '#94A3B8' : '#64748B' },
+            { color: colors.textMuted },
           ]}
         >
           STUDY FLOOR
         </Text>
         <View style={styles.legendRow}>
           <View style={styles.legendItem}>
-            <View style={[styles.legendDot, { backgroundColor: '#10B981' }]} />
-            <Text style={[styles.legendLabel, { color: isDark ? '#94A3B8' : '#64748B' }]}>
+            <View style={[styles.legendDot, { backgroundColor: colors.success }]} />
+            <Text style={[styles.legendLabel, { color: colors.textMuted }]}>
               Focusing
             </Text>
           </View>
           <View style={styles.legendItem}>
-            <View style={[styles.legendDot, { backgroundColor: '#F59E0B' }]} />
-            <Text style={[styles.legendLabel, { color: isDark ? '#94A3B8' : '#64748B' }]}>
+            <View style={[styles.legendDot, { backgroundColor: colors.warning }]} />
+            <Text style={[styles.legendLabel, { color: colors.textMuted }]}>
               Paused
             </Text>
           </View>
           <View style={styles.legendItem}>
-            <View style={[styles.legendDot, { backgroundColor: '#94A3B8' }]} />
-            <Text style={[styles.legendLabel, { color: isDark ? '#94A3B8' : '#64748B' }]}>
+            <View style={[styles.legendDot, { backgroundColor: colors.textMuted }]} />
+            <Text style={[styles.legendLabel, { color: colors.textMuted }]}>
               Available
             </Text>
           </View>

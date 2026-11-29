@@ -14,6 +14,7 @@ object FocusLockAlarm {
   private const val TAG = "StudySakhaFocusLock"
   private const val ACTION = "com.anonymous.agonpreview.FOCUS_LOCK_EXPIRED"
   private const val ACTION_EMERGENCY_EXPIRED = "com.anonymous.agonpreview.FOCUS_LOCK_EMERGENCY_EXPIRED"
+  private const val ACTION_SCHEDULE_BOUNDARY = "com.anonymous.agonpreview.FOCUS_LOCK_SCHEDULE_BOUNDARY"
   private const val EXTRA_SESSION_ID = "sessionId"
 
   fun canScheduleExactAlarms(context: Context): Boolean =
@@ -84,6 +85,37 @@ object FocusLockAlarm {
     runCatching { manager.cancel(emergencyPending(context)) }
   }
 
+  fun scheduleScheduleBoundary(context: Context, triggerAtMs: Long): Boolean {
+    val manager = context.getSystemService(AlarmManager::class.java) ?: return false
+    val intent = schedulePending(context)
+    val safeTrigger = triggerAtMs.coerceAtLeast(System.currentTimeMillis() + 1000L)
+    return try {
+      if (canScheduleExactAlarms(context)) {
+        manager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, safeTrigger, intent)
+        true
+      } else {
+        manager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, safeTrigger, intent)
+        false
+      }
+    } catch (error: Exception) {
+      Log.w(TAG, "Scheduled protection boundary alarm could not be exact: ${error.javaClass.simpleName}")
+      runCatching { manager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, safeTrigger, intent) }
+      false
+    }
+  }
+
+  fun cancelScheduleBoundary(context: Context) {
+    val manager = context.getSystemService(AlarmManager::class.java) ?: return
+    runCatching { manager.cancel(schedulePending(context)) }
+  }
+
+  private fun schedulePending(context: Context) = PendingIntent.getBroadcast(
+    context,
+    93,
+    Intent(context, Receiver::class.java).setAction(ACTION_SCHEDULE_BOUNDARY),
+    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+  )
+
   private fun emergencyPending(context: Context) = PendingIntent.getBroadcast(
     context,
     92,
@@ -102,6 +134,16 @@ object FocusLockAlarm {
 
   class Receiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
+      if (intent?.action == ACTION_SCHEDULE_BOUNDARY) {
+        context.getSharedPreferences(FocusLockModule.PREFS, Context.MODE_PRIVATE)
+          .edit()
+          .putLong(FocusLockProtectionSources.SCHEDULE_EVALUATION_KEY, System.currentTimeMillis())
+          .commit()
+        FocusLockProtectionSources.refreshScheduleBoundary(context)
+        FocusLockAccessibilityService.instance?.refreshLimitsAndRecheck()
+        runCatching { FocusLockModule.emitGlobal("onProtectionSourcesChanged", Arguments.createMap()) }
+        return
+      }
       if (intent?.action == ACTION_EMERGENCY_EXPIRED) {
         synchronized(FocusLockModule.sessionLock) {
           val state = FocusLockUsageLimits.getEmergencyState(context)
