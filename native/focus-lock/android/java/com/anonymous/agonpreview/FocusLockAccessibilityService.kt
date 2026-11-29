@@ -51,7 +51,6 @@ class FocusLockAccessibilityService : AccessibilityService() {
     evaluatePackage(pkg, isTimerTick = true, forceUsageRefresh = false)
   }
 
-  usageLimitBlockingActive = false
   private val prefsListener = SharedPreferences.OnSharedPreferenceChangeListener { prefs, key ->
     when (key) {
       FocusLockModule.SESSION_KEY -> reloadSessionCache(prefs.getString(FocusLockModule.SESSION_KEY, null))
