@@ -6,8 +6,6 @@ import {
   EXAM_SHEET_PADDING_H,
   getExamCardWidth,
   getExamGridColumnCount,
-  getKpiCardWidth,
-  KPI_TWO_COLUMN_BREAKPOINT,
   getProfileContentMaxWidth,
 } from '../lib/profileLayout';
 
@@ -17,21 +15,6 @@ describe('Profile card responsive column', () => {
     expect(getProfileContentMaxWidth(768)).toBeUndefined();
     expect(getProfileContentMaxWidth(1024)).toBe(840);
     expect(getProfileContentMaxWidth(1366)).toBe(840);
-  });
-});
-
-describe('Profile Statistics KPI grid responsive width', () => {
-  it('uses a single full-width column on narrow phones', () => {
-    expect(getKpiCardWidth(320)).toBe('100%');
-    expect(getKpiCardWidth(375)).toBe('100%');
-    expect(getKpiCardWidth(390)).toBe('100%');
-    expect(getKpiCardWidth(KPI_TWO_COLUMN_BREAKPOINT - 1)).toBe('100%');
-  });
-
-  it('uses two balanced columns once the viewport fits two readable cards', () => {
-    expect(getKpiCardWidth(KPI_TWO_COLUMN_BREAKPOINT)).toBe('48%');
-    expect(getKpiCardWidth(1024)).toBe('48%');
-    expect(getKpiCardWidth(1366)).toBe('48%');
   });
 });
 

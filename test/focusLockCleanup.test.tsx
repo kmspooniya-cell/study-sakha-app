@@ -135,9 +135,12 @@ describe('FocusLockScreen UI cleanup & feature removal', () => {
     expect(view.queryByText('Smart Breaks')).toBeNull();
     expect(view.queryByText('Study Sakha Exclusive Suite')).toBeNull();
     expect(view.queryByTestId('focus-lock-start-button')).toBeNull();
-    expect(view.getByTestId('focus-lock-open-focus-centre')).toBeTruthy();
-    fireEvent.press(view.getByTestId('focus-lock-open-focus-centre'));
-    expect(mockNavigate).toHaveBeenCalledWith('FocusCenter');
+    expect(view.queryByTestId('focus-lock-open-focus-centre')).toBeNull();
+    expect(view.getByText('Save')).toBeTruthy();
+    expect(view.queryByText('Save Profile')).toBeNull();
+    expect(view.queryByText('Open Focus Centre')).toBeNull();
+    expect(view.queryByText('Set up Android protection')).toBeNull();
+    expect(mockNavigate).not.toHaveBeenCalled();
   });
 
   it('opens each retained Discipline Controls screen correctly', async () => {

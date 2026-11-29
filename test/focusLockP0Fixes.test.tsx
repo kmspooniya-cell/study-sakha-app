@@ -275,7 +275,8 @@ describe('Focus Lock P0 Critical Fixes', () => {
     await waitFor(() => expect(mockGetInstalledApps).toHaveBeenCalled());
     expect(view.getByText('Manual protection')).toBeTruthy();
     expect(view.getByText('Scheduled protection')).toBeTruthy();
-    expect(view.getByText('Open Focus Centre')).toBeTruthy();
+    expect(view.queryByText('Open Focus Centre')).toBeNull();
+    expect(view.getByTestId('focus-lock-save-settings')).toBeTruthy();
     expect(view.queryByText('Start Focus Session')).toBeNull();
     expect(view.queryByText('Complete Session')).toBeNull();
     expect(view.queryByText('Take Break')).toBeNull();

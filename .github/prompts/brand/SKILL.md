@@ -42,7 +42,7 @@ node scripts/extract-colors.cjs <image-path>
 ## Brand Sync Workflow
 
 ```bash
-# 1. Edit docs/brand-guidelines.md (or use /brand update)
+# 1. Update the supplied brand guidelines
 # 2. Sync to design tokens
 node scripts/sync-brand-to-tokens.cjs
 # 3. Verify
@@ -50,7 +50,7 @@ node scripts/inject-brand-context.cjs --json | head -20
 ```
 
 **Files synced:**
-- `docs/brand-guidelines.md` → Source of truth
+- Supplied brand guidelines → Source of truth
 - `assets/design-tokens.json` → Token definitions
 - `assets/design-tokens.css` → CSS variables
 

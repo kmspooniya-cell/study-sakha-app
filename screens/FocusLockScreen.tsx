@@ -1637,16 +1637,45 @@ export default function FocusLockScreen() {
     return () => { active = false; };
   }, [state.user?.id, storageKey]);
 
+  const persistedSettings = useMemo(() => ({
+    selectedAppIds,
+    appStrategy,
+    selectedModeId,
+    activeProfileId,
+    customProfiles,
+    appLimits,
+    strictLevel,
+    strictConfig,
+    dailyIntention,
+    focusPoints,
+    blockedAttemptsToday,
+    scheduledProtectionEnabled,
+    contentRules,
+    notifSettings,
+  }), [
+    selectedAppIds,
+    appStrategy,
+    selectedModeId,
+    activeProfileId,
+    customProfiles,
+    appLimits,
+    strictLevel,
+    strictConfig,
+    dailyIntention,
+    focusPoints,
+    blockedAttemptsToday,
+    scheduledProtectionEnabled,
+    contentRules,
+    notifSettings,
+  ]);
+
   // Persist all user-owned Focus Lock configuration without writing on every 1s countdown tick.
   useEffect(() => {
     if (!hydrated || hydratedUserId !== (state.user?.id ?? null)) return;
-    FocusLockStorage.setItem(
-      storageKey,
-      JSON.stringify({ selectedAppIds, appStrategy, selectedModeId, activeProfileId, customProfiles, appLimits, strictLevel, strictConfig, dailyIntention, focusPoints, blockedAttemptsToday,
-        scheduledProtectionEnabled, contentRules, notifSettings })
-    ).catch(() => {});
-  }, [hydrated, hydratedUserId, state.user?.id, storageKey, selectedAppIds, appStrategy, selectedModeId, activeProfileId, customProfiles, appLimits, strictLevel, strictConfig, dailyIntention, focusPoints, blockedAttemptsToday,
-    scheduledProtectionEnabled, contentRules, notifSettings]);
+    FocusLockStorage.setItem(storageKey, JSON.stringify(persistedSettings)).catch((error) => {
+      console.error('[FocusLock] Settings could not be persisted.', error);
+    });
+  }, [hydrated, hydratedUserId, state.user?.id, storageKey, persistedSettings]);
 
   useEffect(() => {
     let active = true;
@@ -1842,10 +1871,19 @@ export default function FocusLockScreen() {
   };
 
   useEffect(() => {
-    if (!hydrated || hydratedUserId !== (focusLockUserId ?? null) || Platform.OS !== 'android' || !focusLockNative?.setScheduledProtection || !focusLockUserId) return;
+    const nativeFocusLock = focusLockNative;
+    if (
+      !hydrated ||
+      hydratedUserId !== (focusLockUserId ?? null) ||
+      Platform.OS !== 'android' ||
+      !nativeFocusLock ||
+      typeof nativeFocusLock.setScheduledProtection !== 'function' ||
+      !focusLockUserId
+    ) return;
+    const setScheduledProtection = nativeFocusLock.setScheduledProtection.bind(nativeFocusLock);
     void (async () => {
-      await focusLockNative.setActiveUser?.(focusLockUserId);
-      await focusLockNative.setScheduledProtection({
+      await nativeFocusLock.setActiveUser?.(focusLockUserId);
+      await setScheduledProtection({
         userId: focusLockUserId,
         enabled: scheduledProtectionEnabled,
         schedules: buildFocusLockSchedules(state.plannerScheduleItems ?? [], selectedAppIds, appStrategy),
@@ -1861,9 +1899,19 @@ export default function FocusLockScreen() {
   }, [appStrategy, focusLockUserId, hydrated, hydratedUserId, refreshNativeState, scheduledProtectionEnabled, selectedAppIds, showToast, state.plannerScheduleItems]);
 
   useEffect(() => {
-    if (hydratedUserId !== (focusLockUserId ?? null) || !nativeStatus?.manualProtectionEnabled || Platform.OS !== 'android' || !focusLockNative?.setManualProtection || !focusLockUserId) return;
+    const nativeFocusLock = focusLockNative;
+    if (
+      hydratedUserId !== (focusLockUserId ?? null) ||
+      !nativeStatus?.manualProtectionEnabled ||
+      !nativeStatus.accessibilityEnabled ||
+      !nativeStatus.serviceRunning ||
+      Platform.OS !== 'android' ||
+      !nativeFocusLock ||
+      typeof nativeFocusLock.setManualProtection !== 'function' ||
+      !focusLockUserId
+    ) return;
     if (configuredBlockedPackages.length === 0) {
-      void focusLockNative.setManualProtection({
+      void nativeFocusLock.setManualProtection({
         userId: focusLockUserId,
         enabled: false,
         strategy: appStrategy,
@@ -1873,7 +1921,7 @@ export default function FocusLockScreen() {
       });
       return;
     }
-    void focusLockNative.setManualProtection({
+    void nativeFocusLock.setManualProtection({
       userId: focusLockUserId,
       enabled: true,
       strategy: appStrategy,
@@ -1882,7 +1930,17 @@ export default function FocusLockScreen() {
     }).catch((error) => {
       console.error('[FocusLock] Updated manual app selection could not be synchronized.', error);
     });
-  }, [appStrategy, configuredBlockedPackages, focusLockUserId, hydratedUserId, nativeStatus?.manualProtectionEnabled, refreshNativeState, selectedAppIds]);
+  }, [
+    appStrategy,
+    configuredBlockedPackages,
+    focusLockUserId,
+    hydratedUserId,
+    nativeStatus?.accessibilityEnabled,
+    nativeStatus?.manualProtectionEnabled,
+    nativeStatus?.serviceRunning,
+    refreshNativeState,
+    selectedAppIds,
+  ]);
 
   const handleApplyProfile = (profile: FocusLockProfile) => {
     if (hasActiveFocusSession && strictLevel >= 2 && strictConfig.lockProfileEdit) {
@@ -1905,29 +1963,78 @@ export default function FocusLockScreen() {
     showToast(`Profile "${profile.name}" activated`);
   };
 
-  const handleSaveDirectProfile = () => {
-    if (selectedAppIds.length === 0) {
-      showToast('Select at least one app before saving a profile');
+  const handleSaveSettings = async () => {
+    if (hasActiveFocusSession && strictLevel >= 2 && strictConfig.lockProfileEdit) {
+      showToast('Profile editing is locked during active Strict sessions');
       return;
     }
+
     const effective = resolveEffectiveBlockedPackages(allApps, selectedAppIds, appStrategy, contentRules.websiteBlocking);
-    if (Platform.OS === 'android' && allApps.length > 0 && effective.length === 0) {
-      showToast(appStrategy === 'allow' ? 'Keep at least one non-allowed app to block' : 'Select at least one installed app to block');
+    const existingProfile = customProfiles.find((profile) => profile.id === activeProfileId);
+    const nextProfileId = selectedAppIds.length > 0
+      ? existingProfile?.id ?? `custom-${Date.now()}`
+      : activeProfileId;
+    const nextProfiles = selectedAppIds.length > 0
+      ? [
+          {
+            id: nextProfileId,
+            name: `${activeMode.name} (${selectedAppIds.length})`,
+            desc: `${appStrategy === 'allow' ? 'Allowlist' : 'Blocklist'} • ${activeMode.name}`,
+            appIds: [...selectedAppIds],
+            strategy: appStrategy,
+            modeId: selectedModeId,
+          },
+          ...customProfiles.filter((profile) => profile.id !== nextProfileId),
+        ]
+      : customProfiles;
+
+    try {
+      await FocusLockStorage.setItem(storageKey, JSON.stringify({
+        ...persistedSettings,
+        activeProfileId: nextProfileId,
+        customProfiles: nextProfiles,
+      }));
+      setCustomProfiles(nextProfiles);
+      setActiveProfileId(nextProfileId);
+    } catch (error) {
+      console.error('[FocusLock] Settings could not be saved.', error);
+      showToast('Focus Lock settings could not be saved.');
       return;
     }
-    const id = `custom-${Date.now()}`;
-    const name = `${activeMode.name} (${selectedAppIds.length})`;
-    const created: FocusLockProfile = {
-      id,
-      name,
-      desc: `${appStrategy === 'allow' ? 'Allowlist' : 'Blocklist'} • ${activeMode.name}`,
-      appIds: [...selectedAppIds],
-      strategy: appStrategy,
-      modeId: selectedModeId,
-    };
-    setCustomProfiles((prev) => [created, ...prev]);
-    setActiveProfileId(id);
-    showToast(`Profile "${name}" saved & applied`);
+
+    if (Platform.OS !== 'android' || !focusLockNative?.setManualProtection) {
+      showToast('Settings saved. App blocking is available only in the Android build.');
+      return;
+    }
+
+    const enabled = selectedAppIds.length > 0 && effective.length > 0;
+    if (enabled && (!nativeStatus?.accessibilityEnabled || !nativeStatus.serviceRunning)) {
+      showToast(nativeStatus?.accessibilityEnabled
+        ? 'Settings saved. Reconnect Accessibility monitoring to enable blocking.'
+        : 'Settings saved. Enable the Focus Lock Accessibility service to enable blocking.');
+      setScreen('settings');
+      return;
+    }
+
+    try {
+      await focusLockNative.setManualProtection({
+        userId: focusLockUserId ?? 'local-user',
+        enabled,
+        strategy: appStrategy,
+        packageIds: appStrategy === 'allow' ? selectedAppIds : effective,
+        allowedPackageIds: appStrategy === 'allow' ? selectedAppIds : undefined,
+      });
+      const status = await refreshNativeState();
+      if (status?.manualProtectionEnabled !== enabled) {
+        throw new Error('Android did not confirm the saved protection setting.');
+      }
+      showToast(enabled
+        ? 'Settings saved and protection enabled'
+        : 'Settings saved; no apps are selected to block');
+    } catch (error) {
+      console.error('[FocusLock] Native protection settings could not be saved.', error);
+      showToast(error instanceof Error ? error.message : 'Android protection could not be enabled.');
+    }
   };
 
   const handleCycleAppLimit = (app: InstalledApp) => {
@@ -1978,12 +2085,6 @@ export default function FocusLockScreen() {
       return next;
     });
     showToast(`Reminder resumed for ${app.name}`);
-  };
-
-  const handleDeleteProfile = (profileId: string) => {
-    setCustomProfiles((prev) => prev.filter((p) => p.id !== profileId));
-    if (activeProfileId === profileId) setActiveProfileId('');
-    showToast('Custom profile deleted');
   };
 
   const handleToggleApp = (appId: string) => {
@@ -2253,22 +2354,6 @@ export default function FocusLockScreen() {
                     ) : null}
                   </View>
                 </View>
-                <TouchableOpacity
-                  testID="focus-lock-open-focus-centre"
-                  accessibilityRole="button"
-                  accessibilityLabel="Open Focus Centre"
-                  onPress={() => {
-                    if (typeof navigation?.navigate === 'function') navigation.navigate('FocusCenter');
-                  }}
-                  style={[styles.indigoSmallBtn, { alignItems: 'center', paddingVertical: 13 }]}
-                >
-                  <Text style={[styles.textXsBold, { color: '#FFFFFF' }]}>Open Focus Centre</Text>
-                </TouchableOpacity>
-                {Platform.OS === 'android' && nativeStatus && (!nativeStatus.accessibilityEnabled || !nativeStatus.serviceRunning) ? (
-                  <TouchableOpacity accessibilityRole="button" onPress={() => setScreen('settings')}>
-                    <Text style={[styles.text10Bold, { color: theme.amber }]}>Set up Android protection</Text>
-                  </TouchableOpacity>
-                ) : null}
               </View>
 
               {/* BLOCKING PROFILES */}
@@ -2281,16 +2366,20 @@ export default function FocusLockScreen() {
                     </Text>
                   </View>
                   <TouchableOpacity
-                    onPress={handleSaveDirectProfile}
+                    testID="focus-lock-save-settings"
+                    accessibilityRole="button"
+                    accessibilityLabel="Save Focus Lock settings"
+                    disabled={!hydrated || hydratedUserId !== (focusLockUserId ?? null)}
+                    onPress={() => void handleSaveSettings()}
                     style={[styles.smallPillBtn, { backgroundColor: theme.indigoSoft, borderColor: theme.indigoBorder }]}
                   >
-                    <Text style={[styles.text10Bold, { color: theme.indigoLight }]}>Save Profile</Text>
+                    <Text style={[styles.text10Bold, { color: theme.indigoLight }]}>Save</Text>
                   </TouchableOpacity>
                 </View>
                 {presetLists.length === 0 ? (
                 <SSDSSurface variant="outlined" radius="xl" padding="cardPadding">
                     <SSDSText variant="BodySecondary" style={{ color: theme.textMuted }}>
-                      Select apps in App Selection and tap &ldquo;Save Profile&rdquo; to save and apply your Focus Lock profile.
+                      Select apps in App Selection, then tap Save to save and enable your protection settings.
                     </SSDSText>
                   </SSDSSurface>
                 ) : (
@@ -2318,15 +2407,6 @@ export default function FocusLockScreen() {
                               {pl.appIds.length} apps • {pl.strategy === 'allow' ? 'Allowlist' : 'Blocklist'}
                             </Text>
                           </TouchableOpacity>
-                          {!pl.isPredefined && (
-                            <View style={[styles.rowGap6, { marginTop: 8 }]}>
-                              <TouchableOpacity onPress={() => handleDeleteProfile(pl.id)}>
-                                <Text style={{ fontSize: 10, fontWeight: '700', color: active ? '#FECDD3' : theme.rose }}>
-                                  Delete
-                                </Text>
-                              </TouchableOpacity>
-                            </View>
-                          )}
                         </View>
                       );
                     })}

@@ -1,40 +1,5 @@
 -- Forward-only remediation for 202611280003 chat security review findings.
 
--- Private entitlement probe: callable only by security-definer RPC owners,
--- never by authenticated PostgREST users.
-create or replace function public.study_chat_entitled_internal(user_id uuid)
-returns boolean
-language sql
-stable
-security definer
-set search_path = pg_catalog, public
-as $$
-  select exists (
-    select 1
-    from public.profiles p
-    where p.id = user_id
-      and p.status = 'active'
-      and p.plan in ('Pro', 'Elite')
-      and (p.premium_expires_at is null or p.premium_expires_at > now())
-  );
-$$;
-revoke all on function public.study_chat_entitled_internal(uuid) from public, anon, authenticated;
-
--- Public entitlement helper is restricted to the authenticated caller.
-create or replace function public.study_chat_entitled(user_id uuid default auth.uid())
-returns boolean
-language sql
-stable
-security definer
-set search_path = pg_catalog, public
-as $$
-  select auth.uid() is not null
-    and (user_id is null or user_id = auth.uid())
-    and public.study_chat_entitled_internal(auth.uid());
-$$;
-revoke all on function public.study_chat_entitled(uuid) from public, anon;
-grant execute on function public.study_chat_entitled(uuid) to authenticated;
-
 -- Private relationship probes for RPC internals.
 create or replace function public.is_study_friend_internal(user_a uuid, user_b uuid)
 returns boolean
@@ -101,8 +66,8 @@ $$;
 revoke all on function public.is_study_blocked(uuid, uuid) from public, anon;
 grant execute on function public.is_study_blocked(uuid, uuid) to authenticated;
 
--- Direct-conversation RLS helper: only a participant may evaluate the
--- caller/recipient entitlements, friendship, and block status.
+-- Direct-conversation RLS helper: only a participant may evaluate
+-- friendship and block status.
 create or replace function public.study_direct_pair_authorized(user_a uuid, user_b uuid)
 returns boolean
 language sql
@@ -112,8 +77,6 @@ set search_path = pg_catalog, public
 as $$
   select auth.uid() is not null
     and (user_a = auth.uid() or user_b = auth.uid())
-    and public.study_chat_entitled_internal(user_a)
-    and public.study_chat_entitled_internal(user_b)
     and public.is_study_friend_internal(user_a, user_b)
     and not public.is_study_blocked_internal(user_a, user_b);
 $$;
@@ -243,19 +206,13 @@ set search_path = pg_catalog, public
 as $$
 declare
   caller_id uuid := auth.uid();
-  participant_a uuid;
-  participant_b uuid;
-  conversation_id uuid;
+  v_participant_a uuid;
+  v_participant_b uuid;
+  v_conversation_id uuid;
 begin
   if caller_id is null then raise exception 'Authentication required'; end if;
   if target_user_id is null or target_user_id = caller_id then
     raise exception 'Invalid conversation';
-  end if;
-  if not public.study_chat_entitled_internal(caller_id) then
-    raise exception 'Premium membership is required for Direct Chat';
-  end if;
-  if not public.study_chat_entitled_internal(target_user_id) then
-    raise exception 'Direct Chat is available only while the other user has Premium';
   end if;
   if not public.is_study_friend_internal(caller_id, target_user_id) then
     raise exception 'Direct chat is available only for accepted friends';
@@ -265,24 +222,24 @@ begin
   end if;
 
   if caller_id < target_user_id then
-    participant_a := caller_id;
-    participant_b := target_user_id;
+    v_participant_a := caller_id;
+    v_participant_b := target_user_id;
   else
-    participant_a := target_user_id;
-    participant_b := caller_id;
+    v_participant_a := target_user_id;
+    v_participant_b := caller_id;
   end if;
 
   insert into public.study_direct_conversations (participant_a, participant_b)
-  values (participant_a, participant_b)
+  values (v_participant_a, v_participant_b)
   on conflict (participant_a, participant_b) do nothing;
 
-  select c.id into conversation_id
-  from public.study_direct_conversations c
-  where c.participant_a = participant_a
-    and c.participant_b = participant_b;
+  select conversation.id into v_conversation_id
+  from public.study_direct_conversations as conversation
+  where conversation.participant_a = v_participant_a
+    and conversation.participant_b = v_participant_b;
 
-  if conversation_id is null then raise exception 'Could not open direct conversation'; end if;
-  return conversation_id;
+  if v_conversation_id is null then raise exception 'Could not open direct conversation'; end if;
+  return v_conversation_id;
 end;
 $$;
 revoke all on function public.get_study_direct_conversation(uuid) from public, anon;
@@ -304,7 +261,6 @@ declare
   conversation_rec public.study_direct_conversations%rowtype;
   reply_rec public.study_direct_messages%rowtype;
   message_id uuid;
-  other_user_id uuid;
   cleaned text := btrim(coalesce(message, ''));
 begin
   if caller_id is null then raise exception 'Authentication required'; end if;
@@ -323,16 +279,6 @@ begin
     raise exception 'Only conversation participants can send messages';
   end if;
 
-  if conversation_rec.participant_a = caller_id then
-    other_user_id := conversation_rec.participant_b;
-  else
-    other_user_id := conversation_rec.participant_a;
-  end if;
-
-  if not public.study_chat_entitled_internal(caller_id)
-     or not public.study_chat_entitled_internal(other_user_id) then
-    raise exception 'Premium membership is required for both Direct Chat participants';
-  end if;
   if not public.is_study_friend_internal(conversation_rec.participant_a, conversation_rec.participant_b) then
     raise exception 'Direct chat is available only for accepted friends';
   end if;
@@ -392,9 +338,6 @@ declare
   second_word text;
 begin
   if caller_id is null then raise exception 'Authentication required'; end if;
-  if not public.study_chat_entitled_internal(caller_id) then
-    raise exception 'Premium membership is required for Group Chat';
-  end if;
   if not public.is_study_group_member(group_id) then
     raise exception 'Only group members can send messages';
   end if;
@@ -409,7 +352,7 @@ begin
     and membership.status = 'active';
 
   if channel_id = 'announcements'
-     and member_role not in ('Owner', 'Admin', 'Moderator', 'Mentor') then
+     and (member_role is null or member_role not in ('Owner', 'Admin', 'Moderator', 'Mentor')) then
     raise exception 'Only group administrators and mentors can post announcements';
   end if;
 
@@ -492,10 +435,6 @@ begin
      and conversation_rec.participant_b <> caller_id then
     raise exception 'Only conversation participants can modify messages';
   end if;
-  if not public.study_chat_entitled_internal(conversation_rec.participant_a)
-     or not public.study_chat_entitled_internal(conversation_rec.participant_b) then
-    raise exception 'Premium membership is required for both Direct Chat participants';
-  end if;
   if not public.is_study_friend_internal(conversation_rec.participant_a, conversation_rec.participant_b)
      or public.is_study_blocked_internal(conversation_rec.participant_a, conversation_rec.participant_b) then
     raise exception 'Direct message modification is unavailable';
@@ -552,10 +491,6 @@ begin
   if conversation_rec.participant_a <> caller_id
      and conversation_rec.participant_b <> caller_id then
     raise exception 'Only conversation participants can react';
-  end if;
-  if not public.study_chat_entitled_internal(conversation_rec.participant_a)
-     or not public.study_chat_entitled_internal(conversation_rec.participant_b) then
-    raise exception 'Premium membership is required for both Direct Chat participants';
   end if;
   if public.is_study_blocked_internal(conversation_rec.participant_a, conversation_rec.participant_b)
      or not public.is_study_friend_internal(conversation_rec.participant_a, conversation_rec.participant_b) then

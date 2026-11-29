@@ -197,7 +197,7 @@ describe('Focus Lock P2 Feature Completion', () => {
     await waitFor(() => expect(view.getByText('1 blocked')).toBeTruthy());
 
     await act(async () => {
-      fireEvent.press(view.getByText('Save Profile'));
+      fireEvent.press(view.getByTestId('focus-lock-save-settings'));
     });
 
     await waitFor(() => expect(view.getByText('Quick Lock (1)')).toBeTruthy());

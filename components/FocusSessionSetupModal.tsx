@@ -33,8 +33,6 @@ import {
 } from '../lib/focusSetup';
 import { useTheme } from '../lib/theme';
 import { getPreferredSubjectOptions, normalizeSubjectList } from '../lib/subjectRegistry';
-import { focusLockNative } from '../lib/focusLockNative';
-import { readFocusLockSnapshot } from '../lib/focusLockSnapshot';
 
 export type FocusSessionMode = 'timer' | 'stopwatch' | 'pomodoro';
 export type FocusSessionSelection = 'schedule' | 'manual' | null;
@@ -264,8 +262,6 @@ export function FocusSessionSetupModal({
   );
   const customInputRef = useRef<TextInput | null>(null);
   const wasVisibleRef = useRef(false);
-  const [focusLockReady, setFocusLockReady] = useState<boolean | null>(null);
-  const [focusLockApps, setFocusLockApps] = useState(0);
 
   const isDark = scheme === 'dark';
   const surfaceBg = isDark ? '#18191C' : colors.surface;
@@ -287,37 +283,6 @@ export function FocusSessionSetupModal({
       );
     }
   }, [value.durationMinutes, value.selection, visible]);
-
-  useEffect(() => {
-    if (!visible) return;
-    let active = true;
-    void Promise.all([
-      readFocusLockSnapshot(state.user?.id),
-      focusLockNative?.getBlockingStatus() ?? Promise.resolve(null),
-    ]).then(([snapshot, status]) => {
-      if (!active) return;
-      const selectedAppIds = snapshot?.selectedAppIds ?? [];
-      setFocusLockApps(selectedAppIds.length);
-      setFocusLockReady(Boolean(status?.accessibilityEnabled && status?.serviceRunning));
-      if (value.focusLock === undefined) {
-        onChange({
-          ...value,
-          focusLock: {
-            enabled: false,
-            profileId: snapshot?.activeProfileId || snapshot?.selectedModeId,
-            selectedAppIds,
-            strategy: snapshot?.appStrategy ?? 'block',
-            strictLevel: snapshot?.strictLevel ?? 1,
-          },
-        });
-      }
-    }).catch(() => {
-      if (active) setFocusLockReady(false);
-    });
-    return () => { active = false; };
-  // Snapshot is deliberately read only when opening the sheet.
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [visible, state.user?.id]);
 
   const close = () => {
     Keyboard.dismiss();
@@ -489,12 +454,17 @@ export function FocusSessionSetupModal({
   const handleContinuePress = () => {
     if (!isDurationValid) return;
     Keyboard.dismiss();
+    const continueWithoutFocusLock = (nextValue: FocusSessionSetup) => {
+      const sessionSetup = { ...nextValue };
+      delete sessionSetup.focusLock;
+      onContinue(sessionSetup);
+    };
     if (isDurationRequired && customActive) {
       if (!customValidation.valid) return;
-      onContinue({ ...value, durationMinutes: customValidation.minutes });
+      continueWithoutFocusLock({ ...value, durationMinutes: customValidation.minutes });
       return;
     }
-    onContinue(value);
+    continueWithoutFocusLock(value);
   };
 
   const usableHeight = Math.max(280, height - insets.top - insets.bottom);
@@ -695,48 +665,6 @@ export function FocusSessionSetupModal({
                       </Pressable>
                     </View>
                   ) : null}
-
-                  <View style={[styles.selectedScheduleCard, { backgroundColor: surfaceAltBg, borderColor: colors.border, marginTop: 4 }]}>
-                    <View style={{ flex: 1, gap: 2 }}>
-                      <Txt color={colors.text} size={13} weight="800">Focus Lock</Txt>
-                      <Txt color={colors.textMuted} size={11}>
-                        {Platform.OS === 'web'
-                          ? 'Timer-only on web preview.'
-                          : focusLockReady === null
-                            ? 'Checking Android protection…'
-                            : focusLockReady
-                              ? `${focusLockApps} selected app${focusLockApps === 1 ? '' : 's'} · service ready`
-                              : 'Android service needs setup before protected focus can start.'}
-                      </Txt>
-                      {value.focusLock?.enabled ? (
-                        <Pressable
-                          accessibilityRole="button"
-                          accessibilityLabel="Cycle Focus Lock strict level"
-                          onPress={() => update({ focusLock: { ...value.focusLock!, strictLevel: ((value.focusLock?.strictLevel ?? 1) % 3) + 1 } })}
-                          style={{ alignSelf: 'flex-start', marginTop: 2 }}
-                        >
-                          <Txt color={colors.blue} size={11} weight="800">
-                            {value.focusLock.profileId || 'Quick profile'} · Strict level {value.focusLock.strictLevel ?? 1}
-                          </Txt>
-                        </Pressable>
-                      ) : null}
-                    </View>
-                    <Pressable
-                      accessibilityRole="switch"
-                      accessibilityLabel="Enable Focus Lock for this session"
-                      accessibilityState={{ checked: Boolean(value.focusLock?.enabled), disabled: Platform.OS === 'web' }}
-                      disabled={Platform.OS === 'web'}
-                      onPress={() => update({ focusLock: { ...(value.focusLock ?? { enabled: false }), enabled: !value.focusLock?.enabled } })}
-                      style={[styles.durationPill, { backgroundColor: value.focusLock?.enabled ? colors.blue : surfaceBg, borderColor: value.focusLock?.enabled ? colors.blue : colors.border, minWidth: 72 }]}
-                    >
-                      <Txt color={value.focusLock?.enabled ? '#FFFFFF' : colors.text} size={11} weight="800">
-                        {value.focusLock?.enabled ? 'On' : 'Off'}
-                      </Txt>
-                    </Pressable>
-                    <Pressable accessibilityRole="button" accessibilityLabel="Manage Focus Lock settings" onPress={() => navigation?.navigate('FocusLock' as never)} style={{ marginLeft: 8 }}>
-                      <Ionicons name="settings-outline" size={20} color={colors.blue} />
-                    </Pressable>
-                  </View>
 
                   {isDurationRequired ? (
                     <>

@@ -191,7 +191,8 @@ describe('Focus Lock P1 High-Priority Fixes', () => {
 
   it('keeps session pause and resume controls in Focus Centre, not Focus Lock', async () => {
     const view = renderWithSSDS(<FocusLockScreen />);
-    await waitFor(() => expect(view.getByText('Open Focus Centre')).toBeTruthy());
+    await waitFor(() => expect(view.getByTestId('focus-lock-save-settings')).toBeTruthy());
+    expect(view.queryByText('Open Focus Centre')).toBeNull();
     expect(view.queryByText('Pause')).toBeNull();
     expect(view.queryByText('Resume')).toBeNull();
     expect(view.queryByText('Start Focus Session')).toBeNull();

@@ -3049,6 +3049,7 @@ export default function StudySakhaGroupsRN() {
           senderName,
           senderInitials,
           senderRole,
+          replyToId: threadMessage?.id ?? null,
           attachment: attachmentToSend
             ? { name: attachmentToSend.name, size: attachmentToSend.size, pages: attachmentToSend.pages }
             : null,

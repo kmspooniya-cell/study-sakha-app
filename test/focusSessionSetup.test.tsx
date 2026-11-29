@@ -1,7 +1,7 @@
 import React from 'react';
 import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
 import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
-import { AppState, type AppStateStatus } from 'react-native';
+import { Alert, AppState, type AppStateStatus } from 'react-native';
 import {
   endGroupRoomFocus,
   getGroupRoomFocusActivity,
@@ -572,6 +572,7 @@ describe('shared focus session setup', () => {
 
   it('automatically saves a naturally completed timer exactly once', async () => {
     jest.useFakeTimers();
+    const alertSpy = jest.spyOn(Alert, 'alert');
     mockRoute.params = {
       focusSession: { mode: 'timer', durationMinutes: 1, selection: null, tag: '', task: null },
     };
@@ -597,6 +598,8 @@ describe('shared focus session setup', () => {
       seconds: 60,
     }));
     expect(mockStore.dispatch).toHaveBeenCalledWith(expect.objectContaining({ type: 'upsertFocusHistory' }));
+    expect(mockNavigation.navigate).not.toHaveBeenCalledWith('FocusLock');
+    expect(alertSpy).not.toHaveBeenCalled();
     jest.clearAllTimers();
     jest.useRealTimers();
   });

@@ -5,8 +5,8 @@
  * Syncs brand-guidelines.md colors → design-tokens.json → design-tokens.css
  *
  * Usage:
- *   node sync-brand-to-tokens.cjs
- *   node sync-brand-to-tokens.cjs --dry-run
+ *   node sync-brand-to-tokens.cjs --brand-file <path>
+ *   node sync-brand-to-tokens.cjs --brand-file <path> --dry-run
  */
 
 const fs = require('fs');
@@ -14,7 +14,6 @@ const path = require('path');
 const { execFileSync } = require('child_process');
 
 // Paths
-const BRAND_GUIDELINES = 'docs/brand-guidelines.md';
 const DESIGN_TOKENS_JSON = 'assets/design-tokens.json';
 const DESIGN_TOKENS_CSS = 'assets/design-tokens.css';
 const GENERATE_TOKENS_SCRIPT = '.claude/skills/design-system/scripts/generate-tokens.cjs';
@@ -189,11 +188,20 @@ function updateDesignTokens(tokens, colors) {
  */
 function main() {
   const dryRun = process.argv.includes('--dry-run');
+  const brandFileIndex = process.argv.indexOf('--brand-file');
+  const brandFile = brandFileIndex !== -1 ? process.argv[brandFileIndex + 1] : null;
 
   console.log('🔄 Syncing brand guidelines → design tokens\n');
 
+  if (!brandFile) {
+    console.error('Specify a brand guidelines path with --brand-file');
+    process.exit(1);
+  }
+
   // Read brand guidelines
-  const guidelinesPath = path.resolve(process.cwd(), BRAND_GUIDELINES);
+  const guidelinesPath = path.isAbsolute(brandFile)
+    ? brandFile
+    : path.resolve(process.cwd(), brandFile);
   if (!fs.existsSync(guidelinesPath)) {
     console.error(`❌ Brand guidelines not found: ${guidelinesPath}`);
     process.exit(1);

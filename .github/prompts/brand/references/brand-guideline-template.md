@@ -128,7 +128,7 @@ Minimum clear space = height of logo mark
 
 1. Copy template above
 2. Fill in brand-specific values
-3. Save as `docs/brand-guidelines.md`
+3. Save in a location supplied for the task
 4. Reference in content workflows
 
 ## Extractable Fields

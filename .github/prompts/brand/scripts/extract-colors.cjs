@@ -21,9 +21,6 @@
 const fs = require("fs");
 const path = require("path");
 
-// Default brand guidelines path
-const DEFAULT_GUIDELINES_PATH = "docs/brand-guidelines.md";
-
 /**
  * Extract hex colors from markdown content
  */
@@ -236,11 +233,16 @@ function main() {
   const showPalette = args.includes("--palette");
   const brandFileIdx = args.indexOf("--brand-file");
   const brandFile =
-    brandFileIdx !== -1 ? args[brandFileIdx + 1] : DEFAULT_GUIDELINES_PATH;
+    brandFileIdx !== -1 ? args[brandFileIdx + 1] : null;
   const brandFileValue = brandFileIdx !== -1 ? args[brandFileIdx + 1] : null;
   const imagePath = args.find(
     (a) => !a.startsWith("--") && a !== brandFileValue
   );
+
+  if (!brandFile) {
+    console.error("Specify a brand guidelines path with --brand-file");
+    process.exit(1);
+  }
 
   // Load brand palette
   const brandPalette = parseBrandColors(brandFile);
