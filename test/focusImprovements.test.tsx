@@ -497,6 +497,23 @@ describe('Focus Centre UX, Navigation & Smart Duration Improvements', () => {
       fireEvent.press(view.getByText('Continue to Full Focus'));
       expect(onContinue).toHaveBeenLastCalledWith(expect.objectContaining({ durationMinutes: 15 }));
     });
+
+    it('passes every selected preset and the latest custom duration to onContinue', () => {
+      const continued: FocusSessionSetup[] = [];
+      const onContinue = (value: FocusSessionSetup) => continued.push(value);
+      const view = render(<ControlledSetupModal onContinue={onContinue} />);
+
+      for (const [label, minutes] of [['15m', 15], ['40m', 40], ['25m', 25]] as const) {
+        fireEvent.press(view.getByText(label));
+        fireEvent.press(view.getByText('Continue to Full Focus'));
+        expect(continued[continued.length - 1]).toMatchObject({ durationMinutes: minutes });
+      }
+
+      fireEvent.press(view.getByLabelText('Custom duration'));
+      fireEvent.changeText(view.getByLabelText('Custom duration minutes'), '30');
+      fireEvent.press(view.getByText('Continue to Full Focus'));
+      expect(continued[continued.length - 1]).toMatchObject({ durationMinutes: 30 });
+    });
   });
 
   describe('Part 4 — Smart Add from Schedule Integration', () => {
@@ -535,10 +552,23 @@ describe('Focus Centre UX, Navigation & Smart Duration Improvements', () => {
         durationMinutes: 60,
         durationLabel: '60 min',
       };
+      const taskWithoutDuration = {
+        id: 'plan-no-duration',
+        category: 'Tasks' as const,
+        title: 'Unscheduled Duration',
+        subject: 'History',
+        date: today,
+      };
+      const taskWithZeroDuration = {
+        ...taskWithoutDuration,
+        id: 'plan-zero-duration',
+        title: 'Zero Duration Plan',
+        durationMinutes: 0,
+      };
 
       mockStoreState = {
         ...mockStoreState,
-        plannerScheduleItems: [taskA, taskB, taskC],
+        plannerScheduleItems: [taskA, taskB, taskC, taskWithoutDuration, taskWithZeroDuration],
         focusHistory: [
           // Task B: 15m + 10m = 25m eligible; plus duplicate, break, meditation, interrupted (excluded)
           { id: 'b1', sessionId: 'b1', taskId: 'plan-b', scheduleId: 'plan-b', scheduleOccurrenceId: `plan-b::${today}`, date: today, completedAt: `${today}T11:15:00.000Z`, focusedSeconds: 15 * 60, actualSeconds: 15 * 60, status: 'saved_early', sessionType: 'study' },
@@ -567,8 +597,14 @@ describe('Focus Centre UX, Navigation & Smart Duration Improvements', () => {
       fireEvent.press(view.getByText('Add from Schedule'));
       fireEvent.press(view.getByText('Modern History Revision'));
       expect(view.getByLabelText('Custom duration minutes').props.value).toBe('60');
+      fireEvent.press(view.getByText('Continue to Full Focus'));
+      expect(onContinue).toHaveBeenLastCalledWith(expect.objectContaining({
+        durationMinutes: 60,
+        task: expect.objectContaining({ id: 'plan-a' }),
+      }));
 
       // Case B: 60m planned, 25m focused -> 35m auto-filled + manual override to 20m
+      onContinue.mockClear();
       fireEvent.press(view.getByText('Change'));
       fireEvent.press(view.getByText('Polity Laxmikanth Ch 4'));
       expect(view.getByLabelText('Custom duration minutes').props.value).toBe('35');
@@ -592,6 +628,28 @@ describe('Focus Centre UX, Navigation & Smart Duration Improvements', () => {
       expect(view.getByLabelText('Custom duration minutes').props.value).toBe('0');
       expect(view.getByText(/already complete/i)).toBeTruthy();
 
+      fireEvent.press(view.getByText('Continue to Full Focus'));
+      expect(onContinue).not.toHaveBeenCalled();
+
+      fireEvent.press(view.getByText('Change'));
+      fireEvent.press(view.getByRole('tab', { name: 'Upcoming' }));
+      fireEvent.press(view.getByText('Unscheduled Duration'));
+      expect(view.getByLabelText('Custom duration minutes').props.value).toBe('');
+      expect(view.getByText('This scheduled task has no planned duration. Enter a duration to continue.')).toBeTruthy();
+      fireEvent.press(view.getByText('Continue to Full Focus'));
+      expect(onContinue).not.toHaveBeenCalled();
+
+      fireEvent.changeText(view.getByLabelText('Custom duration minutes'), '30');
+      fireEvent.press(view.getByText('Continue to Full Focus'));
+      expect(onContinue).toHaveBeenCalledWith(expect.objectContaining({
+        durationMinutes: 30,
+        task: expect.objectContaining({ id: 'plan-no-duration' }),
+      }));
+
+      onContinue.mockClear();
+      fireEvent.press(view.getByText('Change'));
+      fireEvent.press(view.getByText('Zero Duration Plan'));
+      expect(view.getByText('This scheduled task has no planned duration. Enter a duration to continue.')).toBeTruthy();
       fireEvent.press(view.getByText('Continue to Full Focus'));
       expect(onContinue).not.toHaveBeenCalled();
     });

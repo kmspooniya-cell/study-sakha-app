@@ -4138,7 +4138,7 @@ export default function StudySakhaGroupsRN() {
           lockedWrite={currentChan.lockedWrite}
           value={chatInput}
           onChangeText={setChatInput}
-          onSend={() => { void handleSendMessage(); }}
+          onSend={() => handleSendMessage()}
           sending={isSendingMessage}
           keyboardVisible={keyboardVisible}
           replyingTo={threadMessage}

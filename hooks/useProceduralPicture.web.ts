@@ -12,8 +12,11 @@ export function useProceduralPicture(
   preview = false,
 ) {
   const [canvas, setCanvas] = useState<HTMLCanvasElement | null>(null);
-  const renderer = preview ? previewRenderers[themeId] : mainRenderers[themeId].renderer;
-  const isStatic = mainRenderers[themeId].isStatic === true;
+  const mainEntry = mainRenderers[themeId] ?? mainRenderers.obsidian;
+  const renderer = preview
+    ? (previewRenderers[themeId] ?? previewRenderers.obsidian)
+    : mainEntry.renderer;
+  const isStatic = mainEntry.isStatic === true;
 
   useEffect(() => {
     if (!active || width < 1 || height < 1) return;

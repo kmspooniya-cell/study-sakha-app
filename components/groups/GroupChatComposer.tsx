@@ -1,10 +1,8 @@
 import React, { useCallback, useState } from 'react';
 import {
-  ActivityIndicator,
   Platform,
   Pressable,
   Text,
-  TextInput,
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -12,12 +10,10 @@ import {
   FileText,
   Image as ImageIcon,
   Lock,
-  Paperclip,
-  Send,
-  Smile,
   X,
 } from 'lucide-react-native';
 import { useTheme } from '../../lib/theme';
+import { WhatsAppComposer } from '../chat/WhatsAppComposer';
 import type { ChatAttachment, ChatMessageItem } from './types';
 
 const COMMON_EMOJIS = ['👍', '❤️', '🔥', '💡', '👏', '🎯', '📚', '✅', '🙏', '💪', '✍️', '😊'];
@@ -27,7 +23,7 @@ export interface GroupChatComposerProps {
   lockedWrite: boolean;
   value: string;
   onChangeText: (text: string) => void;
-  onSend: () => void;
+  onSend: () => void | Promise<void>;
   sending: boolean;
   keyboardVisible: boolean;
   replyingTo: ChatMessageItem | null;
@@ -57,11 +53,8 @@ export const GroupChatComposer = React.memo(function GroupChatComposer({
 }: GroupChatComposerProps) {
   const { colors, f } = useTheme();
   const insets = useSafeAreaInsets();
-  const [inputHeight, setInputHeight] = useState(42);
   const [showAttachMenu, setShowAttachMenu] = useState(false);
   const [showEmojiTray, setShowEmojiTray] = useState(false);
-
-  const canSend = !lockedWrite && !sending && (Boolean(value.trim()) || Boolean(pendingAttachment));
 
   const handleInsertEmoji = useCallback(
     (emoji: string) => {
@@ -315,120 +308,35 @@ export const GroupChatComposer = React.memo(function GroupChatComposer({
         </View>
       )}
 
-      {/* Main Input Row */}
-      <View
-        style={{
-          flexDirection: 'row',
-          alignItems: 'flex-end',
-          gap: 6,
-          paddingHorizontal: 10,
-          paddingTop: 8,
+      <WhatsAppComposer
+        value={value}
+        onTextChange={onChangeText}
+        onSendMessage={() => onSend()}
+        onAttachPress={() => {
+          setShowEmojiTray(false);
+          setShowAttachMenu((open) => !open);
         }}
-      >
-        <Pressable
-          onPress={() => {
-            setShowEmojiTray(false);
-            setShowAttachMenu((v) => !v);
-          }}
-          accessibilityRole="button"
-          accessibilityLabel="Attach file or image"
-          style={({ pressed }) => ({
-            width: 44,
-            height: 44,
-            borderRadius: 22,
-            alignItems: 'center',
-            justifyContent: 'center',
-            backgroundColor: showAttachMenu || pressed ? colors.surfaceAlt : 'transparent',
-          })}
-        >
-          <Paperclip size={20} color={showAttachMenu ? colors.blue : colors.textSecondary} />
-        </Pressable>
-
-        <View
-          style={{
-            flex: 1,
-            minHeight: 42,
-            maxHeight: 120,
-            borderRadius: 21,
-            borderWidth: 1,
-            borderColor: colors.borderSubtle,
-            backgroundColor: colors.surfaceAlt,
-            flexDirection: 'row',
-            alignItems: 'flex-end',
-            paddingLeft: 14,
-            paddingRight: 6,
-          }}
-        >
-          <TextInput
-            value={value}
-            onChangeText={onChangeText}
-            onContentSizeChange={(e) => {
-              const h = e.nativeEvent.contentSize.height + 16;
-              setInputHeight(Math.min(116, Math.max(42, h)));
-            }}
-            placeholder={`Message #${channelName}…`}
-            placeholderTextColor={colors.textMuted}
-            multiline
-            maxLength={2000}
-            returnKeyType={Platform.OS === 'web' ? 'send' : 'default'}
-            onSubmitEditing={Platform.OS === 'web' ? onSend : undefined}
-            blurOnSubmit={false}
-            style={{
-              flex: 1,
-              fontSize: f(14.5),
-              lineHeight: f(20),
-              color: colors.textPrimary,
-              minHeight: 42,
-              height: inputHeight,
-              maxHeight: 116,
-              paddingTop: 10,
-              paddingBottom: 10,
-              textAlignVertical: 'center',
-              ...(Platform.OS === 'web' ? ({ outlineStyle: 'none' } as any) : {}),
-            }}
-          />
-
-          <Pressable
-            onPress={() => {
-              setShowAttachMenu(false);
-              setShowEmojiTray((v) => !v);
-            }}
-            accessibilityRole="button"
-            accessibilityLabel="Toggle emoji picker"
-            style={{
-              width: 38,
-              height: 42,
-              alignItems: 'center',
-              justifyContent: 'center',
-            }}
-          >
-            <Smile size={20} color={showEmojiTray ? colors.blue : colors.textMuted} />
-          </Pressable>
-        </View>
-
-        <Pressable
-          disabled={!canSend}
-          onPress={onSend}
-          accessibilityRole="button"
-          accessibilityLabel="Send message"
-          testID="group-chat-send-btn"
-          style={({ pressed }) => ({
-            width: 44,
-            height: 44,
-            borderRadius: 22,
-            alignItems: 'center',
-            justifyContent: 'center',
-            backgroundColor: canSend ? colors.blue : colors.surfaceAlt,
-            opacity: pressed ? 0.85 : 1,
-          })}
-        >
-          {sending ? (
-            <ActivityIndicator size="small" color="#FFFFFF" />
-          ) : (
-            <Send size={18} color={canSend ? '#FFFFFF' : colors.textFaint} />
-          )}
-        </Pressable>
-      </View>
+        onCameraPress={() => {
+          setShowEmojiTray(false);
+          setShowAttachMenu(false);
+          onPickImage();
+        }}
+        onEmojiPress={() => {
+          setShowAttachMenu(false);
+          setShowEmojiTray((open) => !open);
+        }}
+        emojiActive={showEmojiTray}
+        attachmentActive={showAttachMenu}
+        placeholder={`Message #${channelName}…`}
+        primaryColor={colors.blue}
+        disabled={lockedWrite}
+        sending={sending}
+        hasPendingContent={Boolean(pendingAttachment)}
+        maxLength={2000}
+        submitOnEnter={Platform.OS === 'web'}
+        sendAccessibilityLabel="Send message"
+        testID="group-chat-send-btn"
+      />
     </View>
   );
 });

@@ -343,6 +343,60 @@ describe('shared focus session setup', () => {
     expect(active.getByText('Polity')).toBeTruthy();
   });
 
+  it('initializes a supplied 60-minute timer with the matching countdown', async () => {
+    mockRoute.params = {
+      focusSession: {
+        mode: 'timer',
+        durationMinutes: 60,
+        selection: 'schedule',
+        tag: 'Polity',
+        task: { id: 'scheduled-task', category: 'Tasks', title: 'Review Polity', subject: 'Polity' },
+      },
+    };
+
+    const view = render(<FocusCenterScreen />);
+    await act(async () => { await Promise.resolve(); });
+
+    expect(view.getByText('60:00')).toBeTruthy();
+    expect(view.getByText('Review Polity · Polity')).toBeTruthy();
+  });
+
+  it('initializes Pomodoro with its selected work duration', async () => {
+    mockRoute.params = {
+      focusSession: {
+        mode: 'pomodoro',
+        durationMinutes: 40,
+        selection: null,
+        tag: 'History',
+        task: null,
+      },
+    };
+
+    const view = render(<FocusCenterScreen />);
+    await act(async () => { await Promise.resolve(); });
+
+    expect(view.getByText('POMODORO')).toBeTruthy();
+    expect(view.getByText('40:00')).toBeTruthy();
+  });
+
+  it('accepts a duration-independent stopwatch setup with zero duration', async () => {
+    mockRoute.params = {
+      focusSession: {
+        mode: 'stopwatch',
+        durationMinutes: 0,
+        selection: null,
+        tag: '',
+        task: null,
+      },
+    };
+
+    const view = render(<FocusCenterScreen />);
+    await act(async () => { await Promise.resolve(); });
+
+    expect(view.getByText('STOPWATCH')).toBeTruthy();
+    expect(view.getByText('00:00')).toBeTruthy();
+  });
+
   it('counts down a five-minute break started from stopwatch mode without recording break time', async () => {
     jest.useFakeTimers();
     mockRoute.params = {

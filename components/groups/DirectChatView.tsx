@@ -17,7 +17,6 @@ import {
   Flag,
   Pencil,
   Pin,
-  Send,
   ShieldAlert,
   Search,
   Smile,
@@ -25,6 +24,7 @@ import {
   X,
 } from 'lucide-react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { WhatsAppComposer } from '../chat/WhatsAppComposer';
 import { useTheme } from '../../lib/theme';
 import { useSSDSTheme, SSDSAvatar } from '../../lib/ssds';
 import { supabase } from '../../lib/supabase';
@@ -458,61 +458,23 @@ export function DirectChatView({ friend, onBack, onToast }: DirectChatViewProps)
 
       <View
         style={{
-          flexDirection: 'row',
-          alignItems: 'flex-end',
-          gap: 8,
-          paddingHorizontal: 10,
-          paddingTop: 8,
           paddingBottom: Math.max(insets.bottom, 8),
           borderTopWidth: 1,
           borderTopColor: colors.border,
           backgroundColor: colors.surface,
         }}
       >
-        <View
-          style={{
-            flex: 1,
-            minHeight: 44,
-            maxHeight: 116,
-            borderRadius: 22,
-            borderWidth: 1,
-            borderColor: colors.border,
-            backgroundColor: colors.surfaceAlt,
-            paddingHorizontal: 14,
-            justifyContent: 'center',
-          }}
-        >
-          <TextInput
-            value={input}
-            onChangeText={setInput}
-            placeholder={`Message ${friend.display_name.split(' ')[0]}…`}
-            placeholderTextColor={colors.textMuted}
-            multiline
-            maxLength={2000}
-            style={{ maxHeight: 116, color: colors.textPrimary, fontSize: f(14), paddingVertical: 10 }}
-          />
-        </View>
-        <Pressable
-          disabled={!input.trim() || !conversationId || sending}
-          onPress={() => void handleSend()}
-          accessibilityRole="button"
-          accessibilityLabel="Send direct message"
-          style={{
-            width: 44,
-            height: 44,
-            borderRadius: 22,
-            alignItems: 'center',
-            justifyContent: 'center',
-            backgroundColor: input.trim() && conversationId ? colors.brandPrimary : colors.surfaceAlt,
-            opacity: sending ? 0.7 : 1,
-          }}
-        >
-          {sending ? (
-            <ActivityIndicator size="small" color="#FFFFFF" />
-          ) : (
-            <Send size={18} color={input.trim() && conversationId ? '#FFFFFF' : colors.textFaint} />
-          )}
-        </Pressable>
+        <WhatsAppComposer
+          value={input}
+          onTextChange={setInput}
+          onSendMessage={() => handleSend()}
+          placeholder={`Message ${friend.display_name.split(' ')[0]}…`}
+          primaryColor={colors.brandPrimary}
+          sendDisabled={!conversationId}
+          sending={sending}
+          maxLength={2000}
+          sendAccessibilityLabel="Send direct message"
+        />
       </View>
     </KeyboardAvoidingView>
   );

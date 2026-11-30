@@ -338,10 +338,9 @@ export function FocusSessionSetupModal({
   };
 
   const handleChangeCustomDuration = (rawText: string) => {
-    const sanitized = rawText.replace(/[^0-9]/g, '');
     setCustomActive(true);
-    setCustomDurationText(sanitized);
-    const result = validateCustomFocusDuration(sanitized);
+    setCustomDurationText(rawText);
+    const result = validateCustomFocusDuration(rawText);
     if (result.valid) {
       update({ durationMinutes: result.minutes });
     }
@@ -356,14 +355,9 @@ export function FocusSessionSetupModal({
       : value.tag
         ? (value.tagType ?? 'subject')
         : undefined;
-    const nextDuration = summary.remainingMinutes !== null
-      ? summary.remainingMinutes
-      : value.durationMinutes;
-
-    if (summary.remainingMinutes !== null) {
-      setCustomActive(true);
-      setCustomDurationText(String(summary.remainingMinutes));
-    }
+    const nextDuration = summary.remainingMinutes ?? 0;
+    setCustomActive(true);
+    setCustomDurationText(summary.remainingMinutes === null ? '' : String(summary.remainingMinutes));
 
     update({
       task: occurrence.item,
@@ -454,22 +448,15 @@ export function FocusSessionSetupModal({
   const handleContinuePress = () => {
     if (!isDurationValid) return;
     Keyboard.dismiss();
-    const continueWithoutFocusLock = (nextValue: FocusSessionSetup) => {
-      const sessionSetup = { ...nextValue };
-      delete sessionSetup.focusLock;
-      onContinue(sessionSetup);
-    };
-    if (isDurationRequired && customActive) {
-      if (!customValidation.valid) return;
-      continueWithoutFocusLock({ ...value, durationMinutes: customValidation.minutes });
-      return;
-    }
-    continueWithoutFocusLock(value);
+    const sessionSetup = { ...value };
+    delete sessionSetup.focusLock;
+    onContinue(sessionSetup);
   };
 
   const usableHeight = Math.max(280, height - insets.top - insets.bottom);
   const showZeroCompleteBanner = Boolean(
-    selectedScheduleSummary?.isTaskComplete &&
+    selectedScheduleSummary?.plannedSeconds &&
+    selectedScheduleSummary.isTaskComplete &&
     (value.durationMinutes === 0 || (customActive && customDurationText.trim() === '0')),
   );
 
@@ -757,6 +744,12 @@ export function FocusSessionSetupModal({
                               This task is already complete (0 min remaining). Enter 1–{MAX_FOCUS_DURATION_MINUTES} min or choose a preset.
                             </Txt>
                           </View>
+                        ) : selectedScheduleSummary &&
+                          (selectedScheduleSummary.plannedSeconds === null || selectedScheduleSummary.plannedSeconds <= 0) &&
+                          !customValidation.valid ? (
+                          <Txt color={dangerColor} size={11.5} weight="600" style={{ marginBottom: 6 }}>
+                            This scheduled task has no planned duration. Enter a duration to continue.
+                          </Txt>
                         ) : !customValidation.valid ? (
                           <Txt color={dangerColor} size={11.5} weight="600" style={{ marginBottom: 6 }}>
                             {customValidation.error}

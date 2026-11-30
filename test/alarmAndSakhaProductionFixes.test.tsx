@@ -18,7 +18,12 @@ describe('Production APK Critical UX & Functional Fixes', () => {
       expect(sakha).toContain('measureInWindow');
       expect(sakha).toContain('paddingBottom: keyboardOpen ? 10 : Math.max(10, insets.bottom + 8)');
       expect(sakha).toContain('scrollRef.current?.scrollToEnd({ animated: true })');
-      expect(sakha).toContain('scrollEnabled={inputHeight >= 128}');
+      expect(sakha).toContain('<WhatsAppComposer');
+      expect(sakha).toContain('onSendMessage={(text) => send(text)}');
+      expect(sakha).toContain('placeholder="Ask Sakha anything..."');
+      expect(sakha).toContain('onInputHeightChange');
+      const composer = readRepoFile('components/chat/WhatsAppComposer.tsx');
+      expect(composer).toContain('scrollEnabled={inputHeight >= MAX_INPUT_HEIGHT}');
     });
   });
 

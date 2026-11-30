@@ -11,11 +11,11 @@ import { Inter_700Bold } from '@expo-google-fonts/inter/700Bold';
 import { Inter_800ExtraBold } from '@expo-google-fonts/inter/800ExtraBold';
 import { StatusBar } from 'expo-status-bar';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Animated, AppState, Easing, Image, Platform, Text, View } from 'react-native';
+import { ActivityIndicator, Animated, AppState, Easing, Platform, Text, View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { ActiveSessionBar } from './components/ActiveSessionBar';
-import { Logo } from './components/Logo';
+import { Logo, LogoMark } from './components/Logo';
 import { FocusSessionProvider, useOptionalFocusSession } from './lib/focusSession';
 import type { FocusCompletionPayload } from './lib/focusSession';
 import { StoreProvider, useStore } from './lib/store';
@@ -85,7 +85,6 @@ import {
 
 const Stack = createNativeStackNavigator<RootStackParamList>();
 const AppStack = createNativeStackNavigator<AppStackParamList>();
-const MASCOT_SPLASH = require('./assets/mascot/study-sakha-mascot.png');
 const navigationRef = createNavigationContainerRef<RootStackParamList>();
 
 const linking: AppLinkingOptions = {
@@ -139,7 +138,7 @@ function Splash() {
   const { colors } = useTheme();
   return (
     <View style={{ flex: 1, backgroundColor: colors.bg, alignItems: 'center', justifyContent: 'center', gap: 22 }}>
-      <Image source={MASCOT_SPLASH} resizeMode="contain" accessibilityLabel="Study Sakha mascot" style={{ width: 150, height: 150 }} />
+      <LogoMark size={150} />
       <ActivityIndicator color={colors.blue} />
     </View>
   );

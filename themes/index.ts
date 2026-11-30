@@ -3,6 +3,13 @@ import type { ThemeDefinition, ThemeId, ThemeRenderer } from '../types';
 
 export const themeDefinitions: ThemeDefinition[] = [
   {
+    id: 'gemini', name: 'Gemini Scholar', mood: 'Gemini • Scholar',
+    description: 'The approved Study Sakha background in light and dark modes.',
+    cardColor: '#F7F8FA', accent: '#2B4C7E', secondary: 'rgba(255,255,255,0.62)',
+    ringTrack: 'rgba(255,255,255,0.16)', ringProgress: 'rgba(255,255,255,0.85)', ringGlow: 'rgba(255,255,255,0.18)',
+    pill: 'rgba(28,30,38,0.72)', pillBorder: 'rgba(255,255,255,0.11)', pauseBackground: 'rgba(54,67,87,0.85)', pauseBorder: 'rgba(148,175,214,0.18)', stopBackground: '#eb5349', stopText: '#101216', timerBackdrop: '#FFFFFF', isStatic: true,
+  },
+  {
     id: 'cosmic-chakra-meditation', name: 'Cosmic Chakra Meditation', mood: 'Seven Chakras • Static',
     description: 'Luminous lotus-pose figure, 12-petal purple mandala, filigree body art & seven aligned chakras.',
     cardColor: '#24133f', accent: '#79d9e8', secondary: 'rgba(216,181,245,0.84)',
@@ -54,5 +61,8 @@ export const themeDefinitions: ThemeDefinition[] = [
 ];
 
 export const themeById = Object.fromEntries(themeDefinitions.map((theme) => [theme.id, theme])) as Record<ThemeId, ThemeDefinition>;
-export const mainRenderers = originalRenderers.THEMES as Record<ThemeId, { name: string; renderer: ThemeRenderer; isStatic?: boolean }>;
-export const previewRenderers = originalRenderers.PREVIEW_RENDERERS as Record<ThemeId, ThemeRenderer>;
+type ThemeRendererEntry = { name: string; renderer: ThemeRenderer; isStatic?: boolean };
+export const mainRenderers = originalRenderers.THEMES as
+  Partial<Record<ThemeId, ThemeRendererEntry>> & Pick<Record<ThemeId, ThemeRendererEntry>, 'obsidian'>;
+export const previewRenderers = originalRenderers.PREVIEW_RENDERERS as
+  Partial<Record<ThemeId, ThemeRenderer>> & Pick<Record<ThemeId, ThemeRenderer>, 'obsidian'>;

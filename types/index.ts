@@ -1,4 +1,5 @@
 export const THEME_IDS = [
+  'gemini',
   'obsidian',
   'enchanted-garden',
   'misty-mountain',

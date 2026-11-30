@@ -1455,12 +1455,6 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
     task: null,
   });
 
-  useEffect(() => {
-    setFocusSetup((current) => current.mode === 'timer'
-      ? { ...current, durationMinutes: state.settings?.focusDurationMinutes ?? 25 }
-      : current);
-  }, [state.settings?.focusDurationMinutes]);
-
   // Form interactive state (independent per category)
   const [formCategory, setFormCategory] = useState('task');
   const formCategoryRef = useRef(formCategory);
@@ -2111,8 +2105,7 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
       return;
     }
     const summary = calculateScheduleFocusDuration(occurrence);
-    const resolvedMinutes = summary.remainingMinutes ?? (state.settings?.focusDurationMinutes ?? 25);
-    if (resolvedMinutes <= 0) return;
+    const resolvedMinutes = summary.remainingMinutes ?? 0;
     setFocusSetup({
       mode: 'timer',
       durationMinutes: resolvedMinutes,

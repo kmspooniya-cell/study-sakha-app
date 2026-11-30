@@ -11,18 +11,6 @@ jest.mock(
 const mockNavigate = jest.fn();
 const mockPopTo = jest.fn();
 const mockDispatch = jest.fn();
-const mockGetBlockingStatus = jest.fn(async () => ({
-  available: true,
-  accessibilityEnabled: true,
-  usageAccessEnabled: true,
-  serviceRunning: true,
-  activeSession: null as { id: string; status: string } | null,
-}));
-const mockReadAlarmSummary = jest.fn(async () => ({
-  activeCount: 1,
-  nextAlarm: { hour: 6, minute: 30 },
-  use24h: false,
-}));
 
 jest.mock('@react-navigation/native', () => ({
   useNavigation: () => ({
@@ -75,36 +63,34 @@ jest.mock('../lib/store', () => ({
   }),
 }));
 
-jest.mock('../lib/focusLockNative', () => ({
-  focusLockNative: {
-    getBlockingStatus: () => mockGetBlockingStatus(),
-  },
-  isFocusLockNativeAvailable: () => true,
-  subscribeFocusLockEvent: () => () => undefined,
-}));
-
-jest.mock('../src/modules/alarm/alarmStorage', () => ({
-  readAlarmSummary: () => mockReadAlarmSummary(),
-}));
-
 jest.mock('../components/FocusSessionSetupModal', () => {
   const ReactModule = require('react');
   const { Pressable, Text, View } = require('react-native');
   return {
     FocusSessionSetupModal: ({
       visible,
+      value,
+      onChange,
       onContinue,
       onClose,
     }: {
       visible: boolean;
+        value: { mode: string; durationMinutes: number; selection: string | null; tag: string; task: unknown };
+        onChange: (setup: typeof value) => void;
       onContinue: (setup: unknown) => void;
       onClose: () => void;
     }) =>
       visible ? (
         <View testID="focus-setup-modal">
+            <Pressable
+              testID="focus-setup-select-15"
+              onPress={() => onChange({ ...value, durationMinutes: 15 })}
+            >
+              <Text>Select 15</Text>
+            </Pressable>
           <Pressable
             testID="focus-setup-continue"
-            onPress={() => onContinue({ mode: 'timer', durationMinutes: 25, selection: null, tag: '', task: null })}
+              onPress={() => onContinue(value)}
           >
             <Text>Start Focus</Text>
           </Pressable>
@@ -128,24 +114,12 @@ function renderDashboard(mode: 'light' | 'dark' = 'light') {
   );
 }
 
-describe('DashboardScreen Redesigned Homepage', () => {
+describe('DashboardScreen Gemini Homepage', () => {
   beforeEach(() => {
     jest.clearAllMocks();
-    mockGetBlockingStatus.mockResolvedValue({
-      available: true,
-      accessibilityEnabled: true,
-      usageAccessEnabled: true,
-      serviceRunning: true,
-      activeSession: null,
-    });
-    mockReadAlarmSummary.mockResolvedValue({
-      activeCount: 1,
-      nextAlarm: { hour: 6, minute: 30 },
-      use24h: false,
-    });
   });
 
-  it('renders greeting, goal dial, real stats, action-only 2x2 Study Planner grid, and Shell nav', async () => {
+  it('renders production greeting, stats, the six-action orbit, and Shell navigation', () => {
     const view = renderDashboard('light');
 
     expect(view.getByText('Aarav')).toBeTruthy();
@@ -155,23 +129,28 @@ describe('DashboardScreen Redesigned Homepage', () => {
     expect(view.getByText('5 days')).toBeTruthy();
 
     expect(view.getByText('Study Planner')).toBeTruthy();
-    expect(view.getByText('Quick controls')).toBeTruthy();
+    expect(view.getByText('Your daily study companion')).toBeTruthy();
+    expect(view.getByText('Tap Owl or orb')).toBeTruthy();
     expect(view.getByText('Add Task')).toBeTruthy();
     expect(view.getByLabelText('Add Task')).toBeTruthy();
     expect(view.getByText('Focus Lock')).toBeTruthy();
     expect(view.getByText('Focus Timer')).toBeTruthy();
     expect(view.getByLabelText('Focus Timer')).toBeTruthy();
     expect(view.getByText('Alarm')).toBeTruthy();
+    expect(view.getByText('Boost')).toBeTruthy();
+    expect(view.getByText('Journal')).toBeTruthy();
+    expect(view.getByLabelText('Alarm')).toBeTruthy();
+    expect(view.getByLabelText('Focus Lock')).toBeTruthy();
+    expect(view.queryByLabelText('Boost')).toBeNull();
+    expect(view.queryByLabelText('Journal')).toBeNull();
 
-    // Live activity information and status indicators are removed from Quick Control cards
+    // The pending-task badge comes from the current production planner data.
+    expect(view.getByText('1')).toBeTruthy();
     expect(view.queryByText('Revise Laxmikanth Ch 4')).toBeNull();
     expect(view.queryByText('Plan your next topic')).toBeNull();
     expect(view.queryByText('25:00')).toBeNull();
     expect(view.queryByText('Running now')).toBeNull();
     expect(view.queryByText('Tap to open timer')).toBeNull();
-    expect(view.queryByText('ON')).toBeNull();
-    expect(view.queryByText('OFF')).toBeNull();
-    expect(view.queryByText(/Apps shielded|Tap to shield|06:30 AM|Scheduled|Not set/)).toBeNull();
 
     // Shell bottom nav & header controls present without duplicates
     expect(view.getByTestId('app-bottom-nav')).toBeTruthy();
@@ -183,43 +162,60 @@ describe('DashboardScreen Redesigned Homepage', () => {
     expect(view.getByText('Profile')).toBeTruthy();
   });
 
-  it('preserves all existing button handlers and navigation routes', async () => {
+  it('preserves the four existing actions and keeps Boost and Journal non-interactive', () => {
     const view = renderDashboard('light');
 
-    fireEvent.press(view.getByText('Add Task'));
+    fireEvent.press(view.getByLabelText('Add Task'));
     expect(mockNavigate).toHaveBeenCalledWith('StudyPlanner');
 
-    fireEvent.press(view.getByText('Focus Lock'));
+    fireEvent.press(view.getByLabelText('Focus Lock'));
     expect(mockNavigate).toHaveBeenCalledWith('FocusLock');
 
-    fireEvent.press(view.getByText('Alarm'));
+    fireEvent.press(view.getByLabelText('Alarm'));
     expect(mockNavigate).toHaveBeenCalledWith('Alarm');
 
-    fireEvent.press(view.getByText('Focus Timer'));
+    fireEvent.press(view.getByLabelText('Focus Timer'));
     expect(view.getByTestId('focus-setup-modal')).toBeTruthy();
     fireEvent.press(view.getByTestId('focus-setup-continue'));
     expect(mockNavigate).toHaveBeenCalledWith('FocusCenter', {
       focusSession: { mode: 'timer', durationMinutes: 25, selection: null, tag: '', task: null },
     });
+
+    mockNavigate.mockClear();
+    fireEvent.press(view.getByText('Boost'));
+    fireEvent.press(view.getByText('Journal'));
+    expect(mockNavigate).not.toHaveBeenCalled();
   });
 
-  it('renders clean action-only cards in dark mode even when Focus Lock or Alarm is active', async () => {
-    mockGetBlockingStatus.mockResolvedValue({
-      available: true,
-      accessibilityEnabled: true,
-      usageAccessEnabled: true,
-      serviceRunning: true,
-      activeSession: { id: 'fl-1', status: 'active' },
-    });
+  it('passes the selected duration through instead of replacing it with the saved preference', () => {
+    const view = renderDashboard();
 
+    fireEvent.press(view.getByLabelText('Focus Timer'));
+    fireEvent.press(view.getByTestId('focus-setup-select-15'));
+    fireEvent.press(view.getByTestId('focus-setup-continue'));
+
+    expect(mockNavigate).toHaveBeenCalledWith('FocusCenter', {
+      focusSession: { mode: 'timer', durationMinutes: 15, selection: null, tag: '', task: null },
+    });
+  });
+
+  it('keeps the Owl and lantern interaction synchronized', () => {
+    const view = renderDashboard('light');
+
+    fireEvent.press(view.getByLabelText('Study Sakha Owl and lantern — tap to interact'));
+
+    expect(view.getByText('Tap any orb around me to begin!')).toBeTruthy();
+  });
+
+  it('renders the orbit and production navigation in dark mode', () => {
     const view = renderDashboard('dark');
 
     expect(view.getByText('Add Task')).toBeTruthy();
     expect(view.getByText('Focus Lock')).toBeTruthy();
     expect(view.getByText('Focus Timer')).toBeTruthy();
     expect(view.getByText('Alarm')).toBeTruthy();
-    expect(view.queryByText('ON')).toBeNull();
-    expect(view.queryByText('OFF')).toBeNull();
-    expect(view.queryByText(/Apps shielded|06:30 AM/)).toBeNull();
+    expect(view.getByText('Boost')).toBeTruthy();
+    expect(view.getByText('Journal')).toBeTruthy();
+    expect(view.getByTestId('app-bottom-nav')).toBeTruthy();
   });
 });

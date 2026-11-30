@@ -67,7 +67,7 @@ export function FocusSettingsSheet({
   const tabLayoutsRef = useRef<Partial<Record<FocusSettingsTab, { x: number; width: number }>>>({});
   const translateY = useRef(new Animated.Value(0)).current;
 
-  const activeTheme = themeById[themeId] ?? themeById.obsidian;
+  const activeTheme = themeById[themeId] ?? themeById.gemini;
 
   useEffect(() => {
     const justOpened = visible && !wasVisibleRef.current;

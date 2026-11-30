@@ -9,12 +9,12 @@ import {
   Platform,
   Pressable,
   ScrollView,
-  TextInput,
   View,
 } from 'react-native';
 import { LogoMark } from '../components/Logo';
 import { Shell, useLayout } from '../components/Shell';
 import { Avatar, ConfirmDialog, InlineBanner, Txt } from '../components/ui';
+import { WhatsAppComposer } from '../components/chat/WhatsAppComposer';
 import { askGemini, GEMINI_MODEL_OPTIONS } from '../lib/geminiChat';
 import { useStore } from '../lib/store';
 import { fonts, radii, useTheme } from '../lib/theme';
@@ -32,7 +32,6 @@ export default function SakhaAIScreen() {
   const { isMobile } = useLayout();
 
   const [input, setInput] = useState('');
-  const [inputHeight, setInputHeight] = useState(46);
   const [keyboardOpen, setKeyboardOpen] = useState(false);
   const [androidKeyboardOverlap, setAndroidKeyboardOverlap] = useState(0);
   const [typing, setTyping] = useState(false);
@@ -167,7 +166,6 @@ export default function SakhaAIScreen() {
       });
       if (!isRetry) {
         setInput('');
-        setInputHeight(46);
       } else {
         dispatchChat({
           id: responseId,
@@ -900,77 +898,23 @@ export default function SakhaAIScreen() {
             gap: 8,
           }}
         >
-          <View
-            style={{
-              flex: 1,
-              minHeight: 46,
-              height: Math.min(128, Math.max(46, inputHeight)),
-              borderRadius: radii.lg,
-              borderWidth: 1.4,
-              borderColor: tokens.colors.border,
-              backgroundColor: tokens.colors.background,
-              paddingHorizontal: 14,
-              justifyContent: 'center',
-            }}
-          >
-            <TextInput
-              value={input}
-              onChangeText={setInput}
-              onContentSizeChange={(event) => {
-                const nextHeight = Math.min(128, Math.max(46, event.nativeEvent.contentSize.height + 20));
-                setInputHeight(nextHeight);
-                if (keyboardOpen) {
-                  setTimeout(() => scrollRef.current?.scrollToEnd({ animated: true }), 40);
-                }
-              }}
-              placeholder="Ask Sakha anything (e.g. explain a concept, pull PYQs, mock analysis)…"
-              placeholderTextColor={colors.textFaint}
-              onSubmitEditing={() => send(input)}
-              returnKeyType="send"
-              blurOnSubmit={false}
-              multiline
-              scrollEnabled={inputHeight >= 128}
-              maxLength={1000}
-              style={
-                {
-                  fontFamily: fonts.body,
-                  fontSize: 14.5,
-                  color: colors.text,
-                  paddingVertical: 10,
-                  minHeight: 46,
-                  maxHeight: 118,
-                  textAlignVertical: 'top',
-                  outlineStyle: 'none',
-                } as any
+          <WhatsAppComposer
+            value={input}
+            onTextChange={setInput}
+            onSendMessage={(text) => send(text)}
+            submitOnEnter
+            onInputHeightChange={() => {
+              if (keyboardOpen) {
+                setTimeout(() => scrollRef.current?.scrollToEnd({ animated: true }), 40);
               }
-            />
-          </View>
-
-          <Pressable
-            onPress={() => send(input)}
-            disabled={!input.trim() || typing}
-            accessibilityRole="button"
-            accessibilityLabel="Send message to Sakha AI"
-            style={({ pressed }) => ({
-              width: 46,
-              height: 46,
-              borderRadius: 14,
-              alignItems: 'center',
-              justifyContent: 'center',
-              backgroundColor: input.trim() && !typing ? colors.blue : colors.surfaceAlt,
-              opacity: pressed ? 0.85 : 1,
-            })}
-          >
-            {typing ? (
-              <ActivityIndicator size="small" color="#fff" />
-            ) : (
-              <Ionicons
-                name="send"
-                size={18}
-                color={input.trim() && !typing ? '#fff' : colors.textFaint}
-              />
-            )}
-          </Pressable>
+            }}
+            placeholder="Ask Sakha anything..."
+            primaryColor={colors.blue}
+            sending={typing}
+            maxLength={1000}
+            sendAccessibilityLabel="Send message to Sakha AI"
+            style={{ flex: 1, paddingHorizontal: 0, paddingVertical: 0 }}
+          />
 
           {state.chat.length > 0 && (
             <Pressable

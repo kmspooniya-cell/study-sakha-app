@@ -125,7 +125,10 @@ export function isValidFocusSessionSetup(value: unknown): value is FocusSessionS
   if (!isRecord(value)) return false;
   if (!['timer', 'pomodoro', 'stopwatch'].includes(String(value.mode))) return false;
   if (value.sessionId !== undefined && (typeof value.sessionId !== 'string' || value.sessionId.length === 0)) return false;
-  if (!isNonNegativeFiniteNumber(value.durationMinutes) || value.durationMinutes <= 0) return false;
+  if (
+    !isNonNegativeFiniteNumber(value.durationMinutes) ||
+    (value.mode !== 'stopwatch' && value.durationMinutes <= 0)
+  ) return false;
   if (value.selection !== null && value.selection !== 'manual' && value.selection !== 'schedule') return false;
   if (typeof value.tag !== 'string') return false;
   if (value.tagType !== undefined && value.tagType !== 'subject' && value.tagType !== 'activity') return false;

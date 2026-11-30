@@ -1,11 +1,15 @@
 import React from 'react';
-import { Image, View, Text } from 'react-native';
+import { View, Text } from 'react-native';
 import { brand, fonts, useTheme } from '../lib/theme';
-
-const MASCOT_HEADER = require('../assets/mascot/study-sakha-mascot.png');
+import { StudySakhaOwl } from './HomepageStudyOrbit';
 
 export function LogoMark({ size = 36 }: { size?: number }) {
-  return <Image source={MASCOT_HEADER} accessibilityLabel="Study Sakha mascot" resizeMode="contain" style={{ width: size, height: size }} />;
+  const { scheme } = useTheme();
+  return (
+    <View accessible accessibilityRole="image" accessibilityLabel="Study Sakha logo" style={{ width: size, height: size }}>
+      <StudySakhaOwl size={size} isDark={scheme === 'dark'} interactive={false} staticMode />
+    </View>
+  );
 }
 
 export function Logo({

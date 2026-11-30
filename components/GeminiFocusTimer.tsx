@@ -2,16 +2,13 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { BlurTargetView, BlurView } from 'expo-blur';
 import {
-  BlurMask,
   Canvas,
-  Circle,
-  Path,
   Picture,
-  Skia,
 } from '@shopify/react-native-skia';
 import React, { useEffect, useRef, useState } from 'react';
-import Svg, { Circle as SvgCircle } from 'react-native-svg';
 import {
+  AppState,
+  AppStateStatus,
   Animated,
   Pressable,
   StatusBar,
@@ -23,10 +20,12 @@ import {
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useProceduralPicture } from '../hooks/useProceduralPicture';
 import { themeById } from '../themes';
-import type { ThemeDefinition, ThemeId } from '../types';
+import type { ThemeId } from '../types';
 import { useStore } from '../lib/store';
 import type { AppStackRouteName } from '../lib/navigation';
 import { FocusSettingsSheet } from './FocusSettingsSheet';
+import { FocusTimerCircle, HOMEPAGE_THEMES, type OwlMood } from './HomepageStudyOrbit';
+import { useTheme } from '../lib/theme';
 
 export type FocusTimerController = {
   totalSeconds: number;
@@ -36,6 +35,13 @@ export type FocusTimerController = {
   sessionLabel: string;
   modeLabel: string;
 };
+
+export function resolveFocusTimerOwlMood(
+  timer: Pick<FocusTimerController, 'running' | 'isBreak'>,
+  isCurious: boolean,
+): OwlMood {
+  return isCurious ? 'CURIOUS' : timer.running && !timer.isBreak ? 'FOCUS' : 'IDLE';
+}
 
 type Props = {
   timer: FocusTimerController;
@@ -55,45 +61,6 @@ type Props = {
 function formatTime(seconds: number) {
   const clamped = Math.max(0, Math.floor(seconds));
   return `${String(Math.floor(clamped / 60)).padStart(2, '0')}:${String(clamped % 60).padStart(2, '0')}`;
-}
-
-function TimerRing({ size, progress, theme }: { size: number; progress: number; theme: ThemeDefinition }) {
-  if (typeof document !== 'undefined') {
-    const radius = size * (142 / 300);
-    const circumference = 2 * Math.PI * radius;
-    const clampedProgress = Math.max(0, Math.min(1, progress));
-    return (
-      <Svg width={size} height={size} pointerEvents="none">
-        <SvgCircle cx={size / 2} cy={size / 2} r={radius} stroke={theme.ringTrack} strokeWidth={2.5} fill="none" />
-        <SvgCircle
-          cx={size / 2}
-          cy={size / 2}
-          r={radius}
-          stroke={theme.ringProgress}
-          strokeWidth={3}
-          fill="none"
-          strokeLinecap="round"
-          strokeDasharray={`${circumference} ${circumference}`}
-          strokeDashoffset={circumference * (1 - clampedProgress)}
-          transform={`rotate(-90 ${size / 2} ${size / 2})`}
-        />
-      </Svg>
-    );
-  }
-
-  const ringPath = Skia.Path.Make();
-  const inset = size * (8 / 300);
-  ringPath.addArc(Skia.XYWHRect(inset, inset, size - inset * 2, size - inset * 2), -90, Math.max(0.01, Math.min(1, progress)) * 360);
-
-  return (
-    <Canvas style={{ width: size, height: size }} pointerEvents="none">
-      <Circle cx={size / 2} cy={size / 2} r={size * (142 / 300)} color={theme.ringTrack} style="stroke" strokeWidth={2.5} />
-      <Path path={ringPath} color={theme.ringGlow} style="stroke" strokeWidth={7} strokeCap="round">
-        {typeof document !== 'undefined' ? null : <BlurMask blur={6} style="normal" />}
-      </Path>
-      <Path path={ringPath} color={theme.ringProgress} style="stroke" strokeWidth={3} strokeCap="round" />
-    </Canvas>
-  );
 }
 
 function WebThemeCanvas({ canvas, width, height }: { canvas: HTMLCanvasElement | null; width: number; height: number }) {
@@ -121,6 +88,28 @@ const MainArtwork = React.memo(function MainArtwork({ themeId, width, height, mo
   height: number;
   motion: boolean;
 }) {
+  const { scheme } = useTheme();
+  if (themeId === 'gemini') {
+    return (
+      <View
+        testID="gemini-focus-background"
+        style={{
+          width,
+          height,
+          backgroundColor: HOMEPAGE_THEMES[scheme === 'dark' ? 'dark' : 'light'].bg,
+        }}
+      />
+    );
+  }
+  return <ProceduralArtwork themeId={themeId} width={width} height={height} motion={motion} />;
+});
+
+const ProceduralArtwork = React.memo(function ProceduralArtwork({ themeId, width, height, motion }: {
+  themeId: ThemeId;
+  width: number;
+  height: number;
+  motion: boolean;
+}) {
   const picture = useProceduralPicture(themeId, width, height, true, motion);
   if (typeof document !== 'undefined') {
     return <WebThemeCanvas canvas={picture as unknown as HTMLCanvasElement | null} width={width} height={height} />;
@@ -140,6 +129,7 @@ function IconButton({
   border,
   blurTarget,
   surface,
+  blurTint = 'dark',
   size = 44,
 }: {
   icon: React.ComponentProps<typeof Ionicons>['name'];
@@ -149,6 +139,7 @@ function IconButton({
   border: string;
   blurTarget: React.RefObject<View | null>;
   surface: string;
+  blurTint?: 'light' | 'dark';
   size?: number;
 }) {
   return (
@@ -158,16 +149,26 @@ function IconButton({
       onPress={onPress}
       style={({ pressed }) => [styles.iconButton, { width: size, height: size, borderColor: border, backgroundColor: surface, opacity: pressed ? 0.78 : 1 }]}
     >
-      <GlassLayer target={blurTarget} tint={surface} />
+      <GlassLayer target={blurTarget} tint={surface} blurTint={blurTint} />
       <Ionicons name={icon} size={20} color={accent} />
     </Pressable>
   );
 }
 
-function GlassLayer({ target, tint, intensity = 24 }: { target: React.RefObject<View | null>; tint: string; intensity?: number }) {
+function GlassLayer({
+  target,
+  tint,
+  intensity = 24,
+  blurTint = 'dark',
+}: {
+  target: React.RefObject<View | null>;
+  tint: string;
+  intensity?: number;
+  blurTint?: 'light' | 'dark';
+}) {
   return (
     <View pointerEvents="none" style={StyleSheet.absoluteFill}>
-      <BlurView blurTarget={target} blurMethod="dimezisBlurView" intensity={intensity} tint="dark" style={StyleSheet.absoluteFill} />
+      <BlurView blurTarget={target} blurMethod="dimezisBlurView" intensity={intensity} tint={blurTint} style={StyleSheet.absoluteFill} />
       <View style={[StyleSheet.absoluteFill, { backgroundColor: tint }]} />
     </View>
   );
@@ -175,8 +176,6 @@ function GlassLayer({ target, tint, intensity = 24 }: { target: React.RefObject<
 
 export default function GeminiFocusTimer({
   timer,
-  subject,
-  groupName,
   onPause,
   onStop,
   onBreak,
@@ -190,10 +189,11 @@ export default function GeminiFocusTimer({
   const { width, height } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const { state, dispatch } = useStore();
-  const focusSettings = state.settings ?? ({ focusThemeId: 'obsidian', focusAnimationIntensity: 'balanced', reduceFocusMotion: false, focusDurationMinutes: 25 } as const);
+  const { scheme } = useTheme();
+  const focusSettings = state.settings ?? ({ focusThemeId: 'gemini', focusAnimationIntensity: 'balanced', reduceFocusMotion: false, focusDurationMinutes: 25 } as const);
   const themeId = Object.prototype.hasOwnProperty.call(themeById, focusSettings.focusThemeId)
     ? focusSettings.focusThemeId as ThemeId
-    : 'obsidian';
+    : 'gemini';
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [zenMode, setZenMode] = useState(false);
   const motionEnabled = !focusSettings.reduceFocusMotion && focusSettings.focusAnimationIntensity !== 'minimal';
@@ -204,6 +204,28 @@ export default function GeminiFocusTimer({
   const blurTarget = useRef<View | null>(null);
   const fade = useRef(new Animated.Value(0)).current;
   const theme = themeById[themeId];
+  const isGeminiLight = themeId === 'gemini' && scheme === 'light';
+  const controlSurface = isGeminiLight ? 'rgba(255,255,255,0.88)' : theme.pill;
+  const controlBorder = isGeminiLight ? '#E2E7EF' : theme.pillBorder;
+  const controlText = isGeminiLight ? '#1F2937' : '#FFFFFF';
+  const controlAccent = isGeminiLight ? '#2B4C7E' : '#FFFFFF';
+  const stopBackground = isGeminiLight ? '#FDECEC' : theme.stopBackground;
+  const stopText = isGeminiLight ? '#B42318' : theme.stopText;
+  const pauseBackground = isGeminiLight ? controlSurface : theme.pauseBackground;
+  const pauseBorder = isGeminiLight ? controlBorder : theme.pauseBorder;
+  const timerVisualTheme = themeId === 'gemini'
+    ? {
+        ...HOMEPAGE_THEMES[scheme === 'dark' ? 'dark' : 'light'],
+        ...(scheme === 'light' ? { surfaceSubtle: HOMEPAGE_THEMES.light.border } : {}),
+      }
+    : {
+        ...HOMEPAGE_THEMES.dark,
+        surface: theme.timerBackdrop,
+        surfaceSubtle: theme.ringTrack,
+        primary: theme.ringProgress,
+        textPrimary: theme.secondary,
+        border: theme.pillBorder,
+      };
   const artWidth = Math.max(1, Math.ceil(width));
   const artHeight = Math.max(1, Math.ceil(height));
 
@@ -213,12 +235,31 @@ export default function GeminiFocusTimer({
     toastTimeout.current = setTimeout(() => setToast(''), 2400);
   };
 
-  const ringSize = Math.min(width * 0.8, 310, Math.max(220, height * 0.46));
-  const progress = timer.totalSeconds > 0 ? timer.remainingSeconds / timer.totalSeconds : 0;
+  const progress = timer.totalSeconds > 0
+    ? (timer.totalSeconds - timer.remainingSeconds) / timer.totalSeconds
+    : 0;
+  const [isTimerOwlCurious, setIsTimerOwlCurious] = useState(false);
+  const [isAppActive, setIsAppActive] = useState(AppState.currentState === 'active');
+  const curiousTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const handleTimerMascotTap = () => {
+    if (curiousTimeoutRef.current) clearTimeout(curiousTimeoutRef.current);
+    setIsTimerOwlCurious(true);
+    curiousTimeoutRef.current = setTimeout(() => setIsTimerOwlCurious(false), 2200);
+  };
+  const timerOwlMood = resolveFocusTimerOwlMood(timer, isTimerOwlCurious);
 
   useEffect(() => () => {
     if (toastTimeout.current) clearTimeout(toastTimeout.current);
     if (transitionTimeout.current) clearTimeout(transitionTimeout.current);
+    if (curiousTimeoutRef.current) clearTimeout(curiousTimeoutRef.current);
+  }, []);
+
+  useEffect(() => {
+    const subscription = AppState.addEventListener('change', (nextState: AppStateStatus) => {
+      setIsAppActive(nextState === 'active');
+    });
+    return () => subscription.remove();
   }, []);
 
   const applyTheme = (nextTheme: ThemeId) => {
@@ -251,7 +292,11 @@ export default function GeminiFocusTimer({
 
   return (
     <View style={styles.root}>
-      <StatusBar barStyle="light-content" translucent backgroundColor="transparent" />
+      <StatusBar
+        barStyle={themeId === 'gemini' && scheme === 'light' ? 'dark-content' : 'light-content'}
+        translucent
+        backgroundColor="transparent"
+      />
       <BlurTargetView ref={blurTarget} style={StyleSheet.absoluteFill}>
         <MainArtwork themeId={themeId} width={artWidth} height={artHeight} motion={motionEnabled} />
       </BlurTargetView>
@@ -269,21 +314,21 @@ export default function GeminiFocusTimer({
         <SafeAreaView style={styles.safeArea} edges={['top', 'bottom']}>
           <View style={[styles.shell, { maxWidth: 430, paddingTop: Math.max(8, Math.min(insets.top, 20)), paddingBottom: 12 }]}>
             <View style={styles.header}>
-              <Pressable onPress={onGroupPress} accessibilityRole="button" accessibilityLabel="Select study group" style={[styles.groupPill, { backgroundColor: theme.pill, borderColor: theme.pillBorder }]}>
-                <GlassLayer target={blurTarget} tint={theme.pill} />
-                <Ionicons name="people-outline" size={15} color="#fff" />
-                <Text numberOfLines={1} style={styles.groupText}>Group</Text>
+              <Pressable onPress={onGroupPress} accessibilityRole="button" accessibilityLabel="Select study group" style={[styles.groupPill, { backgroundColor: controlSurface, borderColor: controlBorder }]}>
+                <GlassLayer target={blurTarget} tint={controlSurface} blurTint={isGeminiLight ? 'light' : 'dark'} />
+                <Ionicons name="people-outline" size={15} color={controlAccent} />
+                <Text numberOfLines={1} style={[styles.groupText, { color: controlText }]}>Group</Text>
               </Pressable>
               {onNavigateApp ? (
                 <Pressable
                   onPress={() => onNavigateApp()}
                   accessibilityRole="button"
                   accessibilityLabel="Minimize Focus Centre"
-                  style={[styles.groupPill, { backgroundColor: theme.pill, borderColor: theme.pillBorder }]}
+                  style={[styles.groupPill, { backgroundColor: controlSurface, borderColor: controlBorder }]}
                 >
-                  <GlassLayer target={blurTarget} tint={theme.pill} />
-                  <Ionicons name="chevron-down" size={15} color="#fff" />
-                  <Text numberOfLines={1} style={styles.groupText}>Hide</Text>
+                  <GlassLayer target={blurTarget} tint={controlSurface} blurTint={isGeminiLight ? 'light' : 'dark'} />
+                  <Ionicons name="chevron-down" size={15} color={controlAccent} />
+                  <Text numberOfLines={1} style={[styles.groupText, { color: controlText }]}>Hide</Text>
                 </Pressable>
               ) : (
                 <View style={styles.headerSpacer} />
@@ -291,36 +336,46 @@ export default function GeminiFocusTimer({
             </View>
 
             <View style={styles.centerSection}>
-              <View style={[styles.timerCircle, { width: ringSize, height: ringSize, borderRadius: ringSize / 2, backgroundColor: theme.timerBackdrop }]}>
-                <TimerRing size={ringSize} progress={progress} theme={theme} />
-                <View style={styles.timerContent}>
-                  <View style={styles.subjectAnchor}>
-                    <View style={[styles.subjectPill, { backgroundColor: theme.pill, borderColor: theme.pillBorder }]}>
-                      <GlassLayer target={blurTarget} tint={theme.pill} />
-                      <Text numberOfLines={1} style={[styles.subjectText, { color: theme.secondary }]}>
-                        {subject || 'No subject or activity selected'}
-                      </Text>
-                    </View>
-                  </View>
-                  <Text style={[styles.modeLabel, { color: theme.secondary }]}>{timer.isBreak ? 'BREAK' : timer.modeLabel}</Text>
-                  <Text adjustsFontSizeToFit numberOfLines={1} style={styles.timerDigits}>{formatTime(timer.remainingSeconds)}</Text>
-                  <Pressable onPress={() => { onBreak(); showToast(timer.isBreak ? 'Focus session resumed' : '5-minute break started'); }} style={[styles.breakPill, { backgroundColor: theme.pill, borderColor: theme.pillBorder }]}>
-                    <GlassLayer target={blurTarget} tint={theme.pill} />
-                    <Text style={styles.breakText}>{timer.isBreak ? 'Back to focus' : 'Take a break'}</Text>
+              <FocusTimerCircle
+                theme={timerVisualTheme}
+                blurTarget={blurTarget}
+                progress={progress}
+                remainingTime={formatTime(timer.remainingSeconds)}
+                isAppActive={isAppActive}
+                owlMood={timerOwlMood}
+                onOwlTap={handleTimerMascotTap}
+                breakControl={(
+                  <Pressable
+                    testID="focus-timer-break-button"
+                    accessibilityRole="button"
+                    accessibilityLabel={timer.isBreak ? 'Back to focus' : 'Take a break'}
+                    hitSlop={11}
+                    onPress={() => {
+                      onBreak();
+                      showToast(timer.isBreak ? 'Focus session resumed' : '5-minute break started');
+                    }}
+                    style={[styles.breakPill, {
+                      backgroundColor: isGeminiLight ? controlSurface : theme.pill,
+                      borderColor: isGeminiLight ? controlBorder : theme.pillBorder,
+                    }]}
+                  >
+                    <GlassLayer target={blurTarget} tint={isGeminiLight ? controlSurface : theme.pill} blurTint={isGeminiLight ? 'light' : 'dark'} />
+                    <Text style={[styles.breakText, { color: isGeminiLight ? controlText : '#FFFFFF' }]}>
+                      {timer.isBreak ? 'Back to focus' : 'Take a break'}
+                    </Text>
                   </Pressable>
-                </View>
-              </View>
-
+                )}
+              />
             </View>
 
             <View style={styles.footer}>
-              <IconButton icon="menu-outline" label="Options" onPress={() => setSettingsOpen(true)} accent="#fff" border={theme.pillBorder} blurTarget={blurTarget} surface={theme.pill} size={52} />
-              <Pressable onPress={onStop} style={[styles.actionButton, { backgroundColor: theme.stopBackground }]}>
-                <Text style={[styles.actionText, { color: theme.stopText, fontWeight: '700' }]}>Stop Focus</Text>
+              <IconButton icon="menu-outline" label="Options" onPress={() => setSettingsOpen(true)} accent={controlAccent} border={controlBorder} blurTarget={blurTarget} surface={controlSurface} blurTint={isGeminiLight ? 'light' : 'dark'} size={52} />
+              <Pressable testID="focus-stop-button" onPress={onStop} style={[styles.actionButton, { backgroundColor: stopBackground }, isGeminiLight && { borderWidth: 1, borderColor: '#F5C2C7' }]}>
+                <Text style={[styles.actionText, { color: stopText, fontWeight: '700' }]}>Stop Focus</Text>
               </Pressable>
-              <Pressable onPress={() => { onPause(); showToast(timer.running ? 'Timer paused' : 'Timer resumed'); }} style={[styles.actionButton, { backgroundColor: theme.pauseBackground, borderColor: theme.pauseBorder, borderWidth: 1, overflow: 'hidden' }]}>
-                <GlassLayer target={blurTarget} tint={theme.pauseBackground} />
-                <Text style={styles.actionText}>{timer.running ? 'Pause' : 'Resume'}</Text>
+              <Pressable testID="focus-pause-button" onPress={() => { onPause(); showToast(timer.running ? 'Timer paused' : 'Timer resumed'); }} style={[styles.actionButton, { backgroundColor: pauseBackground, borderColor: pauseBorder, borderWidth: 1, overflow: 'hidden' }]}>
+                <GlassLayer target={blurTarget} tint={pauseBackground} blurTint={isGeminiLight ? 'light' : 'dark'} />
+                <Text style={[styles.actionText, { color: controlText }]}>{timer.running ? 'Pause' : 'Resume'}</Text>
               </Pressable>
             </View>
           </View>
@@ -375,16 +430,8 @@ const styles = StyleSheet.create({
   dropdownText: { color: 'rgba(255,255,255,0.9)', fontSize: 13, fontFamily: 'Inter_500Medium' },
   dropdownHint: { color: 'rgba(255,255,255,0.48)', fontSize: 12, fontFamily: 'Inter_400Regular' },
   centerSection: { flex: 1, alignItems: 'center', justifyContent: 'center', minHeight: 0 },
-  timerCircle: { alignItems: 'center', justifyContent: 'center' },
-  timerContent: { position: 'absolute', alignItems: 'center', justifyContent: 'center', width: '100%', gap: 10, paddingHorizontal: 20 },
-  subjectAnchor: { position: 'relative', zIndex: 10 },
-  subjectPill: { minHeight: 31, maxWidth: 220, borderRadius: 20, borderWidth: 1, paddingHorizontal: 13, flexDirection: 'row', alignItems: 'center', gap: 7, overflow: 'hidden' },
-  subjectText: { fontSize: 11, fontFamily: 'Inter_500Medium' },
-  subjectDropdown: { position: 'absolute', top: 37, left: -35, width: 205, padding: 6, borderRadius: 15, backgroundColor: 'rgba(20,23,34,0.97)', borderColor: 'rgba(255,255,255,0.15)', borderWidth: 1, elevation: 12, zIndex: 25 },
-  modeLabel: { fontSize: 10, letterSpacing: 3, fontFamily: 'Inter_700Bold', marginTop: 1 },
-  timerDigits: { color: '#fff', fontSize: 58, lineHeight: 66, includeFontPadding: false, fontFamily: 'Inter_800ExtraBold', fontVariant: ['tabular-nums'], textShadowColor: 'rgba(0,0,0,0.4)', textShadowOffset: { width: 0, height: 3 }, textShadowRadius: 14 },
-  breakPill: { marginTop: 1, borderRadius: 24, borderWidth: 1, paddingHorizontal: 19, paddingVertical: 8, overflow: 'hidden' },
-  breakText: { color: 'rgba(255,255,255,0.96)', fontSize: 12, fontFamily: 'Inter_500Medium' },
+  breakPill: { marginTop: 1, borderRadius: 24, borderWidth: 1, paddingHorizontal: 14, paddingVertical: 5, overflow: 'hidden' },
+  breakText: { fontSize: 11, fontFamily: 'Inter_500Medium' },
   themePill: { marginTop: 22, borderWidth: 1, borderRadius: 24, flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 14, paddingVertical: 9, shadowColor: '#000', shadowOpacity: 0.25, shadowRadius: 8, overflow: 'hidden' },
   themeLabel: { fontSize: 12, fontFamily: 'Inter_500Medium' },
   themeName: { color: '#fff', fontSize: 12, fontFamily: 'Inter_700Bold', maxWidth: 190 },

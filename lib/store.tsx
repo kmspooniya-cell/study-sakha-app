@@ -425,7 +425,7 @@ const initialState: State = {
     dashboardQuickActions: ['Focus Timer', 'Sakha AI', 'Daily PYQ', 'Add Task'],
     focusDurationMinutes: 25, shortBreakMinutes: 5, longBreakMinutes: 15, meditationDurationMinutes: 10,
     focusAutoStartNextSession: false,
-    focusThemeId: 'obsidian', focusAnimationIntensity: 'balanced', reduceFocusMotion: false,
+    focusThemeId: 'gemini', focusAnimationIntensity: 'balanced', reduceFocusMotion: false,
     focusMusicId: 'pure_cosmic_waves', focusMusicVolume: 0.65,
     aiResponseLanguage: 'Bilingual (Hinglish)', aiResponseLength: 'Balanced', aiDetailLevel: 'Exam-Ready',
     aiLearningMode: 'Teacher Mode', aiSaveChatHistory: true,
