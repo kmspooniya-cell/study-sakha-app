@@ -80,11 +80,15 @@ export type BlockingStatus = {
   available: boolean;
   accessibilityPermissionGranted?: boolean;
   accessibilityEnabled: boolean;
+  accessibilityServiceState?: 'disabled' | 'initializing' | 'connected' | 'disconnected' | 'initialization_failed';
+  accessibilityServiceError?: string;
   usageAccessEnabled: boolean;
   exactAlarmEnabled?: boolean;
   notificationsEnabled?: boolean;
   batteryOptimizationIgnored?: boolean;
   dndAccessEnabled?: boolean;
+  androidApiLevel?: number;
+  deviceManufacturer?: string;
   serviceRunning: boolean;
   activeSession: NativeBlockingSession | null;
   blockedAttemptsToday?: number;
@@ -247,6 +251,8 @@ export const focusLockEvents = nativeModule && new NativeEventEmitter(NativeModu
 export function isFocusLockNativeAvailable() {
   return Boolean(nativeModule);
 }
+
+export { getAccessibilityServiceHealth } from './focusLockHealth';
 
 export function subscribeFocusLockEvent(name: FocusLockEventName, listener: (payload: unknown) => void) {
   if (!focusLockEvents) return () => undefined;

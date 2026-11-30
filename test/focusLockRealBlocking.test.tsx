@@ -293,9 +293,8 @@ describe('Focus Lock Real Blocking, Usage Limits & Profiles Cleanup', () => {
     // Saving a selected app persists it and enables the native manual source.
     fireEvent.press(view.getByText('App Selection'));
     fireEvent.press(view.getByText('Chrome'));
-    const backButtons = view.UNSAFE_getAllByType(require('react-native').TouchableOpacity);
     await act(async () => {
-      fireEvent.press(backButtons[0]);
+      fireEvent.press(view.getByLabelText('Go back'));
     });
 
     await waitFor(() => expect(view.getByTestId('focus-lock-save-settings').props.disabled).not.toBe(true));
@@ -316,7 +315,7 @@ describe('Focus Lock Real Blocking, Usage Limits & Profiles Cleanup', () => {
     view.unmount();
     const restoredView = renderWithSSDS(<FocusLockScreen />);
     await waitFor(() => expect(restoredView.getByText('Quick Lock (1)')).toBeTruthy());
-    expect(restoredView.getByText('Manual protection: actively blocking')).toBeTruthy();
+    await waitFor(() => expect(restoredView.getByText('Manual protection: actively blocking')).toBeTruthy());
 
     fireEvent.press(restoredView.getByRole('switch', { name: 'Manual protection' }));
     await waitFor(() => expect(mockSetManualProtection).toHaveBeenLastCalledWith(expect.objectContaining({
@@ -378,9 +377,8 @@ describe('Focus Lock Real Blocking, Usage Limits & Profiles Cleanup', () => {
     fireEvent.press(view.getByText('Chrome'));
     fireEvent.press(view.getByText('Instagram'));
 
-    const backButtons = view.UNSAFE_getAllByType(require('react-native').TouchableOpacity);
     await act(async () => {
-      fireEvent.press(backButtons[0]);
+      fireEvent.press(view.getByLabelText('Go back'));
     });
 
     await waitFor(() => expect(view.getByTestId('focus-lock-save-settings').props.disabled).not.toBe(true));

@@ -186,4 +186,24 @@ describe('FocusLockScreen UI cleanup & feature removal', () => {
     fireEvent.press(contentView.getByText('Web & Shorts'));
     expect(contentView.getByText('Content & Web Filtering')).toBeTruthy();
   });
+
+  it('sizes all five Discipline Controls cards evenly at narrow, medium, and wide widths', async () => {
+    const view = renderWithSSDS(<FocusLockScreen />);
+    const cardIds = ['modes', 'apps', 'strict', 'analytics', 'content'];
+
+    await waitFor(() => {
+      expect(view.getByTestId('focus-lock-discipline-grid')).toBeTruthy();
+    });
+
+    for (const [gridWidth, expectedCardWidth] of [[240, 240], [320, 155], [630, 310], [640, 120], [800, 152]]) {
+      fireEvent(view.getByTestId('focus-lock-discipline-grid'), 'layout', {
+        nativeEvent: { layout: { x: 0, y: 0, width: gridWidth } },
+      });
+
+      await waitFor(() => {
+        expect(cardIds.map((id) => view.getByTestId(`focus-lock-discipline-card-${id}`).props.style[1].width))
+          .toEqual(Array(5).fill(expectedCardWidth));
+      });
+    }
+  });
 });

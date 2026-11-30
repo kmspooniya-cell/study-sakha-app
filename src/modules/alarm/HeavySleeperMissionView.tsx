@@ -3,7 +3,6 @@ import {
   Pressable,
   ScrollView,
   StyleSheet,
-  TextInput,
   Vibration,
   View,
 } from 'react-native';
@@ -11,7 +10,11 @@ import { LinearGradient } from 'expo-linear-gradient';
 import type { LucideIcon } from 'lucide-react-native';
 import * as LucideIcons from 'lucide-react-native';
 import {
+  SSDSBaseCard,
+  SSDSButton,
+  SSDSDialog,
   SSDSIcon,
+  SSDSTextInput,
   SSDSText as Text,
   type SSDSIconProps,
 } from '../../../lib/ssds';
@@ -537,25 +540,25 @@ export function HeavySleeperMissionView({
             )}
           </View>
 
-          <View style={styles.missionCard}>
+          <SSDSBaseCard variant="filled" style={styles.missionCard}>
             {currentMissionId === 'math' && (
               <View style={{ gap: 14 }}>
                 <View style={styles.mathBox}>
                   <Text style={styles.whiteMuted12}>Solve to continue</Text>
                   <Text style={styles.mathQuestion}>{mathProblem.q} = ?</Text>
                 </View>
-                <TextInput
-                  keyboardType="number-pad"
+                <SSDSTextInput
+                  type="numeric"
                   value={mathInput}
                   onChangeText={setMathInput}
                   placeholder="Enter answer..."
-                  placeholderTextColor="rgba(255,255,255,0.5)"
-                  style={[styles.mathInput, statusError ? { borderColor: '#FB7185' } : null]}
+                  errorText={statusError || undefined}
+                  inputStyle={styles.mathInput}
                   onSubmitEditing={handleMathVerify}
                 />
-                <Pressable onPress={handleMathVerify} style={styles.tealPrimaryBtn} testID="mission-math-verify">
-                  <Text style={styles.tealPrimaryBtnText}>Verify Answer</Text>
-                </Pressable>
+                <SSDSButton onPress={handleMathVerify} size="large" variant="primary" fullWidth testID="mission-math-verify">
+                  Verify Answer
+                </SSDSButton>
               </View>
             )}
 
@@ -576,6 +579,9 @@ export function HeavySleeperMissionView({
                       <Pressable
                         key={idx}
                         onPress={() => handleMemoryTap(idx)}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Sequence tile ${idx + 1}${isGlowing ? ', highlighted' : ''}`}
+                        accessibilityState={{ selected: isSelected }}
                         style={[
                           styles.memoryTile,
                           isGlowing && { backgroundColor: '#2DD4BF', borderColor: '#FFFFFF' },
@@ -586,9 +592,9 @@ export function HeavySleeperMissionView({
                   })}
                 </View>
                 {memPhase === 'input' && (
-                  <Pressable onPress={() => setMemReplayNonce((n) => n + 1)} style={[styles.glassBtn, { width: '100%' }]}>
-                    <Text style={styles.glassBtnText}>Replay Sequence</Text>
-                  </Pressable>
+                  <SSDSButton onPress={() => setMemReplayNonce((n) => n + 1)} size="medium" variant="outline" fullWidth>
+                    Replay Sequence
+                  </SSDSButton>
                 )}
               </View>
             )}
@@ -615,9 +621,9 @@ export function HeavySleeperMissionView({
                 {sensorStatus && (
                   <>
                     <Text style={styles.errorText}>{sensorStatus}</Text>
-                    <Pressable onPress={() => setSensorRetryNonce((n) => n + 1)} style={[styles.glassBtn, { width: '100%' }]}>
-                      <Text style={styles.glassBtnText}>Retry Accelerometer</Text>
-                    </Pressable>
+                    <SSDSButton onPress={() => setSensorRetryNonce((n) => n + 1)} size="medium" variant="outline" fullWidth>
+                      Retry Accelerometer
+                    </SSDSButton>
                   </>
                 )}
               </View>
@@ -630,19 +636,19 @@ export function HeavySleeperMissionView({
                     {targetSentence}
                   </Text>
                 </View>
-                <TextInput
+                <SSDSTextInput
+                  type="text"
                   multiline
                   numberOfLines={3}
                   value={typedText}
                   onChangeText={setTypedText}
                   placeholder="Type the exact sentence above..."
-                  placeholderTextColor="rgba(255,255,255,0.5)"
-                  style={styles.typingInput}
+                  inputStyle={styles.typingInput}
                   autoCorrect={false}
                 />
-                <Pressable onPress={handleTypingVerify} style={styles.tealPrimaryBtn} testID="mission-typing-verify">
-                  <Text style={styles.tealPrimaryBtnText}>Verify Sentence</Text>
-                </Pressable>
+                <SSDSButton onPress={handleTypingVerify} size="large" variant="primary" fullWidth testID="mission-typing-verify">
+                  Verify Sentence
+                </SSDSButton>
               </View>
             )}
 
@@ -661,11 +667,9 @@ export function HeavySleeperMissionView({
                     </Text>
                   )}
                 </View>
-                <Pressable onPress={() => void handleQrScan()} style={[styles.tealPrimaryBtn, { width: '100%' }]} testID="mission-qr-scan">
-                  <Text style={styles.tealPrimaryBtnText}>
-                    {qrBusy ? 'Opening Camera...' : 'Scan Registered QR / Barcode'}
-                  </Text>
-                </Pressable>
+                <SSDSButton onPress={() => void handleQrScan()} size="large" variant="primary" fullWidth testID="mission-qr-scan">
+                  {qrBusy ? 'Opening Camera...' : 'Scan Registered QR / Barcode'}
+                </SSDSButton>
               </View>
             )}
 
@@ -690,11 +694,9 @@ export function HeavySleeperMissionView({
                     {photoBusy ? 'Comparing captured photo...' : 'Capture the same scene to verify'}
                   </Text>
                 </View>
-                <Pressable onPress={() => void handlePhotoCaptureVerify()} style={styles.tealPrimaryBtn} testID="mission-photo-verify">
-                  <Text style={styles.tealPrimaryBtnText}>
-                    {photoBusy ? 'Analyzing Photo...' : 'Capture & Compare Photo'}
-                  </Text>
-                </Pressable>
+                <SSDSButton onPress={() => void handlePhotoCaptureVerify()} size="large" variant="primary" fullWidth testID="mission-photo-verify">
+                  {photoBusy ? 'Analyzing Photo...' : 'Capture & Compare Photo'}
+                </SSDSButton>
               </View>
             )}
 
@@ -720,9 +722,9 @@ export function HeavySleeperMissionView({
                 {sensorStatus && (
                   <>
                     <Text style={styles.errorText}>{sensorStatus}</Text>
-                    <Pressable onPress={() => setSensorRetryNonce((n) => n + 1)} style={[styles.glassBtn, { width: '100%' }]}>
-                      <Text style={styles.glassBtnText}>Retry Step Sensor</Text>
-                    </Pressable>
+                    <SSDSButton onPress={() => setSensorRetryNonce((n) => n + 1)} size="medium" variant="outline" fullWidth>
+                      Retry Step Sensor
+                    </SSDSButton>
                   </>
                 )}
               </View>
@@ -731,58 +733,48 @@ export function HeavySleeperMissionView({
             {!!statusError && (
               <Text style={[styles.errorText, { marginTop: 12 }]}>{statusError}</Text>
             )}
-          </View>
+          </SSDSBaseCard>
         </View>
 
         <View style={{ marginTop: 16, gap: 10, alignItems: 'center' }}>
           {alarm.snoozeEnabled && !alarm.antiSnooze && !(alarm.maxSnooze && alarm.maxSnooze > 0 && (alarm.snoozeCount || 0) >= alarm.maxSnooze) && mode === 'dismiss' && (
             alarm.missionBeforeSnooze ? (
               onSwitchToSnoozeMode && (
-                <Pressable onPress={onSwitchToSnoozeMode} style={[styles.glassBtn, { width: '100%' }]}>
-                  <Text style={styles.glassBtnText}>
-                    Complete Mission to Snooze ({alarm.snoozeDuration}m)
-                  </Text>
-                </Pressable>
+                <SSDSButton onPress={onSwitchToSnoozeMode} size="medium" variant="outline" fullWidth>
+                  Complete Mission to Snooze ({alarm.snoozeDuration}m)
+                </SSDSButton>
               )
             ) : (
               onSnoozeDirect && (
-                <Pressable onPress={onSnoozeDirect} style={[styles.glassBtn, { width: '100%' }]}>
-                  <Text style={styles.glassBtnText}>Snooze ({alarm.snoozeDuration}m)</Text>
-                </Pressable>
+                <SSDSButton onPress={onSnoozeDirect} size="medium" variant="outline" fullWidth>
+                  Snooze ({alarm.snoozeDuration}m)
+                </SSDSButton>
               )
             )
           )}
 
-          {!showEmergency ? (
-            <Pressable onPress={() => setShowEmergency(true)} style={{ padding: 8 }}>
-              <Text style={{ color: 'rgba(255,255,255,0.72)', fontSize: 12, textDecorationLine: 'underline' }}>
-                Need accessibility or emergency exit?
-              </Text>
-            </Pressable>
-          ) : (
-            <View style={styles.emergencyBox}>
-              <Text style={{ color: '#FFFFFF', fontSize: 12, textAlign: 'center', marginBottom: 10 }}>
-                Accessibility fallback lets you safely dismiss this alarm if a sensor or camera is unavailable.
-              </Text>
-              <View style={styles.rowGap10}>
-                <Pressable onPress={() => setShowEmergency(false)} style={[styles.glassBtn, { flex: 1, paddingVertical: 10 }]}>
-                  <Text style={styles.glassBtnText}>Keep Mission</Text>
-                </Pressable>
-                <Pressable
-                  onPress={() => {
-                    void stopNativeSensorMission(sensorSessionId);
-                    void saveActiveMissionSession(null);
-                    onEmergencyExit();
-                  }}
-                  style={[styles.tealPrimaryBtn, { flex: 1, paddingVertical: 10, backgroundColor: '#F43F5E' }]}
-                >
-                  <Text style={{ color: '#FFFFFF', fontWeight: '800', fontSize: 12 }}>Emergency Dismiss</Text>
-                </Pressable>
-              </View>
-            </View>
-          )}
+          <SSDSButton onPress={() => setShowEmergency(true)} size="small" variant="text">
+            Need accessibility or emergency exit?
+          </SSDSButton>
         </View>
       </ScrollView>
+      <SSDSDialog
+        open={showEmergency}
+        onClose={() => setShowEmergency(false)}
+        title="Accessibility or emergency exit?"
+        description="Accessibility fallback lets you safely dismiss this alarm if a sensor or camera is unavailable."
+        variant="danger"
+        secondaryAction={{ label: 'Keep Mission', onPress: () => setShowEmergency(false) }}
+        primaryAction={{
+          label: 'Emergency Dismiss',
+          onPress: () => {
+            void stopNativeSensorMission(sensorSessionId);
+            void saveActiveMissionSession(null);
+            setShowEmergency(false);
+            onEmergencyExit();
+          },
+        }}
+      />
     </LinearGradient>
   );
 }
@@ -791,7 +783,6 @@ const styles = StyleSheet.create({
   fullScreen: { flex: 1 },
   scrollContent: { flexGrow: 1, justifyContent: 'space-between', padding: 20 },
   rowBetween: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  rowGap10: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   glassPill: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -813,9 +804,7 @@ const styles = StyleSheet.create({
   missionCard: {
     backgroundColor: 'rgba(255,255,255,0.12)',
     borderColor: 'rgba(255,255,255,0.2)',
-    borderWidth: 1,
-    borderRadius: 28,
-    padding: 20,
+    gap: 14,
   },
   mathBox: {
     backgroundColor: 'rgba(0,0,0,0.24)',
@@ -826,32 +815,10 @@ const styles = StyleSheet.create({
   },
   mathQuestion: { color: '#FFFFFF', fontSize: 30, fontWeight: '900', marginTop: 4 },
   mathInput: {
-    backgroundColor: 'rgba(255,255,255,0.15)',
-    borderColor: 'rgba(255,255,255,0.28)',
-    borderWidth: 1.5,
-    borderRadius: 16,
-    paddingVertical: 14,
-    color: '#FFFFFF',
     fontSize: 22,
     fontWeight: '800',
     textAlign: 'center',
   },
-  tealPrimaryBtn: {
-    backgroundColor: '#14B8A6',
-    paddingVertical: 15,
-    borderRadius: 16,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  tealPrimaryBtnText: { color: '#020617', fontSize: 15, fontWeight: '800' },
-  glassBtn: {
-    backgroundColor: 'rgba(255,255,255,0.2)',
-    paddingVertical: 14,
-    borderRadius: 16,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  glassBtnText: { color: '#FFFFFF', fontSize: 13, fontWeight: '700' },
   whiteMuted12: { color: 'rgba(255,255,255,0.78)', fontSize: 12, textAlign: 'center' },
   errorText: { color: '#FDA4AF', fontSize: 12, fontWeight: '700', textAlign: 'center' },
   memoryGrid: { width: 228, flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
@@ -883,12 +850,6 @@ const styles = StyleSheet.create({
   },
   progressFillTeal: { height: '100%', backgroundColor: '#2DD4BF', borderRadius: 999 },
   typingInput: {
-    backgroundColor: 'rgba(255,255,255,0.15)',
-    borderColor: 'rgba(255,255,255,0.25)',
-    borderWidth: 1,
-    borderRadius: 16,
-    padding: 14,
-    color: '#FFFFFF',
     fontSize: 14,
     minHeight: 84,
     textAlignVertical: 'top',
@@ -913,13 +874,5 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: 8,
-  },
-  emergencyBox: {
-    width: '100%',
-    backgroundColor: 'rgba(0,0,0,0.48)',
-    borderColor: 'rgba(255,255,255,0.2)',
-    borderWidth: 1,
-    borderRadius: 20,
-    padding: 14,
   },
 });

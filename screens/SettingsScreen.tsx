@@ -76,6 +76,7 @@ import {
   Share,
   BackHandler,
   LayoutAnimation,
+  AppState,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -83,7 +84,11 @@ import { useNavigation, useRoute } from '@react-navigation/native';
 import type { AppNavigation, AppRoute } from '../lib/navigation';
 import { useStore, type User } from '../lib/store';
 import { EXAMS } from '../lib/data';
-import { focusLockNative } from '../lib/focusLockNative';
+import {
+  focusLockNative,
+  type BlockingStatus,
+} from '../lib/focusLockNative';
+import { getAccessibilityServiceHealth } from '../lib/focusLockHealth';
 import { readFocusLockSnapshot } from '../lib/focusLockSnapshot';
 import { requestNotificationPermission } from '../lib/notifications';
 import { PreferredSubjectsManager } from '../components/PreferredSubjectsManager';
@@ -588,6 +593,8 @@ export function SettingsScreen() {
   const isDesktop = width >= 1024;
 
   const [storedSettings, setStoredSettings] = useState<SettingsState>(() => getDefaultSettings(state.user));
+  const [focusLockDeviceStatus, setFocusLockDeviceStatus] = useState<BlockingStatus | null>(null);
+  const [focusLockStatusError, setFocusLockStatusError] = useState(false);
   const settings = useMemo<SettingsState>(() => {
     const exam = EXAMS.find((item) => item.id === state.user?.exam);
     return {
@@ -811,10 +818,20 @@ export function SettingsScreen() {
   useEffect(() => {
     let active = true;
     void Promise.all([
-      readFocusLockSnapshot(state.user?.id),
-      focusLockNative ? focusLockNative.getBlockingStatus() : Promise.resolve(null),
+      readFocusLockSnapshot(state.user?.id).catch((error) => {
+        console.error('[Settings] Focus Lock session state could not be read.', error);
+        return null;
+      }),
+      focusLockNative
+        ? focusLockNative.getBlockingStatus().catch((error) => {
+            console.error('[Settings] Focus Lock device status could not be read.', error);
+            return null;
+          })
+        : Promise.resolve(null),
     ]).then(([snapshot, status]) => {
       if (!active) return;
+      setFocusLockDeviceStatus(status);
+      setFocusLockStatusError(Boolean(focusLockNative && !status));
       setSettings((previous) => ({
         ...previous,
         focuslock: {
@@ -833,23 +850,38 @@ export function SettingsScreen() {
             : snapshot?.strictLevel === 2
             ? '60s Cooldown + Reason'
             : previous.focuslock.emergencyUnlockMode,
-          simUsagePermission: status?.usageAccessEnabled ?? false,
-          simAccessibilityService: status?.accessibilityEnabled ?? false,
-          simBatteryUnrestricted: status?.batteryOptimizationIgnored ?? false,
-          simBlockingServiceRunning: status?.serviceRunning ?? false,
         },
         permissions: {
           ...previous.permissions,
           nativeAppBlocking: status
             ? status.accessibilityEnabled && status.usageAccessEnabled && status.serviceRunning ? 'Granted' : 'Needs setup'
-            : 'Unavailable on this platform',
+            : focusLockNative ? 'Unable to verify' : 'Unavailable on this platform',
         },
       }));
-    }).catch(() => undefined);
+    });
     return () => {
       active = false;
     };
   }, [state.user?.id, setSettings]);
+
+  useEffect(() => {
+    const nativeModule = focusLockNative;
+    if (!nativeModule) return undefined;
+    const subscription = AppState.addEventListener('change', (nextState) => {
+      if (nextState !== 'active') return;
+      void nativeModule.getBlockingStatus()
+        .then((status) => {
+          setFocusLockDeviceStatus(status);
+          setFocusLockStatusError(false);
+        })
+        .catch((error) => {
+          console.error('[Settings] Focus Lock status recheck failed.', error);
+          setFocusLockDeviceStatus(null);
+          setFocusLockStatusError(true);
+        });
+    });
+    return () => subscription.remove();
+  }, []);
 
   const persistSettings = useCallback(async (next: SettingsState) => {
     try {
@@ -2827,6 +2859,44 @@ export function SettingsScreen() {
       /* 06. FOCUS LOCK & APP BLOCKING */
       case 'focuslock': {
         const fl = settings.focuslock;
+        const serviceHealth = getAccessibilityServiceHealth(focusLockDeviceStatus);
+        const unavailableLabel = !focusLockNative
+          ? 'Unavailable'
+          : focusLockStatusError
+            ? 'Unable to verify'
+            : 'Checking';
+        const accessibilityStatusLabel = {
+          unknown: unavailableLabel,
+          disabled: 'Not enabled',
+          initializing: 'Connecting',
+          connected: 'Connected',
+          disconnected: 'Enabled · disconnected',
+          initialization_failed: 'Initialization failed',
+        }[serviceHealth];
+        const openFocusLockSettings = (permission: 'accessibility' | 'usage' | 'exact_alarm' | 'notification' | 'battery' | 'dnd') => {
+          const nativeModule = focusLockNative;
+          if (!nativeModule) {
+            showToast(t('Native Focus Lock services are unavailable on this platform.', 'इस प्लेटफ़ॉर्म पर नेटिव फ़ोकस लॉक सेवा उपलब्ध नहीं है।'));
+            return;
+          }
+          const actions = {
+            accessibility: () => nativeModule.openAccessibilitySettings(),
+            usage: () => nativeModule.openUsageAccessSettings(),
+            exact_alarm: nativeModule.openExactAlarmSettings?.bind(nativeModule),
+            notification: nativeModule.openNotificationSettings?.bind(nativeModule),
+            battery: nativeModule.openBatteryOptimizationSettings?.bind(nativeModule),
+            dnd: nativeModule.openDndSettings?.bind(nativeModule),
+          };
+          const openSettings = actions[permission];
+          if (!openSettings) {
+            showToast(t('Settings for this permission are unavailable in this build.', 'इस अनुमति की सेटिंग इस बिल्ड में उपलब्ध नहीं है।'));
+            return;
+          }
+          void openSettings().catch((error) => {
+            console.error(`[Settings] Focus Lock ${permission} settings could not be opened.`, error);
+            showToast(t('Android settings could not be opened.', 'एंड्रॉइड सेटिंग्स नहीं खुल सकीं।'));
+          });
+        };
         content = (
           <>
             <View style={[styles.noticeBanner, { backgroundColor: isDark ? '#082f49' : '#f0f9ff', borderColor: isDark ? '#0369a1' : '#bae6fd' }]}>
@@ -2897,26 +2967,61 @@ export function SettingsScreen() {
             </Section>
 
             <Section title={t('Native Android Controls', 'नेटिव एंड्रॉइड नियंत्रण')}>
-              <ToggleRow
+              <NavRow
                 label={t('Usage Access Permission', 'उपयोग एक्सेस अनुमति')}
-                desc={t('Required to detect foreground distracting apps', 'अग्रभूमि ऐप पहचानने के लिए आवश्यक')}
-                value={fl.simUsagePermission}
-                path="focuslock.simUsagePermission"
-                simulated
+                desc={t('Required for on-device usage tracking and app time limits', 'डिवाइस पर उपयोग ट्रैकिंग और ऐप समय सीमा के लिए आवश्यक')}
+                valueText={focusLockDeviceStatus
+                  ? focusLockDeviceStatus.usageAccessEnabled ? t('Granted', 'दी गई') : t('Not granted', 'नहीं दी गई')
+                  : unavailableLabel}
+                icon={Clock}
+                onPress={() => openFocusLockSettings('usage')}
               />
-              <ToggleRow
+              <NavRow
                 label={t('Accessibility Service Status', 'एक्सेसिबिलिटी सेवा स्थिति')}
-                desc={t('Displays Study Sakha Focus Shield overlay', 'स्टडी सखा फ़ोकस शील्ड दिखाने के लिए')}
-                value={fl.simAccessibilityService}
-                path="focuslock.simAccessibilityService"
-                simulated
+                desc={t('Permission and live service connection are checked separately', 'अनुमति और सेवा कनेक्शन अलग-अलग जाँचे जाते हैं')}
+                valueText={t(accessibilityStatusLabel, accessibilityStatusLabel)}
+                icon={ShieldCheck}
+                onPress={() => openFocusLockSettings('accessibility')}
               />
-              <ToggleRow
-                label={t('Battery Optimization Unrestricted', 'बैटरी ऑप्टिमाइज़ेशन अनरिस्ट्रिक्टेड')}
-                desc={t('Prevents MIUI / OneUI / ColorOS from killing Focus Lock', 'बैकग्राउंड में फ़ोकस लॉक को बंद होने से रोकता है')}
-                value={fl.simBatteryUnrestricted}
-                path="focuslock.simBatteryUnrestricted"
-                simulated
+              <NavRow
+                label={t('Exact Alarm Access', 'सटीक अलार्म अनुमति')}
+                desc={t('Android may defer scheduled session boundaries when access is unavailable', 'अनुमति न होने पर Android निर्धारित सत्र समय में देरी कर सकता है')}
+                valueText={!focusLockDeviceStatus
+                  ? unavailableLabel
+                  : focusLockDeviceStatus.androidApiLevel !== undefined && focusLockDeviceStatus.androidApiLevel < 31
+                    ? t('Not required', 'आवश्यक नहीं')
+                    : focusLockDeviceStatus.exactAlarmEnabled ? t('Available', 'उपलब्ध') : t('Not available', 'उपलब्ध नहीं')}
+                icon={Timer}
+                onPress={() => openFocusLockSettings('exact_alarm')}
+              />
+              <NavRow
+                label={t('Notification Permission', 'सूचना अनुमति')}
+                desc={t('Used for session status and completion alerts', 'सत्र स्थिति और पूरा होने के अलर्ट के लिए')}
+                valueText={focusLockDeviceStatus
+                  ? focusLockDeviceStatus.notificationsEnabled ? t('Available', 'उपलब्ध') : t('Unavailable', 'अनुपलब्ध')
+                  : unavailableLabel}
+                icon={Bell}
+                onPress={() => openFocusLockSettings('notification')}
+              />
+              <NavRow
+                label={t('Battery Optimization', 'बैटरी ऑप्टिमाइज़ेशन')}
+                desc={t('Device-specific background limits may affect delivery; exemption does not guarantee persistence', 'डिवाइस की बैकग्राउंड सीमा असर डाल सकती है; छूट से सेवा बने रहने की गारंटी नहीं')}
+                valueText={focusLockDeviceStatus
+                  ? focusLockDeviceStatus.batteryOptimizationIgnored ? t('Unrestricted', 'अप्रतिबंधित') : t('Optimized', 'अनुकूलित')
+                  : unavailableLabel}
+                icon={Smartphone}
+                onPress={() => openFocusLockSettings('battery')}
+              />
+              <NavRow
+                label={t('Do Not Disturb Access', 'डू नॉट डिस्टर्ब अनुमति')}
+                desc={t('Optional: lets Focus Lock apply and restore the Android DND policy', 'वैकल्पिक: फ़ोकस लॉक को एंड्रॉइड DND नीति लागू और पुनर्स्थापित करने देता है')}
+                valueText={!focusLockDeviceStatus
+                  ? unavailableLabel
+                  : (focusLockDeviceStatus.androidApiLevel ?? 23) < 23
+                    ? t('Not supported', 'समर्थित नहीं')
+                    : focusLockDeviceStatus.dndAccessEnabled ? t('Granted', 'दी गई') : t('Not granted', 'नहीं दी गई')}
+                icon={Bell}
+                onPress={() => openFocusLockSettings('dnd')}
               />
               <NavRow
                 label={t('Open Permissions Centre', 'अनुमति केंद्र खोलें')}
@@ -3497,6 +3602,15 @@ export function SettingsScreen() {
       /* SPECIAL AREA B: PERMISSIONS CENTRE */
       case 'special_permissions': {
         const pm = settings.permissions;
+        const serviceHealth = getAccessibilityServiceHealth(focusLockDeviceStatus);
+        const serviceStatusLabel = {
+          unknown: focusLockStatusError ? t('Status unavailable', 'स्थिति अनुपलब्ध') : t('Checking', 'जाँच जारी'),
+          disabled: t('Not enabled', 'सक्रिय नहीं'),
+          initializing: t('Connecting', 'कनेक्ट हो रहा है'),
+          connected: t('Connected', 'कनेक्टेड'),
+          disconnected: t('Enabled · disconnected', 'सक्रिय · कनेक्शन नहीं'),
+          initialization_failed: t('Initialization failed', 'शुरुआत विफल'),
+        }[serviceHealth];
         const permList = [
           { key: 'androidNotifications', icon: Bell, label: t('Android Notifications', 'एंड्रॉइड सूचनाएँ'), desc: t('Required for study reminders, focus bells and exam alerts', 'रिमाइंडर और फ़ोकस अलर्ट के लिए आवश्यक') },
           { key: 'audioAccess', icon: Volume2, label: t('Audio & Media Playback', 'ऑडियो एक्सेस'), desc: t('Required for ambient focus tracks and meditation chimes', 'फ़ोकस संगीत और ध्यान ध्वनि के लिए') },
@@ -3515,7 +3629,14 @@ export function SettingsScreen() {
 
             <Section title={t('Device Permissions Status', 'डिवाइस अनुमति स्थिति')}>
               {permList.map((item) => {
-                const granted = pm[item.key] !== 'Denied';
+                const granted = item.key === 'androidNotifications'
+                  ? pm.androidNotifications === 'Granted'
+                  : item.key === 'nativeAppBlocking' && serviceHealth === 'connected';
+                const statusText = item.key === 'androidNotifications'
+                  ? pm.androidNotifications
+                  : item.key === 'nativeAppBlocking'
+                    ? serviceStatusLabel
+                    : t('Not verifiable in this screen', 'इस स्क्रीन पर सत्यापित नहीं');
                 return (
                   <View
                     key={item.key}
@@ -3528,7 +3649,7 @@ export function SettingsScreen() {
                       <View style={{ flex: 1 }}>
                         <View style={styles.badgeWrap}>
                           <Text style={{ fontSize: fs(13.5), fontWeight: '600', color: colors.text }}>{item.label}</Text>
-                          <Text style={{ fontSize: fs(10), color: colors.textMuted }}>{item.key === 'androidNotifications' ? pm[item.key] : t('Unavailable / app-managed', 'अनुपलब्ध / ऐप द्वारा प्रबंधित')}</Text>
+                          <Text style={{ fontSize: fs(10), color: granted ? colors.emerald : colors.textMuted }}>{statusText}</Text>
                         </View>
                         <Text style={{ fontSize: fs(11.5), color: colors.textMuted, marginTop: 2 }}>{item.desc}</Text>
                       </View>

@@ -106,6 +106,7 @@ function InteractiveShowcase({
 }) {
   const { showToast, showSnackbar } = useSSDSTheme();
   const [text, setText] = useState('');
+  const [pin, setPin] = useState('');
   const [search, setSearch] = useState('Polity');
   const [checked, setChecked] = useState(false);
   const [radio, setRadio] = useState<'a' | 'b'>('a');
@@ -139,6 +140,13 @@ function InteractiveShowcase({
         onChangeText={setText}
         errorText={text === 'bad' ? 'Invalid email' : undefined}
         placeholder="Enter email"
+      />
+      <SSDSTextInput
+        type="password"
+        keyboardType="number-pad"
+        accessibilityLabel="Exit PIN"
+        value={pin}
+        onChangeText={setPin}
       />
       <SSDSSearchInput
         value={search}
@@ -193,7 +201,7 @@ function InteractiveShowcase({
       />
       <SSDSBadge variant="success">Verified</SSDSBadge>
       <SSDSProgressBar value={65} showLabel />
-      <SSDSCircularProgress value={75} showValue />
+      <SSDSCircularProgress value={75} />
       <SSDSToast type="info" title="Heads up" message="Static toast" />
       <SSDSSnackbar
         message="Archived note"
@@ -283,6 +291,8 @@ describe('SSDS Phase 3 Interactive Components', () => {
     // Forms: TextInput, SearchInput, Checkbox, Radio, Switch, Slider
     fireEvent.changeText(screen.getByPlaceholderText('Enter email'), 'bad');
     expect(screen.getByText('Invalid email')).toBeTruthy();
+    expect(screen.getByLabelText('Exit PIN').props.keyboardType).toBe('number-pad');
+    expect(screen.getByLabelText('Exit PIN').props.secureTextEntry).toBe(true);
 
     fireEvent.press(screen.getByLabelText('Clear search'));
     expect(screen.getByPlaceholderText('Search notes').props.value).toBe('');

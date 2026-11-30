@@ -23,10 +23,7 @@ import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react'
 import { useFocusEffect, useNavigation, useRoute } from '@react-navigation/native';
 import {
   View,
-  Text,
-  TouchableOpacity,
   ScrollView,
-  TextInput,
   Modal,
   StatusBar,
   StyleSheet,
@@ -60,7 +57,6 @@ import {
   ChevronRight,
   Sun,
   Moon,
-  Search,
   Check,
   X,
   Calendar,
@@ -77,6 +73,7 @@ import {
   Layers,
   TrendingUp,
   Cpu,
+  RefreshCw,
 } from 'lucide-react-native';
 import { Shell } from '../components/Shell';
 import { type FocusHistoryRecord } from '../lib/focusHistory';
@@ -91,6 +88,7 @@ import {
   type ReminderSuspendDuration,
   type ReminderSuspensionInfo,
 } from '../lib/focusLockNative';
+import { getAccessibilityServiceHealth } from '../lib/focusLockHealth';
 import {
   APP_DAILY_LIMIT_PRESETS_MINS,
   formatSuspensionLabel,
@@ -107,7 +105,23 @@ import {
 import { clearExitPin, isValidExitPin, loadExitPin, saveExitPin, verifyExitPin } from '../lib/focusLockPin';
 import { FOCUS_LOCK_STORAGE_KEY } from '../lib/focusLockSnapshot';
 import { useTheme, type Palette } from '../lib/theme';
-import { SSDSSurface, SSDSText, useSSDSTheme } from '../lib/ssds';
+import {
+  SSDSBadge,
+  SSDSButton,
+  SSDSCard,
+  SSDSIcon,
+  SSDSIconButton,
+  SSDSListItem,
+  SSDSSearchInput,
+  SSDSSegmentedControl,
+  SSDSScreenHeader,
+  SSDSSurface,
+  SSDSSwitch,
+  SSDSText,
+  SSDSText as Text,
+  SSDSTextInput,
+  useSSDSTheme,
+} from '../lib/ssds';
 
 /* ============================================================================
  * MODULE 1: TYPES (types/index.ts)
@@ -124,7 +138,16 @@ export type ScreenName =
 
 export type AnalyticsRange = 'Daily' | 'Weekly' | 'Monthly';
 export type AppStrategy = 'block' | 'allow';
-export type PermissionStatusType = 'Granted' | 'Not Granted' | 'Restricted' | 'Needs Attention';
+export type PermissionStatusType =
+  | 'Granted'
+  | 'Not Granted'
+  | 'Restricted'
+  | 'Needs Attention'
+  | 'Disconnected'
+  | 'Initialization Failed'
+  | 'Checking'
+  | 'Unknown'
+  | 'Unavailable';
 
 export interface InstalledApp {
   id: string;
@@ -166,6 +189,7 @@ export interface PermissionItem {
   status: PermissionStatusType;
   desc: string;
   why: string;
+  statusReason?: string;
 }
 
 export interface StrictConfig {
@@ -359,11 +383,11 @@ export const PermissionService = {
   getInitialPermissions(): PermissionItem[] {
     return [
       { id: 'accessibility', name: 'Accessibility Service', status: 'Needs Attention', desc: 'Displays Focus Lock intervention over distracting apps.', why: 'Enables instant shield activation and blocked-app detection.' },
-      { id: 'usage', name: 'Usage Access', status: 'Needs Attention', desc: 'Detects foreground app transitions & accurate screen-time.', why: 'Required to identify distracting usage insights on-device.' },
+      { id: 'usage', name: 'Usage Access', status: 'Needs Attention', desc: 'Provides daily screen-time totals and app usage statistics.', why: 'Accessibility detects foreground app changes; Usage Access supplies usage history.' },
       { id: 'exact_alarm', name: 'Exact Alarm Access', status: 'Needs Attention', desc: 'Delivers session expiration alarms on time on Android 12+.', why: 'Prevents delayed session endings when the device enters Doze.' },
       { id: 'notification', name: 'Notification Permission', status: 'Needs Attention', desc: 'Allows session status and completion alerts.', why: 'Required for reliable background session notifications.' },
-      { id: 'battery', name: 'Battery Optimization', status: 'Needs Attention', desc: 'Exempts Focus Lock from aggressive OEM background limits.', why: 'Prevents MIUI, OneUI, or ColorOS from pausing active focus protection.' },
-      { id: 'dnd', name: 'Do Not Disturb Access', status: 'Needs Attention', desc: 'Silences distracting notifications during Focus Lock when enabled.', why: 'Required on Android 6+ to toggle DND and restore it when sessions end.' },
+      { id: 'battery', name: 'Battery Optimization', status: 'Needs Attention', desc: 'Shows whether Android battery optimization is exempted for Study Sakha.', why: 'An exemption can reduce some background limits, but does not guarantee Accessibility Service persistence.' },
+      { id: 'dnd', name: 'Do Not Disturb Access', status: 'Needs Attention', desc: 'Optional: silences distracting notifications during Focus Lock when enabled.', why: 'Only needed to change and restore Android Do Not Disturb policy.' },
     ];
   },
 };
@@ -550,8 +574,6 @@ export function resolveBlockedPackages(
 function PillToggle({
   value,
   onToggle,
-  activeColor = '#4F46E5',
-  isDark,
   accessibilityLabel,
 }: {
   value: boolean;
@@ -561,19 +583,12 @@ function PillToggle({
   accessibilityLabel?: string;
 }) {
   return (
-    <TouchableOpacity
-      activeOpacity={0.8}
-      onPress={onToggle}
-      accessibilityRole="switch"
+    <SSDSSwitch
+      checked={value}
+      onChange={onToggle}
       accessibilityLabel={accessibilityLabel}
-      accessibilityState={{ checked: value }}
-      style={[
-        styles.toggleTrack,
-        { backgroundColor: value ? activeColor : isDark ? 'rgba(255,255,255,0.16)' : '#CBD5E1' },
-      ]}
-    >
-      <View style={[styles.toggleThumb, { transform: [{ translateX: value ? 18 : 0 }] }]} />
-    </TouchableOpacity>
+      style={{ minHeight: 44 }}
+    />
   );
 }
 
@@ -645,8 +660,9 @@ export function BlockingModeCard({
 }) {
   const Icon = MODE_ICONS[mode.icon] || Shield;
   return (
-    <TouchableOpacity
-      activeOpacity={0.82}
+    <SSDSCard
+      interactive
+      selected={selected}
       onPress={() => onSelect(mode)}
       style={[
         styles.modeCard,
@@ -672,7 +688,7 @@ export function BlockingModeCard({
         </View>
         <Text style={[styles.text11Relaxed, { color: theme.textMuted, marginTop: 4 }]}>{mode.desc}</Text>
       </View>
-    </TouchableOpacity>
+    </SSDSCard>
   );
 }
 
@@ -691,8 +707,9 @@ export function AppCategoryChip({
   theme: ThemePalette;
 }) {
   return (
-    <TouchableOpacity
-      activeOpacity={0.8}
+    <SSDSButton
+      variant={active ? 'primary' : 'outline'}
+      size="small"
       onPress={onPress}
       style={[
         styles.categoryChip,
@@ -700,9 +717,10 @@ export function AppCategoryChip({
           ? { backgroundColor: '#4F46E5', borderColor: '#6366F1' }
           : { backgroundColor: theme.cardBg, borderColor: theme.border },
       ]}
+      textStyle={[styles.text11Bold, { color: active ? '#FFFFFF' : theme.textSecondary }]}
     >
-      <Text style={[styles.text11Bold, { color: active ? '#FFFFFF' : theme.textSecondary }]}>{label}</Text>
-    </TouchableOpacity>
+      {label}
+    </SSDSButton>
   );
 }
 
@@ -761,67 +779,49 @@ export function AppSelectionList({
             key={app.id}
             style={[styles.appRow, { backgroundColor: theme.cardBg, borderColor: theme.border, flexDirection: 'column', alignItems: 'stretch', gap: 8 }]}
           >
-            <TouchableOpacity
-              activeOpacity={0.8}
+            <SSDSListItem
+              title={app.name}
+              subtitle={`${app.category} • ${formatUsageDuration(usedMs)} today${limitMins > 0 ? ` • Limit ${limitMins}m (${exceeded ? '0m left' : `${formatUsageDuration(remainingMs)} left`})` : ''}`}
               onPress={() => onToggleApp(app.id)}
-              style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}
-            >
-              <LinearGradient colors={app.gradientColors} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.appBadge}>
-                <Text style={styles.appBadgeText}>{app.short}</Text>
-              </LinearGradient>
-              <View style={styles.flex1}>
+              leading={
+                <LinearGradient colors={app.gradientColors} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.appBadge}>
+                  <Text style={styles.appBadgeText}>{app.short}</Text>
+                </LinearGradient>
+              }
+              trailing={
                 <View style={styles.rowGap6}>
-                  <Text numberOfLines={1} style={[styles.textXsBold, { color: theme.textPrimary }]}>
-                    {app.name}
-                  </Text>
-                  {app.distracting && (
-                    <View style={[styles.highRiskTag, { backgroundColor: theme.roseSoft }]}>
-                      <Text style={{ fontSize: 9, fontWeight: '700', color: theme.rose }}>High Risk</Text>
-                    </View>
-                  )}
+                  {app.distracting && <SSDSBadge variant="warning" size="sm">High risk</SSDSBadge>}
+                  <SSDSBadge variant={isBlockedEffectively ? 'danger' : 'success'} size="sm">{statusText}</SSDSBadge>
+                  <View
+                    style={[
+                      styles.checkbox,
+                      isSelected
+                        ? { backgroundColor: strategy === 'block' ? '#4F46E5' : '#059669', borderColor: strategy === 'block' ? '#4F46E5' : '#059669' }
+                        : { borderColor: theme.isDark ? 'rgba(255,255,255,0.22)' : '#CBD5E1' },
+                    ]}
+                  >
+                    {isSelected && <Check size={13} color="#FFFFFF" strokeWidth={3} />}
+                  </View>
                 </View>
-                <Text style={[styles.text10Muted, { color: theme.textMuted, marginTop: 2 }]}>
-                  {app.category} • {formatUsageDuration(usedMs)} today
-                  {limitMins > 0 ? ` • Limit ${limitMins}m (${exceeded ? '0m left' : `${formatUsageDuration(remainingMs)} left`})` : ''}
-                </Text>
-              </View>
-              <View style={styles.rowGap10}>
-                <View style={[styles.statusTag, { backgroundColor: isBlockedEffectively ? theme.roseSoft : theme.emeraldSoft }]}>
-                  <Text style={{ fontSize: 10, fontWeight: '700', color: isBlockedEffectively ? theme.rose : theme.emerald }}>
-                    {statusText}
-                  </Text>
-                </View>
-                <View
-                  style={[
-                    styles.checkbox,
-                    isSelected
-                      ? {
-                          backgroundColor: strategy === 'block' ? '#4F46E5' : '#059669',
-                          borderColor: strategy === 'block' ? '#4F46E5' : '#059669',
-                        }
-                      : { borderColor: theme.isDark ? 'rgba(255,255,255,0.22)' : '#CBD5E1' },
-                  ]}
-                >
-                  {isSelected && <Check size={13} color="#FFFFFF" strokeWidth={3} />}
-                </View>
-              </View>
-            </TouchableOpacity>
+              }
+            />
 
             {(onCycleAppLimit || onOpenSuspendReminder) && (
               <View style={[styles.rowBetween, { paddingTop: 6, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: theme.border }]}>
                 <View style={styles.rowGap6}>
                   {onCycleAppLimit && (
-                    <TouchableOpacity
+                    <SSDSButton
+                      variant="outline"
+                      size="small"
                       onPress={() => onCycleAppLimit(app)}
                       style={[
                         styles.quickFilterChip,
                         { backgroundColor: limitMins > 0 ? theme.indigoSoft : theme.surfaceElevated },
                       ]}
+                      textStyle={{ fontSize: 10, fontWeight: '700', color: limitMins > 0 ? theme.indigoLight : theme.textSecondary }}
                     >
-                      <Text style={{ fontSize: 10, fontWeight: '700', color: limitMins > 0 ? theme.indigoLight : theme.textSecondary }}>
-                        {limitMins > 0 ? `Daily Limit: ${limitMins}m` : 'Set Daily Limit'}
-                      </Text>
-                    </TouchableOpacity>
+                      {limitMins > 0 ? `Daily Limit: ${limitMins}m` : 'Set Daily Limit'}
+                    </SSDSButton>
                   )}
                   {exceeded && (
                     <View style={[styles.highRiskTag, { backgroundColor: theme.roseSoft }]}>
@@ -839,19 +839,25 @@ export function AppSelectionList({
 
                 {limitMins > 0 && (
                   isSuspended && onResumeReminder ? (
-                    <TouchableOpacity
+                    <SSDSButton
+                      variant="secondary"
+                      size="small"
                       onPress={() => onResumeReminder(app)}
                       style={[styles.quickFilterChip, { backgroundColor: theme.emeraldSoft }]}
+                      textStyle={{ fontSize: 10, fontWeight: '700', color: theme.emerald }}
                     >
-                      <Text style={{ fontSize: 10, fontWeight: '700', color: theme.emerald }}>Resume Reminder</Text>
-                    </TouchableOpacity>
+                      Resume Reminder
+                    </SSDSButton>
                   ) : onOpenSuspendReminder ? (
-                    <TouchableOpacity
+                    <SSDSButton
+                      variant="outline"
+                      size="small"
                       onPress={() => onOpenSuspendReminder(app)}
                       style={[styles.quickFilterChip, { backgroundColor: theme.surfaceElevated }]}
+                      textStyle={{ fontSize: 10, fontWeight: '700', color: theme.textSecondary }}
                     >
-                      <Text style={{ fontSize: 10, fontWeight: '700', color: theme.textSecondary }}>Turn Off Reminder</Text>
-                    </TouchableOpacity>
+                      Turn Off Reminder
+                    </SSDSButton>
                   ) : null
                 )}
               </View>
@@ -910,9 +916,10 @@ export function StrictModeSelector({
       {levels.map((l) => {
         const active = level === l.id;
         return (
-          <TouchableOpacity
+          <SSDSCard
             key={l.id}
-            activeOpacity={0.85}
+            interactive
+            selected={active}
             onPress={() => onRequestSelectLevel(l.id)}
             style={[
               styles.cardRounded2xl,
@@ -949,7 +956,7 @@ export function StrictModeSelector({
                 </View>
               ))}
             </View>
-          </TouchableOpacity>
+          </SSDSCard>
         );
       })}
     </View>
@@ -973,7 +980,7 @@ export function AnalyticsCard({
   theme: ThemePalette;
 }) {
   return (
-    <View style={[styles.analyticsKpiCard, { backgroundColor: theme.cardBg, borderColor: theme.border }]}>
+    <SSDSCard variant="outlined" style={[styles.analyticsKpiCard, { backgroundColor: theme.cardBg, borderColor: theme.border }]}>
       <Text style={[styles.text10Semi, { color: theme.textMuted }]}>{label}</Text>
       <View style={[styles.rowBetween, { alignItems: 'baseline', marginTop: 4 }]}>
         <Text style={[styles.metricValue, { color: theme.textPrimary }]}>{value}</Text>
@@ -989,7 +996,7 @@ export function AnalyticsCard({
           {sub}
         </Text>
       )}
-    </View>
+    </SSDSCard>
   );
 }
 
@@ -1053,7 +1060,7 @@ export function DistractionChart({
   return (
     <View style={{ gap: 12 }}>
       {/* Chart 1: Focus Time Protected (AreaChart) */}
-      <View style={[styles.cardRounded2xl, { backgroundColor: theme.cardBg, borderColor: theme.border, padding: 16 }]}>
+      <SSDSCard variant="outlined" style={[styles.cardRounded2xl, { backgroundColor: theme.cardBg, borderColor: theme.border, padding: 16 }]}>
         <View style={[styles.rowBetween, { marginBottom: 10 }]}>
           <View>
             <Text style={[styles.textXsBold, { color: theme.textPrimary }]}>Focus Time Protected (mins)</Text>
@@ -1095,10 +1102,10 @@ export function DistractionChart({
             </G>
           ))}
         </Svg>
-      </View>
+      </SSDSCard>
 
       {/* Chart 2: App-wise Blocked Attempts (BarChart) */}
-      <View style={[styles.cardRounded2xl, { backgroundColor: theme.cardBg, borderColor: theme.border, padding: 16 }]}>
+      <SSDSCard variant="outlined" style={[styles.cardRounded2xl, { backgroundColor: theme.cardBg, borderColor: theme.border, padding: 16 }]}>
         <View style={[styles.rowBetween, { marginBottom: 10 }]}>
           <View>
             <Text style={[styles.textXsBold, { color: theme.textPrimary }]}>App-wise Blocked Attempts</Text>
@@ -1137,10 +1144,10 @@ export function DistractionChart({
             );
           })}
         </Svg>
-      </View>
+      </SSDSCard>
 
       {/* Chart 3: Hourly Distraction Heatmap */}
-      <View style={[styles.cardRounded2xl, { backgroundColor: theme.cardBg, borderColor: theme.border, padding: 16 }]}>
+      <SSDSCard variant="outlined" style={[styles.cardRounded2xl, { backgroundColor: theme.cardBg, borderColor: theme.border, padding: 16 }]}>
         <View style={{ marginBottom: 10 }}>
           <Text style={[styles.textXsBold, { color: theme.textPrimary }]}>Hourly Distraction Heatmap</Text>
           <Text style={[styles.text10Muted, { color: theme.textMuted }]}>Peak impulse vulnerability: 7 PM – 9 PM</Text>
@@ -1163,7 +1170,7 @@ export function DistractionChart({
             </View>
           ))}
         </View>
-      </View>
+      </SSDSCard>
     </View>
   );
 }
@@ -1180,41 +1187,55 @@ export function PermissionStatusCard({
   onGrant: (id: string) => void;
   theme: ThemePalette;
 }) {
-  const statusMap: Record<PermissionStatusType, { bg: string; color: string; border: string }> = {
-    Granted: { bg: theme.emeraldSoft, color: theme.emerald, border: 'rgba(16,185,129,0.28)' },
-    'Not Granted': { bg: theme.roseSoft, color: theme.rose, border: 'rgba(244,63,94,0.28)' },
-    Restricted: { bg: theme.amberSoft, color: theme.amber, border: 'rgba(245,158,11,0.28)' },
-    'Needs Attention': { bg: theme.amberSoft, color: theme.amber, border: 'rgba(245,158,11,0.28)' },
+  const statusVariant: Record<PermissionStatusType, 'success' | 'danger' | 'warning' | 'neutral' | 'info'> = {
+    Granted: 'success',
+    'Not Granted': 'danger',
+    Restricted: 'warning',
+    'Needs Attention': 'warning',
+    Disconnected: 'warning',
+    'Initialization Failed': 'danger',
+    Checking: 'info',
+    Unknown: 'neutral',
+    Unavailable: 'neutral',
   };
-  const st = statusMap[perm.status];
+  const needsRecovery = [
+    'Not Granted',
+    'Restricted',
+    'Needs Attention',
+    'Disconnected',
+    'Initialization Failed',
+  ].includes(perm.status);
 
   return (
-    <View style={[styles.cardRounded2xl, { backgroundColor: theme.cardBg, borderColor: theme.border, gap: 8 }]}>
+    <SSDSCard variant="outlined" compact style={{ gap: 10 }}>
       <View style={styles.rowBetween}>
         <View style={[styles.flex1, { paddingRight: 8 }]}>
-          <Text style={[styles.textXsBold, { color: theme.textPrimary }]}>{perm.name}</Text>
-          <Text style={[styles.text11Muted, { color: theme.textMuted, marginTop: 2 }]}>{perm.desc}</Text>
+          <SSDSText variant="CardTitle">{perm.name}</SSDSText>
+          <SSDSText variant="Caption" color="textSecondary" style={{ marginTop: 3 }}>
+            {perm.desc}
+          </SSDSText>
         </View>
-        <View style={[styles.statusTag, { backgroundColor: st.bg, borderWidth: 1, borderColor: st.border }]}>
-          <Text style={{ fontSize: 10, fontWeight: '700', color: st.color }}>{perm.status}</Text>
-        </View>
+        <SSDSBadge variant={statusVariant[perm.status]} size="sm">{perm.status}</SSDSBadge>
       </View>
 
-      <View style={[styles.whyBox, { backgroundColor: theme.surfaceBg }]}>
-        <Info size={14} color="#6366F1" style={{ marginTop: 1 }} />
-        <Text style={[styles.text10Muted, { color: theme.textMuted, flex: 1 }]}>Why needed: {perm.why}</Text>
+      <View style={[styles.whyBox, { backgroundColor: theme.surfaceBg, borderRadius: 12 }]}>
+        <SSDSIcon icon={Info} size={14} color="info" style={{ marginTop: 1 }} />
+        <SSDSText variant="Caption" color="textSecondary" style={{ flex: 1 }}>
+          {perm.statusReason ?? `Why needed: ${perm.why}`}
+        </SSDSText>
       </View>
 
-      {perm.status !== 'Granted' && (
-        <TouchableOpacity
-          activeOpacity={0.85}
+      {needsRecovery && (
+        <SSDSButton
+          variant="secondary"
+          size="medium"
+          fullWidth
           onPress={() => onGrant(perm.id)}
-          style={styles.indigoSmallBtn}
         >
-          <Text style={[styles.textXsBold, { color: '#FFFFFF' }]}>Open Permission Settings</Text>
-        </TouchableOpacity>
+          Open Permission Settings
+        </SSDSButton>
       )}
-    </View>
+    </SSDSCard>
   );
 }
 
@@ -1331,9 +1352,7 @@ export function EmergencyAccessModal({
               <ShieldAlert size={20} color="#F59E0B" />
               <Text style={[styles.textSmExtraBold, { color: theme.textPrimary }]}>Emergency Access Protocol</Text>
             </View>
-            <TouchableOpacity onPress={handleClose} style={[styles.closeCircle, { backgroundColor: theme.surfaceElevated }]}>
-              <X size={16} color={theme.textSecondary} />
-            </TouchableOpacity>
+            <SSDSIconButton icon={X} label="Close emergency access" size="small" onPress={handleClose} />
           </View>
 
           <View style={[styles.safetyBanner, { backgroundColor: theme.emeraldSoft, borderColor: 'rgba(16,185,129,0.28)' }]}>
@@ -1353,18 +1372,23 @@ export function EmergencyAccessModal({
                 </Text>
               </View>
               {!partnerRequested ? (
-                <TouchableOpacity onPress={() => setPartnerRequested(true)} style={styles.roseFullBtn}>
-                  <Text style={[styles.textXsBold, { color: '#FFFFFF' }]}>Send Approval Request to {partnerName}</Text>
-                </TouchableOpacity>
+                <SSDSButton variant="destructive" size="small" fullWidth onPress={() => setPartnerRequested(true)}>
+                  Send Approval Request to {partnerName}
+                </SSDSButton>
               ) : (
-                <View style={[styles.cardRounded2xl, { backgroundColor: theme.amberSoft, borderColor: 'rgba(245,158,11,0.28)', gap: 8 }]}>
+                <SSDSCard variant="filled" style={[styles.cardRounded2xl, { backgroundColor: theme.amberSoft, borderColor: 'rgba(245,158,11,0.28)', gap: 8 }]}>
                   <Text style={[styles.text11Bold, { color: theme.amber }]}>
                     Request queued locally. Partner approval requires a connected Study Sakha account.
                   </Text>
-                  <TouchableOpacity onPress={() => setErrorMsg('Partner approval is unavailable until the account is connected.')} style={styles.amberFullBtn}>
-                    <Text style={[styles.textXsBold, { color: '#020617' }]}>Check Partner Approval</Text>
-                  </TouchableOpacity>
-                </View>
+                  <SSDSButton
+                    variant="secondary"
+                    size="small"
+                    fullWidth
+                    onPress={() => setErrorMsg('Partner approval is unavailable until the account is connected.')}
+                  >
+                    Check Partner Approval
+                  </SSDSButton>
+                </SSDSCard>
               )}
             </View>
           ) : (
@@ -1374,34 +1398,32 @@ export function EmergencyAccessModal({
                   <Text style={[styles.text11Bold, { color: theme.textMuted }]}>
                     Enter your 4-digit Exit PIN
                   </Text>
-                  <TextInput
-                    secureTextEntry
+                  <SSDSTextInput
+                    type="password"
                     keyboardType="number-pad"
                     maxLength={4}
                     value={pinInput}
                     onChangeText={setPinInput}
+                    accessibilityLabel="Exit PIN"
                     placeholder="••••"
-                    placeholderTextColor={theme.textMuted}
-                    style={[
+                    inputStyle={[
                       styles.pinInput,
-                      { backgroundColor: theme.surfaceElevated, borderColor: theme.border, color: theme.textPrimary },
+                      { backgroundColor: theme.surfaceElevated, borderColor: theme.border },
                     ]}
                   />
                   {Boolean(errorMsg) && <Text style={{ fontSize: 11, color: theme.rose }}>{errorMsg}</Text>}
                   {recoveryWaitSecs === null ? (
-                    <TouchableOpacity onPress={() => setRecoveryWaitSecs(30)}>
-                      <Text style={[styles.text11Bold, { color: theme.indigoLight }]}>
-                        Forgot PIN? Start 30s Recovery Wait
-                      </Text>
-                    </TouchableOpacity>
+                    <SSDSButton variant="text" size="small" onPress={() => setRecoveryWaitSecs(30)}>
+                      Forgot PIN? Start 30s Recovery Wait
+                    </SSDSButton>
                   ) : recoveryWaitSecs > 0 ? (
                     <Text style={[styles.text11Muted, { color: theme.amber }]}>
                       Recovery wait in progress: {recoveryWaitSecs}s remaining...
                     </Text>
                   ) : (
-                    <TouchableOpacity onPress={() => void handleCompleteRecovery()} style={styles.roseFullBtn}>
-                      <Text style={[styles.textXsBold, { color: '#FFFFFF' }]}>Reset Forgotten PIN & Exit Session</Text>
-                    </TouchableOpacity>
+                    <SSDSButton variant="destructive" size="small" onPress={() => void handleCompleteRecovery()}>
+                      Reset Forgotten PIN & Exit Session
+                    </SSDSButton>
                   )}
                 </View>
               )}
@@ -1411,15 +1433,17 @@ export function EmergencyAccessModal({
                   ? ` Active 5m pass expires in ${Math.max(1, Math.ceil((emergencyState.activePass.expiresAtMs - modalNowMs) / 60000))}m (timer cannot be reset).`
                   : ' Grants a 5-minute pass; blocking restores automatically.'}
               </Text>
-              <TouchableOpacity
+              <SSDSButton
+                variant="secondary"
+                size="small"
+                fullWidth
                 disabled={verifying || lockoutSecs > 0}
                 onPress={() => void handleConfirm()}
-                style={[styles.amberFullBtn, { opacity: verifying || lockoutSecs > 0 ? 0.5 : 1 }]}
+                style={{ backgroundColor: theme.amber, borderColor: theme.amber }}
+                textStyle={{ color: '#020617', fontWeight: '800' }}
               >
-                <Text style={[styles.textXsExtraBold, { color: '#020617' }]}>
-                  {lockoutSecs > 0 ? `Locked (${lockoutSecs}s)` : 'Confirm 5-Min Emergency Access'}
-                </Text>
-              </TouchableOpacity>
+                {lockoutSecs > 0 ? `Locked (${lockoutSecs}s)` : 'Confirm 5-Min Emergency Access'}
+              </SSDSButton>
             </View>
           )}
         </View>
@@ -1441,6 +1465,7 @@ export default function FocusLockScreen() {
   const { tokens } = useSSDSTheme();
   // Theme & Navigation State (React Navigation compatible)
   const isDark = scheme === 'dark';
+  const [disciplineGridWidth, setDisciplineGridWidth] = useState(0);
   const theme = useMemo(() => ({
     ...getTheme(colors, isDark),
     screenBg: tokens.colors.background,
@@ -1461,6 +1486,10 @@ export default function FocusLockScreen() {
     amber: tokens.colors.warning,
     teal: tokens.colors.secondary,
   }), [colors, isDark, tokens]);
+  const disciplineColumns = disciplineGridWidth >= 640 ? 5 : disciplineGridWidth >= 250 ? 2 : 1;
+  const disciplineCardWidth = disciplineGridWidth > 0
+    ? (disciplineGridWidth - 10 * (disciplineColumns - 1)) / disciplineColumns
+    : undefined;
   const [screen, setScreen] = useState<ScreenName>('home');
   const [toastMsg, setToastMsg] = useState<string>('');
 
@@ -1474,6 +1503,9 @@ export default function FocusLockScreen() {
   // App Management State
   const [nativeApps, setNativeApps] = useState<InstalledApp[]>([]);
   const [nativeStatus, setNativeStatus] = useState<BlockingStatus | null>(null);
+  const [nativeStatusError, setNativeStatusError] = useState(false);
+  const [nativeStatusVerifiedAt, setNativeStatusVerifiedAt] = useState<number | null>(null);
+  const [refreshingNativeStatus, setRefreshingNativeStatus] = useState(false);
   const allApps = useMemo(() => Platform.OS === 'android' ? nativeApps : AppDiscoveryService.getInstalledApps(), [nativeApps]);
   const categories = useMemo(() => AppDiscoveryService.getCategories(), []);
   const [customProfiles, setCustomProfiles] = useState<FocusLockProfile[]>([]);
@@ -1699,7 +1731,14 @@ export default function FocusLockScreen() {
 
   // Discover real Android launchable applications and refresh permission state when returning from Settings.
   const refreshNativeState = useCallback(async (): Promise<BlockingStatus | undefined> => {
-    if (Platform.OS !== 'android' || !focusLockNative) return undefined;
+    if (Platform.OS !== 'android') return undefined;
+    if (!focusLockNative) {
+      setNativeStatus(null);
+      setNativeStatusError(true);
+      return undefined;
+    }
+    setRefreshingNativeStatus(true);
+    setNativeStatusError(false);
     try {
       await focusLockNative.setActiveUser?.(focusLockUserId ?? 'local-user');
       const [apps, status, usage, nativeLimits, nativeSuspensions, nativeEmergency] = await Promise.all([
@@ -1745,14 +1784,18 @@ export default function FocusLockScreen() {
         setEmergencyState(nativeEmergency);
       }
       setNativeStatus(status);
+      setNativeStatusVerifiedAt(Date.now());
       if (typeof status.blockedAttemptsToday === 'number') setBlockedAttemptsToday(status.blockedAttemptsToday);
       return status;
     } catch (error) {
       if (mountedRef.current) {
         setNativeStatus(null);
+        setNativeStatusError(true);
         console.error('[FocusLock] Native state refresh failed.', error);
       }
       return undefined;
+    } finally {
+      if (mountedRef.current) setRefreshingNativeStatus(false);
     }
   }, [focusLockUserId]);
 
@@ -2101,37 +2144,28 @@ export default function FocusLockScreen() {
   };
 
   const handleGrantPermission = (permId: string) => {
-    if (Platform.OS === 'android' && focusLockNative) {
-      if (permId === 'accessibility') {
-        void focusLockNative.openAccessibilitySettings();
-        showToast('Android Settings opened — return here to refresh status');
+    const nativeModule = focusLockNative;
+    if (Platform.OS === 'android' && nativeModule) {
+      const actions: Record<string, (() => Promise<void>) | undefined> = {
+        accessibility: () => nativeModule.openAccessibilitySettings(),
+        usage: () => nativeModule.openUsageAccessSettings(),
+        exact_alarm: nativeModule.openExactAlarmSettings?.bind(nativeModule),
+        notification: nativeModule.openNotificationSettings?.bind(nativeModule),
+        battery: nativeModule.openBatteryOptimizationSettings?.bind(nativeModule),
+        dnd: nativeModule.openDndSettings?.bind(nativeModule),
+      };
+      const openSettings = actions[permId];
+      if (!openSettings) {
+        showToast('Settings for this permission are unavailable in this build.');
         return;
       }
-      if (permId === 'usage') {
-        void focusLockNative.openUsageAccessSettings();
-        showToast('Android Settings opened — return here to refresh status');
-        return;
-      }
-      if (permId === 'exact_alarm' && focusLockNative.openExactAlarmSettings) {
-        void focusLockNative.openExactAlarmSettings();
-        showToast('Exact Alarm Settings opened — return here to refresh status');
-        return;
-      }
-      if (permId === 'notification' && focusLockNative.openNotificationSettings) {
-        void focusLockNative.openNotificationSettings();
-        showToast('Notification Settings opened — return here to refresh status');
-        return;
-      }
-      if (permId === 'battery' && focusLockNative.openBatteryOptimizationSettings) {
-        void focusLockNative.openBatteryOptimizationSettings();
-        showToast('Battery Optimization Settings opened — return here to refresh status');
-        return;
-      }
-      if (permId === 'dnd' && focusLockNative.openDndSettings) {
-        void focusLockNative.openDndSettings();
-        showToast('Do Not Disturb Settings opened — return here to refresh status');
-        return;
-      }
+      void openSettings()
+        .then(() => showToast('Android Settings opened — return here to verify status.'))
+        .catch((error: unknown) => {
+          console.error(`[FocusLock] ${permId} settings could not be opened.`, error);
+          showToast('Android Settings could not be opened. Try again from App Info.');
+        });
+      return;
     }
     showToast('This permission is unavailable on the current platform');
   };
@@ -2166,26 +2200,50 @@ export default function FocusLockScreen() {
   }, [analyticsRange, blockedAttemptsToday, historyRecords, screenNowMs]);
   const heatmapData = useMemo<HeatmapData>(() => ({ slots: [], rows: [] }), []);
   const permissionItems = useMemo(() => permissions.map((permission) => {
-    if (Platform.OS !== 'android' || !nativeStatus) return permission;
+    if (Platform.OS !== 'android') return { ...permission, status: 'Unavailable' as const };
+    if (!nativeStatus) return { ...permission, status: 'Unknown' as const };
     if (permission.id === 'accessibility') {
+      const health = getAccessibilityServiceHealth(nativeStatus);
+      const status = health === 'connected'
+        ? 'Granted'
+        : health === 'disabled'
+          ? 'Not Granted'
+          : health === 'initializing'
+            ? 'Checking'
+            : health === 'initialization_failed'
+              ? 'Initialization Failed'
+              : health === 'disconnected'
+                ? 'Disconnected'
+                : 'Unknown';
       return {
         ...permission,
-        status: !nativeStatus.accessibilityEnabled
-          ? 'Not Granted' as const
-          : nativeStatus.serviceRunning
-            ? 'Granted' as const
-            : 'Needs Attention' as const,
+        status: status as PermissionStatusType,
+        statusReason: health === 'initialization_failed'
+          ? `The permission is enabled, but the service could not initialize${nativeStatus.accessibilityServiceError ? ` (${nativeStatus.accessibilityServiceError})` : ''}. Reopen Android Accessibility settings to reconnect it.`
+          : undefined,
       };
     }
     if (permission.id === 'usage') return { ...permission, status: nativeStatus.usageAccessEnabled ? 'Granted' as const : 'Not Granted' as const };
-    if (permission.id === 'exact_alarm') return { ...permission, status: nativeStatus.exactAlarmEnabled ? 'Granted' as const : 'Needs Attention' as const };
+    if (permission.id === 'exact_alarm') {
+      if (nativeStatus.androidApiLevel !== undefined && nativeStatus.androidApiLevel < 31) {
+        return { ...permission, status: 'Unavailable' as const, desc: 'Exact-alarm access is not a separate user permission on this Android version.' };
+      }
+      return { ...permission, status: nativeStatus.exactAlarmEnabled ? 'Granted' as const : 'Needs Attention' as const };
+    }
     if (permission.id === 'notification') return { ...permission, status: nativeStatus.notificationsEnabled ? 'Granted' as const : 'Not Granted' as const };
     if (permission.id === 'battery') return { ...permission, status: nativeStatus.batteryOptimizationIgnored ? 'Granted' as const : 'Needs Attention' as const };
-    if (permission.id === 'dnd') return { ...permission, status: nativeStatus.dndAccessEnabled ? 'Granted' as const : 'Not Granted' as const };
-    return { ...permission, status: 'Needs Attention' as const };
+    if (permission.id === 'dnd') {
+      if (nativeStatus.androidApiLevel !== undefined && nativeStatus.androidApiLevel < 23) {
+        return { ...permission, status: 'Unavailable' as const, desc: 'Do Not Disturb access is not supported on this Android version.' };
+      }
+      return { ...permission, status: nativeStatus.dndAccessEnabled ? 'Granted' as const : 'Not Granted' as const };
+    }
+    return { ...permission, status: 'Unknown' as const };
   }), [nativeStatus, permissions]);
   const grantedPermsCount = useMemo(() => permissionItems.filter((p) => p.status === 'Granted').length, [permissionItems]);
-  const readinessPct = permissionItems.length > 0 ? Math.round((grantedPermsCount / permissionItems.length) * 100) : 0;
+  const readinessPct = permissionItems.length > 0
+    ? Math.round((grantedPermsCount / permissionItems.length) * 100)
+    : 0;
 
   const handleAndroidBack = useCallback((): boolean => {
     if (showPinSetupModal) {
@@ -2218,32 +2276,19 @@ export default function FocusLockScreen() {
   }, [allApps, appCategoryFilter, appQuickFilter, appSearch]);
 
   const renderSubHeader = (title: string, subtitle?: string) => (
-    <View style={[styles.headerBar, { backgroundColor: theme.headerBg, borderBottomColor: theme.border }]}>
-      <View style={[styles.rowGap10, { flex: 1 }]}>
-        <TouchableOpacity
-          onPress={() => setScreen('home')}
-          style={[styles.headerIconBtn, { backgroundColor: theme.surfaceElevated, borderColor: theme.border }]}
-        >
-          <ChevronLeft size={18} color={theme.textPrimary} />
-        </TouchableOpacity>
-        <View style={styles.flex1}>
-          <SSDSText variant="CardTitle" numberOfLines={1} style={{ color: theme.textPrimary }}>
-            {title}
-          </SSDSText>
-          {Boolean(subtitle) && (
-            <SSDSText variant="Caption" numberOfLines={1} style={{ color: theme.textMuted }}>
-              {subtitle}
-            </SSDSText>
-          )}
-        </View>
-      </View>
-      <TouchableOpacity
-        onPress={() => dispatch({ type: 'settings', patch: { themeMode: isDark ? 'light' : 'dark' } })}
-        style={[styles.headerIconBtn, { backgroundColor: theme.surfaceElevated, borderColor: theme.border }]}
-      >
-        {isDark ? <Sun size={16} color={theme.textSecondary} /> : <Moon size={16} color={theme.textSecondary} />}
-      </TouchableOpacity>
-    </View>
+    <SSDSScreenHeader
+      title={title}
+      subtitle={subtitle}
+      onBackPress={() => setScreen('home')}
+      rightActions={
+        <SSDSIconButton
+          icon={isDark ? Sun : Moon}
+          label={isDark ? 'Switch to light theme' : 'Switch to dark theme'}
+          size="small"
+          onPress={() => dispatch({ type: 'settings', patch: { themeMode: isDark ? 'light' : 'dark' } })}
+        />
+      }
+    />
   );
 
   /* ==========================================================================
@@ -2254,9 +2299,22 @@ export default function FocusLockScreen() {
       case 'home':
         return (
           <View style={styles.flex1}>
+            <SSDSScreenHeader
+              title="Focus Lock"
+              subtitle="Choose apps and check Android protection"
+              onBackPress={() => navigation.goBack()}
+              rightActions={
+                <SSDSIconButton
+                  icon={isDark ? Sun : Moon}
+                  label={isDark ? 'Switch to light theme' : 'Switch to dark theme'}
+                  size="small"
+                  onPress={() => dispatch({ type: 'settings', patch: { themeMode: isDark ? 'light' : 'dark' } })}
+                />
+              }
+            />
             {/* SCROLLABLE DASHBOARD BODY */}
             <ScrollView contentContainerStyle={styles.scrollBody} showsVerticalScrollIndicator={false}>
-              <View style={[styles.cardRounded2xl, { backgroundColor: theme.cardBg, borderColor: theme.border, gap: 12 }]}>
+              <SSDSCard variant="outlined" style={[styles.cardRounded2xl, { backgroundColor: theme.cardBg, borderColor: theme.border, gap: 12 }]}>
                 <View style={styles.rowBetween}>
                   <View style={styles.flex1}>
                     <SSDSText variant="CardTitle" style={{ color: theme.textPrimary }}>
@@ -2322,7 +2380,7 @@ export default function FocusLockScreen() {
                   </View>
                   <View style={{ gap: 5 }}>
                     {nativeStatus?.scheduledProtectionEnabled && nativeStatus.exactAlarmEnabled === false && (
-                      <Text style={[styles.text10Muted, { color: theme.warning }]}>
+                      <Text style={[styles.text10Muted, { color: theme.amber }]}>
                         Exact alarms are unavailable; Android may delay schedule transitions.
                       </Text>
                     )}
@@ -2354,7 +2412,7 @@ export default function FocusLockScreen() {
                     ) : null}
                   </View>
                 </View>
-              </View>
+              </SSDSCard>
 
               {/* BLOCKING PROFILES */}
               <View style={{ gap: 10 }}>
@@ -2365,16 +2423,16 @@ export default function FocusLockScreen() {
                       Next scheduled: {nextScheduleText}
                     </Text>
                   </View>
-                  <TouchableOpacity
+                  <SSDSButton
+                    variant="secondary"
+                    size="small"
                     testID="focus-lock-save-settings"
-                    accessibilityRole="button"
-                    accessibilityLabel="Save Focus Lock settings"
                     disabled={!hydrated || hydratedUserId !== (focusLockUserId ?? null)}
                     onPress={() => void handleSaveSettings()}
                     style={[styles.smallPillBtn, { backgroundColor: theme.indigoSoft, borderColor: theme.indigoBorder }]}
                   >
-                    <Text style={[styles.text10Bold, { color: theme.indigoLight }]}>Save</Text>
-                  </TouchableOpacity>
+                    Save
+                  </SSDSButton>
                 </View>
                 {presetLists.length === 0 ? (
                 <SSDSSurface variant="outlined" radius="xl" padding="cardPadding">
@@ -2387,8 +2445,11 @@ export default function FocusLockScreen() {
                     {presetLists.map((pl) => {
                       const active = activeProfileId === pl.id;
                       return (
-                        <View
+                        <SSDSCard
                           key={pl.id}
+                          interactive
+                          selected={active}
+                          onPress={() => handleApplyProfile(pl)}
                           style={[
                             styles.profileCard,
                             active
@@ -2396,18 +2457,16 @@ export default function FocusLockScreen() {
                               : { backgroundColor: theme.cardBg, borderColor: theme.border },
                           ]}
                         >
-                          <TouchableOpacity activeOpacity={0.85} onPress={() => handleApplyProfile(pl)}>
-                            <Text numberOfLines={1} style={[styles.textXsBold, { color: active ? '#FFFFFF' : theme.textPrimary }]}>
-                              {pl.name}
-                            </Text>
-                            <Text
-                              numberOfLines={1}
-                              style={{ fontSize: 10, marginTop: 2, color: active ? '#E0E7FF' : theme.textMuted }}
-                            >
-                              {pl.appIds.length} apps • {pl.strategy === 'allow' ? 'Allowlist' : 'Blocklist'}
-                            </Text>
-                          </TouchableOpacity>
-                        </View>
+                          <Text numberOfLines={1} style={[styles.textXsBold, { color: active ? '#FFFFFF' : theme.textPrimary }]}>
+                            {pl.name}
+                          </Text>
+                          <Text
+                            numberOfLines={1}
+                            style={{ fontSize: 10, marginTop: 2, color: active ? '#E0E7FF' : theme.textMuted }}
+                          >
+                            {pl.appIds.length} apps • {pl.strategy === 'allow' ? 'Allowlist' : 'Blocklist'}
+                          </Text>
+                        </SSDSCard>
                       );
                     })}
                   </ScrollView>
@@ -2419,7 +2478,14 @@ export default function FocusLockScreen() {
                 <SSDSText variant="Overline" style={{ color: theme.textMuted, paddingHorizontal: 4 }}>
                   DISCIPLINE CONTROLS
                 </SSDSText>
-                <View style={styles.controlsGrid}>
+                <View
+                  testID="focus-lock-discipline-grid"
+                  onLayout={(event) => {
+                    const width = event.nativeEvent.layout.width;
+                    setDisciplineGridWidth((previous) => previous === width ? previous : width);
+                  }}
+                  style={styles.disciplineControlsGrid}
+                >
                   {([
                     { id: 'modes', title: 'Blocking Modes', sub: activeMode.name, icon: Layers, color: '#6366F1', bg: 'rgba(99,102,241,0.12)' },
                     { id: 'apps', title: 'App Selection', sub: `${selectedAppIds.length} ${appStrategy === 'block' ? 'blocked' : 'allowed'}`, icon: Smartphone, color: '#8B5CF6', bg: 'rgba(139,92,246,0.12)' },
@@ -2429,33 +2495,38 @@ export default function FocusLockScreen() {
                   ] as const).map((item) => {
                     const Icon = item.icon;
                     return (
-                      <TouchableOpacity
+                      <View
                         key={item.id}
-                        activeOpacity={0.82}
-                        onPress={() => setScreen(item.id)}
-                        style={[styles.controlCard, { backgroundColor: theme.cardBg, borderColor: theme.border }]}
+                        testID={`focus-lock-discipline-card-${item.id}`}
+                        style={[styles.disciplineControlSlot, { width: disciplineCardWidth }]}
                       >
-                        <View style={styles.rowBetween}>
-                          <View style={[styles.iconBox36, { backgroundColor: item.bg }]}>
-                            <Icon size={17} color={item.color} />
+                        <SSDSCard
+                          interactive
+                          onPress={() => setScreen(item.id)}
+                          style={[styles.controlCard, { backgroundColor: theme.cardBg, borderColor: theme.border }]}
+                        >
+                          <View style={styles.rowBetween}>
+                            <View style={[styles.iconBox36, { backgroundColor: item.bg }]}>
+                              <Icon size={17} color={item.color} />
+                            </View>
+                            <ChevronRight size={16} color={theme.textMuted} />
                           </View>
-                          <ChevronRight size={16} color={theme.textMuted} />
-                        </View>
-                        <View>
-                          <Text style={[styles.textXsBold, { color: theme.textPrimary }]}>{item.title}</Text>
-                          <Text numberOfLines={1} style={[styles.text10Muted, { color: theme.textMuted, marginTop: 2 }]}>
-                            {item.sub}
-                          </Text>
-                        </View>
-                      </TouchableOpacity>
+                          <View style={styles.disciplineControlText}>
+                            <Text style={[styles.textXsBold, { color: theme.textPrimary }]}>{item.title}</Text>
+                            <Text numberOfLines={1} style={[styles.text10Muted, { color: theme.textMuted, marginTop: 2 }]}>
+                              {item.sub}
+                            </Text>
+                          </View>
+                        </SSDSCard>
+                      </View>
                     );
                   })}
                 </View>
               </View>
 
               {/* L. PERMISSION HEALTH QUICK BAR */}
-              <TouchableOpacity
-                activeOpacity={0.85}
+              <SSDSCard
+                interactive
                 onPress={() => setScreen('settings')}
                 style={[styles.cardRounded2xl, styles.rowBetween, { backgroundColor: theme.cardBg, borderColor: theme.border }]}
               >
@@ -2471,7 +2542,7 @@ export default function FocusLockScreen() {
                 <Text style={[styles.textXsExtraBold, { color: readinessPct === 100 ? theme.emerald : theme.amber }]}>
                   {readinessPct}%
                 </Text>
-              </TouchableOpacity>
+              </SSDSCard>
             </ScrollView>
           </View>
         );
@@ -2537,66 +2608,42 @@ export default function FocusLockScreen() {
             {renderSubHeader('App Management', 'Blocklist vs Allowlist control')}
             <ScrollView contentContainerStyle={styles.scrollBody}>
               {/* Strategy Switcher */}
-              <View style={[styles.segmentTrack, { backgroundColor: theme.surfaceElevated }]}>
-                <TouchableOpacity
-                  onPress={() => setAppStrategy('block')}
-                  style={[styles.segmentTab, appStrategy === 'block' && { backgroundColor: theme.isDark ? '#171C2B' : '#FFFFFF' }]}
-                >
-                  <Text style={[styles.textXsBold, { color: appStrategy === 'block' ? theme.rose : theme.textMuted }]}>
-                    Block Selected ({selectedAppIds.length})
-                  </Text>
-                </TouchableOpacity>
-                <TouchableOpacity
-                  onPress={() => setAppStrategy('allow')}
-                  style={[styles.segmentTab, appStrategy === 'allow' && { backgroundColor: theme.isDark ? '#171C2B' : '#FFFFFF' }]}
-                >
-                  <Text style={[styles.textXsBold, { color: appStrategy === 'allow' ? theme.emerald : theme.textMuted }]}>
-                    Allow Only Selected
-                  </Text>
-                </TouchableOpacity>
-              </View>
+            <SSDSSegmentedControl
+              fullWidth
+              value={appStrategy}
+              onChange={setAppStrategy}
+              options={[
+                { label: `Block Selected (${selectedAppIds.length})`, value: 'block' },
+                { label: 'Allow Only Selected', value: 'allow' },
+              ]}
+            />
 
               {/* Search Bar */}
-              <View style={[styles.searchBox, { backgroundColor: theme.cardBg, borderColor: theme.border }]}>
-                <Search size={16} color={theme.textMuted} />
-                <TextInput
-                  value={appSearch}
-                  onChangeText={setAppSearch}
-                  placeholder="Search installed applications..."
-                  placeholderTextColor={theme.textMuted}
-                  style={[styles.searchInput, { color: theme.textPrimary }]}
-                />
-              </View>
+              <SSDSSearchInput
+                value={appSearch}
+                onChangeText={setAppSearch}
+                placeholder="Search installed applications..."
+                style={[styles.searchBox, { backgroundColor: theme.cardBg, borderColor: theme.border }]}
+              />
 
               {/* Quick Filters + Select All / Clear */}
               <View style={[styles.rowBetween, { flexWrap: 'wrap', gap: 8 }]}>
-                <View style={styles.rowGap6}>
-                  {([
-                    { id: 'all', label: 'All' },
-                    { id: 'distracting', label: 'Most Distracting' },
-                    { id: 'recent', label: 'Recently Used' },
-                  ] as const).map((f) => (
-                    <TouchableOpacity
-                      key={f.id}
-                      onPress={() => setAppQuickFilter(f.id)}
-                      style={[
-                        styles.quickFilterChip,
-                        { backgroundColor: appQuickFilter === f.id ? '#4F46E5' : theme.surfaceElevated },
-                      ]}
-                    >
-                      <Text style={{ fontSize: 10, fontWeight: '700', color: appQuickFilter === f.id ? '#FFFFFF' : theme.textSecondary }}>
-                        {f.label}
-                      </Text>
-                    </TouchableOpacity>
-                  ))}
-                </View>
-                <View style={styles.rowGap10}>
-                  <TouchableOpacity onPress={() => setSelectedAppIds(filteredApps.map((a) => a.id))}>
-                    <Text style={[styles.text11Bold, { color: theme.indigoLight }]}>Select All</Text>
-                  </TouchableOpacity>
-                  <TouchableOpacity onPress={() => setSelectedAppIds([])}>
-                    <Text style={[styles.text11Bold, { color: theme.textMuted }]}>Clear</Text>
-                  </TouchableOpacity>
+                <SSDSSegmentedControl
+                  value={appQuickFilter}
+                  onChange={setAppQuickFilter}
+                  options={[
+                    { label: 'All', value: 'all' },
+                    { label: 'Most Distracting', value: 'distracting' },
+                    { label: 'Recently Used', value: 'recent' },
+                  ]}
+                />
+                <View style={styles.rowGap8}>
+                  <SSDSButton variant="text" size="small" onPress={() => setSelectedAppIds(filteredApps.map((a) => a.id))}>
+                    Select All
+                  </SSDSButton>
+                  <SSDSButton variant="text" size="small" onPress={() => setSelectedAppIds([])}>
+                    Clear
+                  </SSDSButton>
                 </View>
               </View>
 
@@ -2642,27 +2689,16 @@ export default function FocusLockScreen() {
             <ScrollView contentContainerStyle={styles.scrollBody}>
               <StrictModeSelector level={strictLevel} onRequestSelectLevel={handleRequestStrictLevel} theme={theme} />
 
-              <View style={[styles.cardRounded2xl, { backgroundColor: theme.cardBg, borderColor: theme.border, padding: 16, gap: 12 }]}>
+              <SSDSCard variant="outlined" style={[styles.cardRounded2xl, { backgroundColor: theme.cardBg, borderColor: theme.border, padding: 16, gap: 12 }]}>
                 <Text style={[styles.textXsExtraBold, { color: theme.textPrimary }]}>Safeguards & Friction</Text>
 
                 <View style={styles.rowBetween}>
                   <Text style={[styles.textXsSemi, { color: theme.textSecondary }]}>Unlock Cooldown</Text>
-                  <View style={styles.rowGap4}>
-                    {[1, 5, 10, 15].map((m) => (
-                      <TouchableOpacity
-                        key={m}
-                        onPress={() => setStrictConfig((c) => ({ ...c, cooldownMins: m }))}
-                        style={[
-                          styles.cooldownChip,
-                          { backgroundColor: strictConfig.cooldownMins === m ? '#4F46E5' : theme.surfaceElevated },
-                        ]}
-                      >
-                        <Text style={{ fontSize: 10, fontWeight: '700', color: strictConfig.cooldownMins === m ? '#FFFFFF' : theme.textMuted }}>
-                          {m}m
-                        </Text>
-                      </TouchableOpacity>
-                    ))}
-                  </View>
+                  <SSDSSegmentedControl
+                    value={strictConfig.cooldownMins}
+                    onChange={(cooldownMins) => setStrictConfig((c) => ({ ...c, cooldownMins }))}
+                    options={[1, 5, 10, 15].map((m) => ({ label: `${m}m`, value: m }))}
+                  />
                 </View>
 
                 {([
@@ -2702,7 +2738,9 @@ export default function FocusLockScreen() {
                 ))}
                 {hasConfiguredPin && (
                   <View style={styles.rowGap8}>
-                    <TouchableOpacity
+                    <SSDSButton
+                      variant="outline"
+                      size="small"
                       onPress={() => {
                         if (hasActiveFocusSession && strictLevel >= 2) {
                           showToast('Cannot change Exit PIN during an active Strict session');
@@ -2713,11 +2751,12 @@ export default function FocusLockScreen() {
                         setPinSetupError('');
                         setShowPinSetupModal(true);
                       }}
-                      style={[styles.outlineActionBtn, { backgroundColor: theme.surfaceElevated, borderColor: theme.border, paddingVertical: 8 }]}
                     >
-                      <Text style={[styles.text11Bold, { color: theme.textPrimary }]}>Change Exit PIN</Text>
-                    </TouchableOpacity>
-                    <TouchableOpacity
+                      Change Exit PIN
+                    </SSDSButton>
+                    <SSDSButton
+                      variant="destructive"
+                      size="small"
                       onPress={() => {
                         if (hasActiveFocusSession && strictLevel >= 2) {
                           showToast('Cannot remove Exit PIN during an active Strict session');
@@ -2727,17 +2766,19 @@ export default function FocusLockScreen() {
                           setHasConfiguredPin(false);
                           setStrictConfig((c) => ({ ...c, pinProtection: false }));
                           showToast('Exit PIN removed');
+                        }).catch((error) => {
+                          console.error('[FocusLock] Exit PIN could not be removed.', error);
+                          showToast('Exit PIN could not be removed.');
                         });
                       }}
-                      style={[styles.outlineActionBtn, { backgroundColor: theme.roseSoft, borderColor: 'rgba(244,63,94,0.3)', paddingVertical: 8 }]}
                     >
-                      <Text style={[styles.text11Bold, { color: theme.rose }]}>Remove PIN</Text>
-                    </TouchableOpacity>
+                      Remove PIN
+                    </SSDSButton>
                   </View>
                 )}
-              </View>
+              </SSDSCard>
 
-              <View style={[styles.cardRounded2xl, { backgroundColor: theme.emeraldSoft, borderColor: 'rgba(16,185,129,0.22)', gap: 6 }]}>
+              <SSDSCard variant="filled" style={[styles.cardRounded2xl, { backgroundColor: theme.emeraldSoft, borderColor: 'rgba(16,185,129,0.22)', gap: 6 }]}>
                 <View style={styles.rowGap6}>
                   <Phone size={14} color={theme.emerald} />
                   <Text style={[styles.text11Bold, { color: theme.emerald }]}>Emergency Access Always Preserved</Text>
@@ -2745,7 +2786,7 @@ export default function FocusLockScreen() {
                 <Text style={[styles.text11Relaxed, { color: theme.textSecondary }]}>
                   Emergency calling and critical device safety actions are never blocked. Focus Lock does not prevent uninstalling or force-stopping the app; that requires Android Device Policy privileges.
                 </Text>
-              </View>
+              </SSDSCard>
             </ScrollView>
           </View>
         );
@@ -2756,28 +2797,17 @@ export default function FocusLockScreen() {
             {renderSubHeader('Focus Analytics', 'Actual usage vs blocked attempts kept separate')}
             <ScrollView contentContainerStyle={styles.scrollBody}>
               <View style={styles.rowBetween}>
-                <View style={[styles.segmentTrackInline, { backgroundColor: theme.surfaceElevated }]}>
-                  {(['Daily', 'Weekly', 'Monthly'] as const).map((r) => {
-                    const active = analyticsRange === r && !showEmptyAnalytics;
-                    return (
-                      <TouchableOpacity
-                        key={r}
-                        onPress={() => {
-                          setShowEmptyAnalytics(false);
-                          setAnalyticsRange(r);
-                        }}
-                        style={[styles.rangeTab, active && { backgroundColor: theme.isDark ? '#171C2B' : '#FFFFFF' }]}
-                      >
-                        <Text style={[styles.text11Bold, { color: active ? theme.indigoLight : theme.textMuted }]}>{r}</Text>
-                      </TouchableOpacity>
-                    );
-                  })}
-                </View>
-                <TouchableOpacity onPress={() => setShowEmptyAnalytics((e) => !e)}>
-                  <Text style={[styles.text10Bold, { color: theme.textMuted }]}>
-                    {showEmptyAnalytics ? 'Show Data' : 'Empty State'}
-                  </Text>
-                </TouchableOpacity>
+              <SSDSSegmentedControl
+                value={analyticsRange}
+                onChange={(range) => {
+                  setShowEmptyAnalytics(false);
+                  setAnalyticsRange(range);
+                }}
+                options={(['Daily', 'Weekly', 'Monthly'] as const).map((range) => ({ label: range, value: range }))}
+              />
+              <SSDSButton variant="text" size="small" onPress={() => setShowEmptyAnalytics((e) => !e)}>
+                {showEmptyAnalytics ? 'Show Data' : 'Empty State'}
+              </SSDSButton>
               </View>
 
               {showEmptyAnalytics ? (
@@ -2787,9 +2817,7 @@ export default function FocusLockScreen() {
                   <Text style={[styles.textXsMutedCenter, { color: theme.textMuted }]}>
                     Complete your first Study Sakha Focus Lock session to unlock behavioral heatmaps and distraction trends.
                   </Text>
-                  <TouchableOpacity onPress={() => setShowEmptyAnalytics(false)} style={styles.simulateBtn}>
-                    <Text style={[styles.textXsBold, { color: '#FFFFFF' }]}>View Available Data</Text>
-                  </TouchableOpacity>
+                  <SSDSButton onPress={() => setShowEmptyAnalytics(false)}>View Available Data</SSDSButton>
                 </View>
               ) : (
                 <>
@@ -2846,7 +2874,7 @@ export default function FocusLockScreen() {
                 </Text>
               </View>
 
-              <View style={[styles.cardRounded2xl, { backgroundColor: theme.cardBg, borderColor: theme.border, padding: 16, gap: 12 }]}>
+              <SSDSCard variant="outlined" style={[styles.cardRounded2xl, { backgroundColor: theme.cardBg, borderColor: theme.border, padding: 16, gap: 12 }]}>
                 <Text style={[styles.textXsExtraBold, { color: theme.textPrimary }]}>Browser & Short-Form Controls</Text>
                 {([
                   { key: 'websiteBlocking', label: 'Browser App Blocking (Active)', sub: 'Blocks installed browser apps during Blocklist sessions' },
@@ -2868,20 +2896,21 @@ export default function FocusLockScreen() {
                     />
                   </View>
                 ))}
-              </View>
+              </SSDSCard>
 
               {/* Custom Blocked URLs */}
-              <View style={[styles.cardRounded2xl, { backgroundColor: theme.cardBg, borderColor: theme.border, padding: 16, gap: 10 }]}>
+              <SSDSCard variant="outlined" style={[styles.cardRounded2xl, { backgroundColor: theme.cardBg, borderColor: theme.border, padding: 16, gap: 10 }]}>
                 <Text style={[styles.textXsBold, { color: theme.textPrimary }]}>Custom Blocked URLs</Text>
                 <View style={styles.rowGap8}>
-                  <TextInput
+                  <SSDSTextInput
                     value={newUrlInput}
                     onChangeText={setNewUrlInput}
                     placeholder="e.g., twitter.com"
-                    placeholderTextColor={theme.textMuted}
-                    style={[styles.textInputField, { flex: 1, backgroundColor: theme.surfaceBg, borderColor: theme.border, color: theme.textPrimary }]}
+                    style={{ flex: 1 }}
                   />
-                  <TouchableOpacity
+                  <SSDSButton
+                    variant="primary"
+                    size="small"
                     onPress={() => {
                       if (!newUrlInput.trim()) return;
                       setContentRules((c) => ({ ...c, customUrls: [newUrlInput.trim(), ...c.customUrls] }));
@@ -2889,33 +2918,38 @@ export default function FocusLockScreen() {
                     }}
                     style={styles.addInlineBtn}
                   >
-                    <Text style={[styles.textXsBold, { color: '#FFFFFF' }]}>Add</Text>
-                  </TouchableOpacity>
+                    Add
+                  </SSDSButton>
                 </View>
                 <View style={styles.wrapRow}>
                   {contentRules.customUrls.map((u) => (
                     <View key={u} style={[styles.removableChip, { backgroundColor: theme.roseSoft }]}>
                       <Text style={{ fontSize: 10, fontWeight: '600', color: theme.rose }}>{u}</Text>
-                      <TouchableOpacity onPress={() => setContentRules((c) => ({ ...c, customUrls: c.customUrls.filter((x) => x !== u) }))}>
-                        <X size={12} color={theme.rose} />
-                      </TouchableOpacity>
+                      <SSDSIconButton
+                        icon={X}
+                        label={`Remove ${u}`}
+                        variant="ghost"
+                        size="small"
+                        onPress={() => setContentRules((c) => ({ ...c, customUrls: c.customUrls.filter((x) => x !== u) }))}
+                      />
                     </View>
                   ))}
                 </View>
-              </View>
+              </SSDSCard>
 
               {/* Keyword Rules */}
-              <View style={[styles.cardRounded2xl, { backgroundColor: theme.cardBg, borderColor: theme.border, padding: 16, gap: 10 }]}>
+              <SSDSCard variant="outlined" style={[styles.cardRounded2xl, { backgroundColor: theme.cardBg, borderColor: theme.border, padding: 16, gap: 10 }]}>
                 <Text style={[styles.textXsBold, { color: theme.textPrimary }]}>Keyword Website Filters</Text>
                 <View style={styles.rowGap8}>
-                  <TextInput
+                  <SSDSTextInput
                     value={newKeywordInput}
                     onChangeText={setNewKeywordInput}
                     placeholder="Add distracting keyword..."
-                    placeholderTextColor={theme.textMuted}
-                    style={[styles.textInputField, { flex: 1, backgroundColor: theme.surfaceBg, borderColor: theme.border, color: theme.textPrimary }]}
+                    style={{ flex: 1 }}
                   />
-                  <TouchableOpacity
+                  <SSDSButton
+                    variant="primary"
+                    size="small"
                     onPress={() => {
                       if (!newKeywordInput.trim()) return;
                       setContentRules((c) => ({ ...c, keywords: [newKeywordInput.trim(), ...c.keywords] }));
@@ -2923,62 +2957,105 @@ export default function FocusLockScreen() {
                     }}
                     style={styles.addInlineBtn}
                   >
-                    <Text style={[styles.textXsBold, { color: '#FFFFFF' }]}>Add</Text>
-                  </TouchableOpacity>
+                    Add
+                  </SSDSButton>
                 </View>
                 <View style={styles.wrapRow}>
                   {contentRules.keywords.map((k) => (
                     <View key={k} style={[styles.removableChip, { backgroundColor: theme.surfaceElevated }]}>
                       <Text style={{ fontSize: 10, fontWeight: '600', color: theme.textSecondary }}>#{k}</Text>
-                      <TouchableOpacity onPress={() => setContentRules((c) => ({ ...c, keywords: c.keywords.filter((x) => x !== k) }))}>
-                        <X size={12} color={theme.textMuted} />
-                      </TouchableOpacity>
+                      <SSDSIconButton
+                        icon={X}
+                        label={`Remove keyword ${k}`}
+                        variant="ghost"
+                        size="small"
+                        onPress={() => setContentRules((c) => ({ ...c, keywords: c.keywords.filter((x) => x !== k) }))}
+                      />
                     </View>
                   ))}
                 </View>
-              </View>
+              </SSDSCard>
             </ScrollView>
           </View>
         );
 
-      case 'settings':
+      case 'settings': {
+        const serviceHealth = getAccessibilityServiceHealth(nativeStatus);
+        const serviceLabel = {
+          unknown: nativeStatusError ? 'Status unavailable' : 'Checking status',
+          disabled: 'Permission not granted',
+          initializing: 'Connecting',
+          connected: 'Connected',
+          disconnected: 'Enabled · disconnected',
+          initialization_failed: 'Service initialization failed',
+        }[serviceHealth];
+        const serviceDescription = {
+          unknown: nativeStatusError
+            ? focusLockNative
+              ? 'Android did not return a verifiable Focus Lock status. Retry the check; an earlier result is not treated as current.'
+              : 'This build does not include the native Android Focus Lock services needed to verify device status.'
+            : 'Waiting for Android to verify the Accessibility permission and service connection.',
+          disabled: 'Accessibility is not enabled for Focus Lock in Android settings. Enable it there; the app cannot grant this permission itself.',
+          initializing: 'Android has the permission enabled and is binding the service. Recheck shortly if it remains in this state.',
+          connected: 'Android reports the permission enabled and the Focus Lock Accessibility Service connected.',
+          disconnected: 'Android still lists the permission as enabled, but the service is not currently connected. Open Accessibility settings and reconnect it.',
+          initialization_failed: `Android enabled the service, but its initialization failed${nativeStatus?.accessibilityServiceError ? ` (${nativeStatus.accessibilityServiceError})` : ''}. Reopen Accessibility settings to reconnect it.`,
+        }[serviceHealth];
+        const serviceBadgeVariant = {
+          unknown: 'neutral',
+          disabled: 'danger',
+          initializing: 'info',
+          connected: 'success',
+          disconnected: 'warning',
+          initialization_failed: 'danger',
+        }[serviceHealth] as 'neutral' | 'danger' | 'info' | 'success' | 'warning';
+        const manufacturer = nativeStatus?.deviceManufacturer?.toLowerCase() ?? '';
+        const oemGuidance = manufacturer.includes('samsung')
+          ? 'If blocking stops while the service still shows Connected, check whether Study Sakha is in Sleeping or Deep sleeping apps and allow background usage.'
+          : ['xiaomi', 'redmi', 'poco'].some((brand) => manufacturer.includes(brand))
+            ? 'If blocking stops while the service still shows Connected, check Autostart and set Study Sakha battery use to No restrictions.'
+            : ['oppo', 'realme', 'oneplus'].some((brand) => manufacturer.includes(brand))
+              ? 'If blocking stops while the service still shows Connected, allow Study Sakha auto-launch and background activity in the device battery settings.'
+              : manufacturer.includes('vivo')
+                ? 'If blocking stops while the service still shows Connected, allow Study Sakha background power use and auto-start in device settings.'
+                : null;
         return (
           <View style={styles.flex1}>
             {renderSubHeader('Settings & Service Health', 'Android DND, notifications & permissions')}
             <ScrollView contentContainerStyle={styles.scrollBody}>
-              <LinearGradient
-                colors={['rgba(79,70,229,0.16)', 'rgba(16,185,129,0.10)']}
-                start={{ x: 0, y: 0 }}
-                end={{ x: 1, y: 1 }}
-                style={[styles.cardRounded2xl, { borderColor: theme.indigoBorder, padding: 16, gap: 10 }]}
-              >
+              <SSDSCard variant="outlined" style={{ gap: 10 }}>
                 <View style={styles.rowBetween}>
-                  <View>
-                    <Text style={[styles.textXsExtraBold, { color: theme.textPrimary }]}>Protection Readiness Score</Text>
-                    <Text style={[styles.text10Muted, { color: theme.textMuted }]}>Android status is checked when native support is available</Text>
-                  </View>
-                  <Text style={[styles.readinessDigits, { color: theme.indigoLight }]}>{readinessPct}%</Text>
+                  <SSDSText variant="CardTitle">Accessibility service health</SSDSText>
+                  <SSDSBadge variant={serviceBadgeVariant} size="sm">{serviceLabel}</SSDSBadge>
                 </View>
-                <View style={[styles.progressTrackLg, { backgroundColor: theme.isDark ? 'rgba(255,255,255,0.1)' : 'rgba(255,255,255,0.65)' }]}>
-                  <LinearGradient
-                    colors={['#6366F1', '#10B981']}
-                    start={{ x: 0, y: 0 }}
-                    end={{ x: 1, y: 0 }}
-                    style={{ height: '100%', width: `${readinessPct}%`, borderRadius: 999 }}
-                  />
-                </View>
-              </LinearGradient>
+                <SSDSText variant="BodySecondary">{serviceDescription}</SSDSText>
+                <SSDSText variant="Caption" color="textTertiary">
+                  {nativeStatusVerifiedAt
+                    ? `Last successful check ${new Date(nativeStatusVerifiedAt).toLocaleTimeString()}`
+                    : 'No successful status check yet'}
+                </SSDSText>
+                <SSDSButton
+                  variant="outline"
+                  size="small"
+                  leadingIcon={RefreshCw}
+                  loading={refreshingNativeStatus}
+                  disabled={refreshingNativeStatus}
+                  onPress={() => void refreshNativeState()}
+                >
+                  Recheck Android status
+                </SSDSButton>
+              </SSDSCard>
 
-              <View style={[styles.cardRounded2xl, { backgroundColor: theme.cardBg, borderColor: theme.border, padding: 16, gap: 8 }]}>
+              <SSDSCard variant="outlined" style={[styles.cardRounded2xl, { backgroundColor: theme.cardBg, borderColor: theme.border, padding: 16, gap: 8 }]}>
                 <Text style={[styles.textXsBold, { color: theme.textPrimary }]}>Daily Study Intention (Shown on Intervention)</Text>
-                <TextInput
+                <SSDSTextInput
+                  accessibilityLabel="Daily study intention"
                   value={dailyIntention}
                   onChangeText={setDailyIntention}
-                  style={[styles.textInputField, { backgroundColor: theme.surfaceBg, borderColor: theme.border, color: theme.textPrimary }]}
                 />
-              </View>
+              </SSDSCard>
 
-              <View style={[styles.cardRounded2xl, { backgroundColor: theme.cardBg, borderColor: theme.border, padding: 16, gap: 12 }]}>
+              <SSDSCard variant="outlined" style={[styles.cardRounded2xl, { backgroundColor: theme.cardBg, borderColor: theme.border, padding: 16, gap: 12 }]}>
                 <Text style={[styles.textXsExtraBold, { color: theme.textPrimary }]}>Android Notification & Device Controls</Text>
                 {([
                   { key: 'dndIntegration', label: 'Do Not Disturb Integration', desc: nativeStatus?.dndAccessEnabled ? 'Auto-enable DND during sessions & restore on end' : 'Grant Do Not Disturb Access below to enable' },
@@ -3000,7 +3077,13 @@ export default function FocusLockScreen() {
                       onToggle={() => {
                         if (s.key === 'dndIntegration') {
                           if (Platform.OS === 'android' && !nativeStatus?.dndAccessEnabled) {
-                            void focusLockNative?.openDndSettings?.();
+                            const openSettings = focusLockNative?.openDndSettings?.();
+                            if (openSettings) {
+                              void openSettings.catch((error) => {
+                                console.error('[FocusLock] Do Not Disturb settings could not be opened.', error);
+                                showToast('Do Not Disturb settings could not be opened.');
+                              });
+                            }
                             showToast('Grant Do Not Disturb Access first');
                             return;
                           }
@@ -3015,7 +3098,14 @@ export default function FocusLockScreen() {
                           const next = !notifSettings.restartRecovery;
                           setNotifSettings((prev) => ({ ...prev, restartRecovery: next }));
                           if (Platform.OS === 'android') {
-                            void focusLockNative?.setRestartRecoveryEnabled?.(next).catch(() => undefined);
+                            const updateNativeSetting = focusLockNative?.setRestartRecoveryEnabled?.(next);
+                            if (updateNativeSetting) {
+                              void updateNativeSetting.catch((error) => {
+                                console.error('[FocusLock] Restart recovery setting could not be saved.', error);
+                                setNotifSettings((previous) => ({ ...previous, restartRecovery: !next }));
+                                showToast('Restart recovery setting could not be saved.');
+                              });
+                            }
                           }
                           return;
                         }
@@ -3025,53 +3115,59 @@ export default function FocusLockScreen() {
                     />
                   </View>
                 ))}
-              </View>
+              </SSDSCard>
 
               {Platform.OS === 'android' ? (
               <View style={{ gap: 10 }}>
                 <SSDSText variant="Overline" style={{ color: theme.textMuted, paddingHorizontal: 4 }}>
                   ANDROID PERMISSIONS & SERVICE HEALTH
                 </SSDSText>
-                <View style={[styles.cardRounded2xl, { backgroundColor: theme.amberSoft, borderColor: theme.amber, gap: 8 }]}>
-                  <Text style={[styles.textXsBold, { color: theme.textPrimary }]}>
-                    Accessibility permission and monitor are separate checks
-                  </Text>
-                  <Text style={[styles.text10Muted, { color: theme.textMuted }]}>
-                    Permission: {nativeStatus?.accessibilityEnabled ? 'enabled in Android settings' : 'not enabled'} · Monitor: {nativeStatus?.serviceRunning ? 'connected' : 'not connected'}
-                  </Text>
-                  <Text style={[styles.text10Muted, { color: theme.textMuted }]}>
-                    On Android 13 or later, sideloaded apps may require App Info → ⋮ → Allow restricted settings before Android lets you enable Accessibility. This app cannot bypass that restriction.
-                  </Text>
-                  <Text style={[styles.text10Muted, { color: theme.textMuted }]}>
-                    If a blocked app opens without the intervention screen on Xiaomi, Oppo, Vivo, Realme, or similar devices, check Study Sakha’s Battery or Background activity settings and the OEM’s background pop-up permission. Names vary by device; Android does not expose a universal status check.
-                  </Text>
-                  <TouchableOpacity
-                    accessibilityRole="button"
-                    onPress={() => {
-                      void focusLockNative?.openAppInfoSettings?.().catch((error) => {
-                        showToast(error instanceof Error ? error.message : 'App Info settings could not be opened.');
-                      });
-                    }}
-                    style={[styles.smallPillBtn, { alignSelf: 'flex-start', backgroundColor: theme.surfaceElevated, borderColor: theme.border }]}
-                  >
-                    <Text style={[styles.text10Bold, { color: theme.textPrimary }]}>Open App Info</Text>
-                  </TouchableOpacity>
-                </View>
+                {nativeStatus?.androidApiLevel !== undefined && nativeStatus.androidApiLevel >= 33 ? (
+                  <SSDSCard variant="filled" style={{ gap: 8 }}>
+                    <SSDSText variant="CardTitle">Android restricted settings</SSDSText>
+                    <SSDSText variant="BodySecondary">
+                      If Android blocks enabling Accessibility for an app installed outside a trusted store, open App Info → ⋮ → Allow restricted settings. Android requires you to approve this; Study Sakha cannot bypass it.
+                    </SSDSText>
+                    <SSDSButton
+                      variant="secondary"
+                      size="small"
+                      leadingIcon={Smartphone}
+                      onPress={() => {
+                        void focusLockNative?.openAppInfoSettings?.().catch((error) => {
+                          console.error('[FocusLock] App Info settings could not be opened.', error);
+                          showToast('App Info settings could not be opened.');
+                        });
+                      }}
+                    >
+                      Open App Info
+                    </SSDSButton>
+                  </SSDSCard>
+                ) : null}
+                {oemGuidance ? (
+                  <SSDSCard variant="filled" style={{ gap: 8 }}>
+                    <SSDSText variant="CardTitle">Background activity guidance · {nativeStatus?.deviceManufacturer}</SSDSText>
+                    <SSDSText variant="BodySecondary">{oemGuidance}</SSDSText>
+                    <SSDSText variant="Caption" color="textTertiary">
+                      This is device-specific guidance, not a detected restriction. Android does not expose a universal API for these OEM controls.
+                    </SSDSText>
+                  </SSDSCard>
+                ) : null}
                 {permissionItems.map((perm) => (
                   <PermissionStatusCard key={perm.id} perm={perm} onGrant={handleGrantPermission} theme={theme} />
                 ))}
               </View>
               ) : (
-                <View style={[styles.cardRounded2xl, { backgroundColor: theme.surfaceElevated, borderColor: theme.border, gap: 8 }]}>
+                <SSDSCard variant="outlined" style={[styles.cardRounded2xl, { backgroundColor: theme.surfaceElevated, borderColor: theme.border, gap: 8 }]}>
                   <SSDSText variant="Overline" style={{ color: theme.textMuted }}>ANDROID APP BLOCKING UNAVAILABLE</SSDSText>
                   <Text style={[styles.text10Muted, { color: theme.textSecondary }]}>
                     Web Preview can run a focus timer, but it cannot discover apps, monitor Android permissions, or block apps.
                   </Text>
-                </View>
+                </SSDSCard>
               )}
             </ScrollView>
           </View>
         );
+      }
 
       default:
         return null;
@@ -3099,22 +3195,24 @@ export default function FocusLockScreen() {
               { id: 'till_tomorrow', label: 'Till tomorrow' },
               { id: '7_days', label: '7 days' },
             ] as const).map((opt) => (
-              <TouchableOpacity
+              <SSDSButton
+                variant="secondary"
+                fullWidth
                 key={opt.id}
                 onPress={() => {
                   if (suspendTargetApp) void handleSuspendReminder(suspendTargetApp.pkg, opt.id);
                 }}
-                style={[styles.indigoFullBtn, { width: '100%', paddingVertical: 11 }]}
               >
-                <Text style={[styles.textXsBold, { color: '#FFFFFF' }]}>{opt.label}</Text>
-              </TouchableOpacity>
+                {opt.label}
+              </SSDSButton>
             ))}
-            <TouchableOpacity
+            <SSDSButton
+              variant="outline"
+              fullWidth
               onPress={() => setSuspendTargetApp(null)}
-              style={[styles.cancelSmallBtn, { backgroundColor: theme.surfaceElevated, alignItems: 'center', paddingVertical: 11, width: '100%' }]}
             >
-              <Text style={[styles.textXsBold, { color: theme.textPrimary }]}>Cancel</Text>
-            </TouchableOpacity>
+              Cancel
+            </SSDSButton>
           </View>
         </View>
       </Modal>
@@ -3133,22 +3231,22 @@ export default function FocusLockScreen() {
               </Text>
             </View>
             <View style={[styles.grid2, { width: '100%' }]}>
-              <TouchableOpacity
+              <SSDSButton
+                variant="outline"
                 onPress={() => setPendingExtremeConfirm(false)}
-                style={[styles.cancelSmallBtn, { backgroundColor: theme.surfaceElevated, alignItems: 'center', paddingVertical: 11 }]}
               >
-                <Text style={[styles.textXsBold, { color: theme.textPrimary }]}>Cancel</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
+                Cancel
+              </SSDSButton>
+              <SSDSButton
+                variant="destructive"
                 onPress={() => {
                   setStrictLevel(3);
                   setPendingExtremeConfirm(false);
                   showToast('Extreme Mode Armed');
                 }}
-                style={[styles.roseFullBtn, { paddingVertical: 11 }]}
               >
-                <Text style={[styles.textXsBold, { color: '#FFFFFF' }]}>I Commit</Text>
-              </TouchableOpacity>
+                I Commit
+              </SSDSButton>
             </View>
           </View>
         </View>
@@ -3163,41 +3261,42 @@ export default function FocusLockScreen() {
               Required to authorize Emergency Access in Strict Mode. Stored securely on this device.
             </Text>
             <View style={{ width: '100%', gap: 10 }}>
-              <TextInput
-                secureTextEntry
+              <SSDSTextInput
+                type="password"
                 keyboardType="number-pad"
                 maxLength={4}
                 value={pinDraft}
                 onChangeText={setPinDraft}
+                accessibilityLabel="Enter 4-digit PIN"
                 placeholder="Enter 4-digit PIN"
-                placeholderTextColor={theme.textMuted}
-                style={[styles.pinInput, { backgroundColor: theme.surfaceElevated, borderColor: theme.border, color: theme.textPrimary }]}
+                inputStyle={[styles.pinInput, { backgroundColor: theme.surfaceElevated, borderColor: theme.border }]}
               />
-              <TextInput
-                secureTextEntry
+              <SSDSTextInput
+                type="password"
                 keyboardType="number-pad"
                 maxLength={4}
                 value={pinConfirmDraft}
                 onChangeText={setPinConfirmDraft}
+                accessibilityLabel="Confirm 4-digit PIN"
                 placeholder="Confirm 4-digit PIN"
-                placeholderTextColor={theme.textMuted}
-                style={[styles.pinInput, { backgroundColor: theme.surfaceElevated, borderColor: theme.border, color: theme.textPrimary }]}
+                inputStyle={[styles.pinInput, { backgroundColor: theme.surfaceElevated, borderColor: theme.border }]}
               />
               {Boolean(pinSetupError) && <Text style={{ fontSize: 11, color: theme.rose }}>{pinSetupError}</Text>}
             </View>
             <View style={[styles.grid2, { width: '100%' }]}>
-              <TouchableOpacity
+              <SSDSButton
+                variant="outline"
                 onPress={() => {
                   setShowPinSetupModal(false);
                   setPinDraft('');
                   setPinConfirmDraft('');
                   setPinSetupError('');
                 }}
-                style={[styles.cancelSmallBtn, { backgroundColor: theme.surfaceElevated, alignItems: 'center', paddingVertical: 11, flex: 1 }]}
               >
-                <Text style={[styles.textXsBold, { color: theme.textPrimary }]}>Cancel</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
+                Cancel
+              </SSDSButton>
+              <SSDSButton
+                variant="primary"
                 onPress={() => {
                   if (!isValidExitPin(pinDraft)) {
                     setPinSetupError('PIN must be exactly 4 digits.');
@@ -3219,12 +3318,14 @@ export default function FocusLockScreen() {
                     setPinConfirmDraft('');
                     setPinSetupError('');
                     showToast('Exit PIN configured');
+                  }).catch((error) => {
+                    console.error('[FocusLock] Exit PIN could not be saved.', error);
+                    setPinSetupError('Could not save PIN securely.');
                   });
                 }}
-                style={[styles.indigoFullBtn, { flex: 1, paddingVertical: 11 }]}
               >
-                <Text style={[styles.textXsBold, { color: '#FFFFFF' }]}>Save PIN</Text>
-              </TouchableOpacity>
+                Save PIN
+              </SSDSButton>
             </View>
           </View>
         </View>
@@ -3419,7 +3520,10 @@ const styles = StyleSheet.create({
   // Profiles & Discipline Grid
   profileCard: { width: 160, padding: 12, borderRadius: 16, borderWidth: 1 },
   controlsGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
-  controlCard: { width: '48.2%', padding: 14, borderRadius: 16, borderWidth: 1, gap: 10 },
+  disciplineControlsGrid: { width: '100%', flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
+  disciplineControlSlot: { minWidth: 120 },
+  disciplineControlText: { minWidth: 0 },
+  controlCard: { width: '100%', minHeight: 112, padding: 12, borderRadius: 16, borderWidth: 1, gap: 10 },
   metaTile: { width: '48.2%', padding: 12, borderRadius: 16, borderWidth: 1 },
   analyticsKpiCard: { width: '48.2%', padding: 12, borderRadius: 16, borderWidth: 1 },
   iconBox36: { width: 36, height: 36, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },

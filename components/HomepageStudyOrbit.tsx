@@ -542,6 +542,7 @@ interface StudySakhaOwlProps {
   interactive?: boolean;
   staticMode?: boolean;
   disableRootAnim?: boolean;
+  disableHeadTilt?: boolean;
   isAppActive?: boolean;
 }
 
@@ -553,6 +554,7 @@ export function StudySakhaOwl({
   interactive = true,
   staticMode = false,
   disableRootAnim = false,
+  disableHeadTilt = false,
   isAppActive = true,
 }: StudySakhaOwlProps) {
   const AnimatedG = useMemo(() => Animated.createAnimatedComponent(G), []);
@@ -592,7 +594,7 @@ export function StudySakhaOwl({
 
   // Head tilt (-6deg over 300ms with spring-like cubic-bezier(0.34, 1.56, 0.64, 1))
   useEffect(() => {
-    if (staticMode) {
+    if (staticMode || disableHeadTilt) {
       headTilt.setValue(0);
       return;
     }
@@ -602,7 +604,7 @@ export function StudySakhaOwl({
       easing: Easing.bezier(0.34, 1.56, 0.64, 1),
       useNativeDriver: false,
     }).start();
-  }, [mood, staticMode, headTilt]);
+  }, [mood, staticMode, disableHeadTilt, headTilt]);
 
   // Wing flutter (450ms loop: Left 0->8->0, Right 0->-9->0)
   useEffect(() => {
@@ -1324,6 +1326,7 @@ function ScholarLantern({
 }: ScholarLanternProps) {
   const AnimatedG = useMemo(() => Animated.createAnimatedComponent(G), []);
   const uid = useId().replace(/[^a-zA-Z0-9]/g, '');
+  const isAndroid = Platform.OS === 'android';
   const restHaloOpacity = isDark ? 0.52 : 0.34;
 
   const haloScale = useRef(new Animated.Value(1)).current;
@@ -1378,7 +1381,7 @@ function ScholarLantern({
         Animated.sequence([
           Animated.parallel([
             Animated.timing(glassOpacity, { toValue: 1, duration: 166, easing: ease, useNativeDriver: false }),
-            Animated.timing(brightenOverlayOpacity, { toValue: 0.56, duration: 166, easing: ease, useNativeDriver: false }),
+            Animated.timing(brightenOverlayOpacity, { toValue: isAndroid ? 0.68 : 0.56, duration: 166, easing: ease, useNativeDriver: false }),
           ]),
           Animated.parallel([
             Animated.timing(glassOpacity, { toValue: 0.72, duration: 184, easing: ease, useNativeDriver: false }),
@@ -1386,7 +1389,7 @@ function ScholarLantern({
           ]),
           Animated.parallel([
             Animated.timing(glassOpacity, { toValue: 1, duration: 220, easing: ease, useNativeDriver: false }),
-            Animated.timing(brightenOverlayOpacity, { toValue: 0.42, duration: 220, easing: ease, useNativeDriver: false }),
+            Animated.timing(brightenOverlayOpacity, { toValue: isAndroid ? 0.54 : 0.42, duration: 220, easing: ease, useNativeDriver: false }),
           ]),
           Animated.parallel([
             Animated.timing(glassOpacity, { toValue: 1, duration: 350, easing: ease, useNativeDriver: false }),
@@ -1398,7 +1401,7 @@ function ScholarLantern({
       runningAnimRef.current = blinkSequence;
       blinkSequence.start();
     }
-  }, [blinkTrigger, haloScale, haloOpacity, glassOpacity, brightenOverlayOpacity, restHaloOpacity]);
+  }, [blinkTrigger, haloScale, haloOpacity, glassOpacity, brightenOverlayOpacity, restHaloOpacity, isAndroid]);
 
   useEffect(() => {
     return () => {
@@ -1407,7 +1410,7 @@ function ScholarLantern({
   }, []);
 
   const width = Math.round(height * 0.6);
-  const haloSize = Math.round(height * 1.15);
+  const haloSize = Math.round(height * (isAndroid ? 1.3 : 1.15));
   const id = (name: string) => `${name}-${uid}`;
 
   return (
@@ -1432,12 +1435,12 @@ function ScholarLantern({
               <Stop
                 offset="0%"
                 stopColor={isDark ? '#FFBE48' : '#F5A82E'}
-                stopOpacity={isDark ? 0.42 : 0.34}
+                stopOpacity={isDark ? (isAndroid ? 0.58 : 0.42) : (isAndroid ? 0.5 : 0.34)}
               />
               <Stop
                 offset="48%"
                 stopColor={isDark ? '#EB861A' : '#DC7C18'}
-                stopOpacity={isDark ? 0.16 : 0.12}
+                stopOpacity={isDark ? (isAndroid ? 0.25 : 0.16) : (isAndroid ? 0.2 : 0.12)}
               />
               <Stop offset="74%" stopColor="#EB861A" stopOpacity={0} />
             </RadialGradient>
@@ -1600,6 +1603,7 @@ interface OwlMascotGroupProps {
   interactionWidth?: number;
   interactionHeight?: number;
   mood?: OwlMood;
+  disableHeadTilt?: boolean;
   onTap?: () => void;
   isDark?: boolean;
   interactive?: boolean;
@@ -1616,6 +1620,7 @@ export function OwlMascotGroup({
   interactionWidth,
   interactionHeight,
   mood = 'IDLE',
+  disableHeadTilt = false,
   onTap,
   isDark = false,
   interactive = true,
@@ -1663,6 +1668,7 @@ export function OwlMascotGroup({
           isDark={isDark}
           interactive={false}
           disableRootAnim={true}
+          disableHeadTilt={disableHeadTilt}
           isAppActive={isAppActive}
         />
       </View>
@@ -2043,6 +2049,7 @@ export function StudyPlannerOrbit({
 
   const glowSize = layout.owlSize * 1.48;
   const mascotInteractionSize = Math.round(layout.owlSize * 1.12);
+  const isAndroid = Platform.OS === 'android';
 
   return (
     <View
@@ -2070,8 +2077,8 @@ export function StudyPlannerOrbit({
         >
           <Defs>
             <RadialGradient id={`owlGlow-${uid}`} cx="50%" cy="50%" r="50%">
-              <Stop offset="0%" stopColor={theme.owlGlowInner} />
-              <Stop offset="52%" stopColor={theme.owlGlowMid} />
+              <Stop offset="0%" stopColor={theme.owlGlowInner} stopOpacity={isAndroid ? 0.75 : 1} />
+              <Stop offset="52%" stopColor={theme.owlGlowMid} stopOpacity={isAndroid ? 0.35 : 1} />
               <Stop offset="75%" stopColor={theme.owlGlowOuter} stopOpacity={0} />
             </RadialGradient>
           </Defs>
@@ -2130,6 +2137,7 @@ export function StudyPlannerOrbit({
             interactionWidth={mascotInteractionSize}
             interactionHeight={mascotInteractionSize}
             mood={owlMood}
+            disableHeadTilt={isAndroid}
             onTap={onOwlTap}
             isDark={theme.mode === 'dark'}
             isAppActive={isAppActive}

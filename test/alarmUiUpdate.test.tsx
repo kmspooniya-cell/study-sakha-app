@@ -124,8 +124,11 @@ describe('Alarm Module UI Update', () => {
       expect(editorSection).toContain('Vibration');
     });
 
-    it('5. keeps only the top-right Save button and removes Save & Test and Save Alarm footer buttons', () => {
-      expect(editorSection).toContain('styles.headerSaveBtn');
+    it('5. keeps Cancel and Save in the SSDS screen header and removes Save & Test and Save Alarm footer buttons', () => {
+      expect(editorSection).toContain('<SSDSScreenHeader');
+      expect(editorSection).toContain('rightActions={');
+      expect(editorSection).toContain('Cancel');
+      expect(editorSection).toContain('Save');
       expect(editorSection).not.toContain('Save & Test');
       expect(editorSection).not.toContain('Save Alarm');
       expect(editorSection).not.toContain('editorFooter');
@@ -142,16 +145,19 @@ describe('Alarm Module UI Update', () => {
       alarmModule.indexOf('const renderFriendsScreen = () => {')
     );
 
-    it('1. keeps Theme Library Done button unclipped with minWidth: 0 and flexShrink: 0', () => {
+    it('1. renders Theme Library Preview and Done actions in the SSDS screen header', () => {
+      expect(themesSection).toContain('renderAlarmHeader(');
+      expect(alarmModule).toContain('<SSDSScreenHeader');
+      expect(alarmModule).toContain('rightActions={rightActions}');
+      expect(themesSection).toContain('testID="alarm-theme-preview-btn"');
       expect(themesSection).toContain('testID="alarm-theme-done-btn"');
-      expect(themesSection).toContain('minWidth: 0');
-      expect(themesSection).toContain('flexShrink: 0');
     });
 
     it('2. renders all 4 themes with stable non-mutating selection styling', () => {
       expect(themesSection).toContain('ALARM_THEMES.map');
       expect(alarmModule).toContain("justifyContent: 'space-between'");
-      expect(alarmModule).toContain("borderColor: 'transparent'");
+      expect(themesSection).toContain('interactive');
+      expect(themesSection).toContain('selected={selected}');
     });
 
     it('3. keeps Theme Preview isolated from ringing and Good Morning alarm execution', () => {

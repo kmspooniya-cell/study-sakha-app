@@ -58,6 +58,7 @@ export function TextInput({
   readOnly = false,
   multiline = false,
   rows = 3,
+  keyboardType: keyboardTypeOverride,
   leadingIcon,
   trailingIcon,
   style,
@@ -71,12 +72,13 @@ export function TextInput({
   const isPassword = type === 'password';
   const editable = !disabled && !readOnly;
 
-  const keyboardType: KeyboardTypeOptions =
+  const keyboardType: KeyboardTypeOptions = keyboardTypeOverride ?? (
     type === 'email'
       ? 'email-address'
       : type === 'numeric'
-      ? 'numeric'
-      : 'default';
+        ? 'numeric'
+        : 'default'
+  );
 
   const borderColor = errorText
     ? tokens.colors.danger

@@ -3,9 +3,9 @@
  * File: src/components/layout/ScreenHeader.tsx
  */
 
-import React from 'react';
+import React, { useContext } from 'react';
 import { StyleProp, StyleSheet, View, ViewStyle } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { SafeAreaInsetsContext } from 'react-native-safe-area-context';
 import { ArrowLeft } from 'lucide-react-native';
 import { useTheme } from '../../theme/ThemeProvider';
 import { Text } from '../foundation/Text';
@@ -15,6 +15,7 @@ export interface ScreenHeaderProps {
   title: string;
   subtitle?: string;
   onBackPress?: () => void;
+  onBack?: () => void;
   rightActions?: React.ReactNode;
   safeTop?: boolean;
   style?: StyleProp<ViewStyle>;
@@ -24,12 +25,14 @@ export function ScreenHeader({
   title,
   subtitle,
   onBackPress,
+  onBack,
   rightActions,
   safeTop = false,
   style,
 }: ScreenHeaderProps) {
   const { tokens } = useTheme();
-  const insets = useSafeAreaInsets();
+  const insets = useContext(SafeAreaInsetsContext) ?? { top: 0, right: 0, bottom: 0, left: 0 };
+  const handleBackPress = onBackPress ?? onBack;
 
   return (
     <View
@@ -47,12 +50,12 @@ export function ScreenHeader({
       ]}
     >
       <View style={styles.leftRow}>
-        {onBackPress && (
+        {handleBackPress && (
           <IconButton
             icon={ArrowLeft}
             label="Go back"
             size="small"
-            onPress={onBackPress}
+            onPress={handleBackPress}
           />
         )}
         <View style={styles.titleBlock}>

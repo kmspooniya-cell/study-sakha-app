@@ -114,17 +114,32 @@ class FocusLockModule(private val reactContext: ReactApplicationContext) : React
           current?.let { jsonToWritableMap(it) }
         }
       }
-      val serviceConnected = isAccessibilityEnabled() && FocusLockAccessibilityService.instance != null
+      val accessibilityEnabled = isAccessibilityEnabled()
+      val accessibilityServiceState = if (!accessibilityEnabled) {
+        "disabled"
+      } else {
+        FocusLockAccessibilityService.connectionState
+      }
+      val serviceConnected = accessibilityServiceState == "connected" &&
+        FocusLockAccessibilityService.instance != null
       promise.resolve(Arguments.createMap().apply {
         putBoolean("available", true)
-        putBoolean("accessibilityPermissionGranted", isAccessibilityEnabled())
-        putBoolean("accessibilityEnabled", isAccessibilityEnabled())
+        putBoolean("accessibilityPermissionGranted", accessibilityEnabled)
+        putBoolean("accessibilityEnabled", accessibilityEnabled)
+        putString("accessibilityServiceState", accessibilityServiceState)
+        FocusLockAccessibilityService.initializationError?.let {
+          if (accessibilityServiceState == "initialization_failed") {
+            putString("accessibilityServiceError", it)
+          }
+        }
         putBoolean("usageAccessEnabled", isUsageAccessEnabled())
         putBoolean("exactAlarmEnabled", FocusLockAlarm.canScheduleExactAlarms(reactContext))
         putBoolean("notificationsEnabled", areNotificationsEnabled())
         putBoolean("batteryOptimizationIgnored", isBatteryOptimizationIgnored())
         putBoolean("dndAccessEnabled", isDndAccessGranted())
-        putBoolean("serviceRunning", FocusLockAccessibilityService.instance != null)
+        putInt("androidApiLevel", Build.VERSION.SDK_INT)
+        putString("deviceManufacturer", Build.MANUFACTURER.orEmpty())
+        putBoolean("serviceRunning", serviceConnected)
         val manualEnabled = FocusLockProtectionSources.manualEnabled(reactContext, activeUserId)
         val scheduledEnabled = FocusLockProtectionSources.scheduledEnabled(reactContext, activeUserId)
         putBoolean("manualProtectionEnabled", manualEnabled)
@@ -159,7 +174,10 @@ class FocusLockModule(private val reactContext: ReactApplicationContext) : React
       val enabled = source.optBoolean("enabled")
       if (enabled) {
         require(isAccessibilityEnabled()) { "Enable the Focus Lock Accessibility service first." }
-        require(FocusLockAccessibilityService.instance != null) { "Accessibility monitoring is disconnected." }
+        require(
+          FocusLockAccessibilityService.connectionState == "connected" &&
+            FocusLockAccessibilityService.instance != null
+        ) { "Accessibility monitoring is disconnected." }
       }
       FocusLockProtectionSources.setManual(reactContext, source)
       promise.resolve(null)

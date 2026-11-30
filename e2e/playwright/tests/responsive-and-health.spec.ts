@@ -96,4 +96,77 @@ test.describe('Responsive Layouts, Health API & Console Hygiene (Expo Web)', () 
       }
     }
   });
+
+  test('reflows Focus Lock Discipline Controls without narrow cards or overflow', async ({
+    page,
+    signInPage,
+  }, testInfo) => {
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await installMockSupabaseAuth(page);
+    await signInPage.goto();
+    await signInPage.signIn('e2e-aspirant@studysakha.local', 'MockPass123!');
+    await page.goto('/focus/lock');
+
+    const grid = page.getByTestId('focus-lock-discipline-grid');
+    await expect(grid).toBeVisible();
+    const titles = ['Blocking Modes', 'App Selection', 'Strict Mode', 'Focus Analytics', 'Web & Shorts'];
+
+    for (const width of [320, 500, 768, 1280]) {
+      await page.setViewportSize({ width, height: 900 });
+      await expect.poll(() => grid.evaluate((element) => {
+        const gridWidth = element.getBoundingClientRect().width;
+        const columns = gridWidth >= 640 ? 5 : gridWidth >= 250 ? 2 : 1;
+        const expectedCardWidth = (gridWidth - 10 * (columns - 1)) / columns;
+        return Array.from(element.children).every((card) =>
+          Math.abs(card.getBoundingClientRect().width - expectedCardWidth) < 1,
+        );
+      })).toBe(true);
+
+      const layout = await grid.evaluate((element) => {
+        const gridRect = element.getBoundingClientRect();
+        const cards = Array.from(element.children) as HTMLElement[];
+        const cardRects = cards.map((card) => card.getBoundingClientRect());
+        return {
+          gridWidth: gridRect.width,
+          gridClientWidth: element.clientWidth,
+          gridScrollWidth: element.scrollWidth,
+          cards: cardRects.map(({ x, y, width: cardWidth }) => ({ x, y, width: cardWidth })),
+        };
+      });
+
+      expect(layout.cards).toHaveLength(5);
+      expect(layout.gridScrollWidth).toBeLessThanOrEqual(layout.gridClientWidth + 1);
+      expect(Math.min(...layout.cards.map((card) => card.width))).toBeGreaterThanOrEqual(119);
+      expect(Math.max(...layout.cards.map((card) => card.width)) - Math.min(...layout.cards.map((card) => card.width)))
+        .toBeLessThan(1);
+
+      const expectedColumns = layout.gridWidth >= 640 ? 5 : layout.gridWidth >= 250 ? 2 : 1;
+      const firstRowY = layout.cards[0].y;
+      if (width >= 768) expect(expectedColumns).toBe(5);
+      else expect(expectedColumns).toBe(2);
+      expect(layout.cards.filter((card) => Math.abs(card.y - firstRowY) < 1)).toHaveLength(expectedColumns);
+
+      for (const title of titles) {
+        const wrapping = await grid.getByText(title, { exact: true }).evaluate((element) => ({
+          wordBreak: getComputedStyle(element).wordBreak,
+          width: element.getBoundingClientRect().width,
+        }));
+        expect(wrapping.width).toBeGreaterThan(0);
+        expect(wrapping.wordBreak).not.toBe('break-all');
+      }
+
+      const documentWidth = await page.evaluate(() => ({
+        scrollWidth: document.documentElement.scrollWidth,
+        clientWidth: document.documentElement.clientWidth,
+      }));
+      expect(documentWidth.scrollWidth).toBeLessThanOrEqual(documentWidth.clientWidth + 2);
+
+      if ([320, 500, 768, 1280].includes(width)) {
+        await grid.screenshot({
+          path: testInfo.outputPath(`discipline-controls-${width}.png`),
+          animations: 'disabled',
+        });
+      }
+    }
+  });
 });

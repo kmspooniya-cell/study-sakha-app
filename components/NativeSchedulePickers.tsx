@@ -10,6 +10,7 @@ type NativeDatePickerProps = {
   value: string;
   onSave: (value: string) => void;
   onCancel: () => void;
+  onError?: (error: Error) => void;
   parseDate: (value: string) => Date | null;
   formatDate: (value: Date) => string;
 };
@@ -19,6 +20,7 @@ export function NativeDatePicker({
   value,
   onSave,
   onCancel,
+  onError,
   parseDate,
   formatDate,
 }: NativeDatePickerProps) {
@@ -28,25 +30,56 @@ export function NativeDatePicker({
     if (Platform.OS !== 'android' || !visible || opened.current) return;
     opened.current = true;
     let handled = false;
-    const handleChange = (event: DateTimePickerEvent, date?: Date) => {
+    const handleError = (error: unknown) => {
       if (handled) return;
       handled = true;
-      opened.current = false;
-      if (event.type === 'set' && date) onSave(formatDate(date));
-      else onCancel();
+      const pickerError = error instanceof Error ? error : new Error(String(error));
+      if (onError) onError(pickerError);
+      else console.error('Unable to open the native date picker:', pickerError);
+      onCancel();
     };
-    DateTimePickerAndroid.open({
-      value: parseDate(value) ?? new Date(),
-      mode: 'date',
-      design: 'material',
-      initialInputMode: 'default',
-      startOnYearSelection: false,
-      title: 'Select date',
-      positiveButton: { label: 'OK' },
-      negativeButton: { label: 'Cancel' },
-      onChange: handleChange,
-    });
-  }, [formatDate, onCancel, onSave, parseDate, value, visible]);
+    const handleChange = (event: DateTimePickerEvent, date?: Date) => {
+      if (handled) return;
+      if (event.type !== 'set') {
+        handled = true;
+        onCancel();
+        return;
+      }
+      if (!(date instanceof Date) || !Number.isFinite(date.getTime())) {
+        handleError(new Error('The native date picker returned an invalid date.'));
+        return;
+      }
+      try {
+        const formattedDate = formatDate(date);
+        handled = true;
+        onSave(formattedDate);
+      } catch (error) {
+        handleError(error);
+      }
+    };
+    let initialDate: Date | null;
+    try {
+      initialDate = parseDate(value);
+    } catch (error) {
+      handleError(error);
+      return;
+    }
+    try {
+      DateTimePickerAndroid.open({
+        value: initialDate instanceof Date && Number.isFinite(initialDate.getTime())
+          ? initialDate
+          : new Date(),
+        mode: 'date',
+        design: 'default',
+        positiveButton: { label: 'OK' },
+        negativeButton: { label: 'Cancel' },
+        onChange: handleChange,
+        onError: handleError,
+      });
+    } catch (error) {
+      handleError(error);
+    }
+  }, [formatDate, onCancel, onError, onSave, parseDate, value, visible]);
 
   useEffect(() => {
     if (!visible) opened.current = false;

@@ -63,12 +63,32 @@ class FocusLockAccessibilityService : AccessibilityService() {
   }
 
   override fun onServiceConnected() {
-    instance = this
-    val prefs = getSharedPreferences(FocusLockModule.PREFS, MODE_PRIVATE)
-    prefs.registerOnSharedPreferenceChangeListener(prefsListener)
-    syncCachesFromPrefs()
-    FocusLockModule.emitGlobal("onServiceStateChanged", serviceStatePayload(true))
-    Log.i(TAG, "AccessibilityService connected; limitsCount=${cachedLimits.size}")
+    connectionState = "initializing"
+    initializationError = null
+    var prefs: SharedPreferences? = null
+    try {
+      val preferences = getSharedPreferences(FocusLockModule.PREFS, MODE_PRIVATE)
+      prefs = preferences
+      preferences.registerOnSharedPreferenceChangeListener(prefsListener)
+      syncCachesFromPrefs()
+      instance = this
+      connectionState = "connected"
+      FocusLockModule.emitGlobal("onServiceStateChanged", serviceStatePayload(connectionState))
+      Log.i(TAG, "Accessibility lifecycle=connected limitsCount=${cachedLimits.size}")
+    } catch (error: Exception) {
+      prefs?.let { preferences ->
+        try {
+          preferences.unregisterOnSharedPreferenceChangeListener(prefsListener)
+        } catch (cleanupError: Exception) {
+          Log.e(TAG, "Accessibility lifecycle=listener_cleanup_failed", cleanupError)
+        }
+      }
+      if (instance === this) instance = null
+      connectionState = "initialization_failed"
+      initializationError = error.javaClass.simpleName
+      FocusLockModule.emitGlobal("onServiceStateChanged", serviceStatePayload(connectionState, initializationError))
+      Log.e(TAG, "Accessibility lifecycle=initialization_failed error=${error.javaClass.simpleName}", error)
+    }
   }
 
   private fun syncCachesFromPrefs() {
@@ -164,6 +184,7 @@ class FocusLockAccessibilityService : AccessibilityService() {
   }
 
   override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+    if (connectionState != "connected") return
     val packageId = event?.packageName?.toString() ?: return
     if (packageId == applicationContext.packageName) {
       if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
@@ -438,25 +459,35 @@ class FocusLockAccessibilityService : AccessibilityService() {
   }
 
   override fun onInterrupt() {
-    Log.w(TAG, "AccessibilityService interrupted")
+    Log.w(TAG, "Accessibility lifecycle=interrupted")
   }
 
   override fun onUnbind(intent: Intent?): Boolean {
-    if (instance === this) instance = null
-    FocusLockModule.emitGlobal("onServiceStateChanged", serviceStatePayload(false))
+    if (instance === this) {
+      instance = null
+      if (connectionState != "initialization_failed") connectionState = "disconnected"
+    }
+    FocusLockModule.emitGlobal("onServiceStateChanged", serviceStatePayload(connectionState, initializationError))
+    Log.i(TAG, "Accessibility lifecycle=unbind state=$connectionState")
     return super.onUnbind(intent)
   }
 
   override fun onDestroy() {
     mainHandler.removeCallbacks(limitCheckRunnable)
     usageScanExecutor.shutdownNow()
-    runCatching {
+    try {
       getSharedPreferences(FocusLockModule.PREFS, MODE_PRIVATE)
         .unregisterOnSharedPreferenceChangeListener(prefsListener)
+    } catch (error: Exception) {
+      Log.e(TAG, "Accessibility lifecycle=listener_cleanup_failed", error)
     }
     reloadSessionCache(null)
-    if (instance === this) instance = null
-    FocusLockModule.emitGlobal("onServiceStateChanged", serviceStatePayload(false))
+    if (instance === this) {
+      instance = null
+      if (connectionState != "initialization_failed") connectionState = "disconnected"
+    }
+    FocusLockModule.emitGlobal("onServiceStateChanged", serviceStatePayload(connectionState, initializationError))
+    Log.i(TAG, "Accessibility lifecycle=destroy state=$connectionState")
     super.onDestroy()
   }
 
@@ -465,8 +496,15 @@ class FocusLockAccessibilityService : AccessibilityService() {
     const val BURST_DEBOUNCE_MS = 150L
     private const val VISIBILITY_ACK_TIMEOUT_MS = 900L
     @Volatile var instance: FocusLockAccessibilityService? = null
+    @Volatile var connectionState: String = "disconnected"
+      private set
+    @Volatile var initializationError: String? = null
+      private set
 
-    private fun serviceStatePayload(running: Boolean) =
-      com.facebook.react.bridge.Arguments.createMap().apply { putBoolean("serviceRunning", running) }
+    private fun serviceStatePayload(state: String, errorType: String? = null) =
+      com.facebook.react.bridge.Arguments.createMap().apply {
+        putString("accessibilityServiceState", state)
+        if (errorType != null) putString("accessibilityServiceError", errorType)
+      }
   }
 }

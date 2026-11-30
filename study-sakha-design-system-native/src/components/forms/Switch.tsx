@@ -3,7 +3,7 @@
  * File: src/components/forms/Switch.tsx
  */
 
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Animated, Pressable, StyleProp, StyleSheet, View, ViewStyle } from 'react-native';
 import { useTheme } from '../../theme/ThemeProvider';
 import { Text } from '../foundation/Text';
@@ -12,6 +12,7 @@ export interface SwitchProps {
   checked: boolean;
   onChange?: (checked: boolean) => void;
   label?: string;
+  accessibilityLabel?: string;
   description?: string;
   disabled?: boolean;
   style?: StyleProp<ViewStyle>;
@@ -21,12 +22,13 @@ export function Switch({
   checked,
   onChange,
   label,
+  accessibilityLabel,
   description,
   disabled = false,
   style,
 }: SwitchProps) {
   const { tokens } = useTheme();
-  const translateX = useRef(new Animated.Value(checked ? 20 : 0)).current;
+  const [translateX] = useState(() => new Animated.Value(checked ? 20 : 0));
 
   useEffect(() => {
     Animated.timing(translateX, {
@@ -42,7 +44,7 @@ export function Switch({
       onPress={() => !disabled && onChange?.(!checked)}
       hitSlop={10}
       accessibilityRole="switch"
-      accessibilityLabel={label}
+      accessibilityLabel={accessibilityLabel ?? label}
       accessibilityState={{ checked, disabled }}
       style={[styles.row, { opacity: disabled ? 0.55 : 1 }, style]}
     >
