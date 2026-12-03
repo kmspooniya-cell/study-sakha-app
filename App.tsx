@@ -39,6 +39,7 @@ import LibraryScreen, {
 import AdminScreen from './screens/AdminScreen';
 import AppGuideScreen from './screens/AppGuideScreen';
 import BookReaderScreen from './screens/BookReaderScreen';
+import BoostScreen from './screens/BoostScreen';
 import CurrentAffairsScreen from './screens/CurrentAffairsScreen';
 import DashboardScreen from './screens/DashboardScreen';
 import FocusCenterScreen from './screens/FocusCenterScreen';
@@ -59,6 +60,7 @@ import SignUpScreen from './screens/SignUpScreen';
 import StatisticsScreen from './screens/StatisticsScreen';
 import TaskPerformanceScreen from './screens/TaskPerformanceScreen';
 import StudyPlannerScreen from './screens/StudyPlannerScreen';
+import { StudyJournalModule } from './screens/StudyJournal';
 import StudySakhaAlarmScreen from './screens/StudySakhaAlarmScreen';
 import TestPlayerScreen from './screens/TestPlayerScreen';
 import TestResultScreen from './screens/TestResultScreen';
@@ -120,6 +122,8 @@ const linking: AppLinkingOptions = {
           Statistics: 'statistics',
           TaskPerformance: 'statistics/tasks',
           StudyPlanner: 'study-planner',
+          StudyJournal: 'study-journal',
+          Boost: 'boost',
           Alarm: 'alarm',
           FocusCenter: 'focus/center',
           FocusCompletion: 'focus/completed',
@@ -213,7 +217,9 @@ export function AuthenticatedStackNavigator() {
       <AppStack.Screen name="Statistics" component={StatisticsScreen} />
       <AppStack.Screen name="TaskPerformance" component={TaskPerformanceScreen} />
       <AppStack.Screen name="StudyPlanner" component={StudyPlannerScreen} />
+      <AppStack.Screen name="StudyJournal" component={StudyJournalModule} />
       <AppStack.Screen name="Alarm" component={StudySakhaAlarmScreen} />
+      <AppStack.Screen name="Boost" component={BoostScreen} />
       <AppStack.Screen name="FocusCenter" component={FocusCenterScreen} />
       <AppStack.Screen name="FocusCompletion" component={FocusCompletionScreen} />
       <AppStack.Screen name="FocusLock" component={FocusLockScreen} />

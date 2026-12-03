@@ -238,7 +238,10 @@ export default function DashboardScreen() {
         openFocusSetup();
         break;
       case 'boost':
+        nav.navigate('Boost');
+        break;
       case 'journal':
+        nav.navigate('StudyJournal');
         break;
     }
   }, [nav, openFocusSetup]);

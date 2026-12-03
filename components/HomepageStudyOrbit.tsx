@@ -1908,7 +1908,6 @@ function CircularOrbitButton({
   const iconSize = size <= 62 ? 21 : 24;
   const wrapperWidth = Math.max(size, 84);
   const labelHeight = 18;
-  const isInteractive = action.id !== 'boost' && action.id !== 'journal';
   const buttonStyle = [
     styles.centered,
     getSoftShadow(isDark),
@@ -1973,28 +1972,21 @@ function CircularOrbitButton({
         zIndex: 10,
       }}
     >
-      {isInteractive ? (
-        <Pressable
-          onPress={() => onSelect(action.id)}
-          accessibilityRole="button"
-          accessibilityLabel={action.label}
-          style={{ alignItems: 'center' }}
-        >
-          {({ pressed }) => (
-            <>
-              <View style={[buttonStyle, pressed && { transform: [{ scale: 0.9 }] }]}>
-                {buttonContent}
-              </View>
-              {label}
-            </>
-          )}
-        </Pressable>
-      ) : (
-        <>
-          <View style={buttonStyle}>{buttonContent}</View>
-          {label}
-        </>
-      )}
+      <Pressable
+        onPress={() => onSelect(action.id)}
+        accessibilityRole="button"
+        accessibilityLabel={action.label}
+        style={{ alignItems: 'center' }}
+      >
+        {({ pressed }) => (
+          <>
+            <View style={[buttonStyle, pressed && { transform: [{ scale: 0.9 }] }]}>
+              {buttonContent}
+            </View>
+            {label}
+          </>
+        )}
+      </Pressable>
     </View>
   );
 }

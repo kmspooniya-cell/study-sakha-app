@@ -141,8 +141,8 @@ describe('DashboardScreen Gemini Homepage', () => {
     expect(view.getByText('Journal')).toBeTruthy();
     expect(view.getByLabelText('Alarm')).toBeTruthy();
     expect(view.getByLabelText('Focus Lock')).toBeTruthy();
-    expect(view.queryByLabelText('Boost')).toBeNull();
-    expect(view.queryByLabelText('Journal')).toBeNull();
+    expect(view.getByLabelText('Boost')).toBeTruthy();
+    expect(view.getByLabelText('Journal')).toBeTruthy();
 
     // The pending-task badge comes from the current production planner data.
     expect(view.getByText('1')).toBeTruthy();
@@ -162,7 +162,7 @@ describe('DashboardScreen Gemini Homepage', () => {
     expect(view.getByText('Profile')).toBeTruthy();
   });
 
-  it('preserves the four existing actions and keeps Boost and Journal non-interactive', () => {
+  it('connects Boost and Journal navigation', () => {
     const view = renderDashboard('light');
 
     fireEvent.press(view.getByLabelText('Add Task'));
@@ -182,9 +182,12 @@ describe('DashboardScreen Gemini Homepage', () => {
     });
 
     mockNavigate.mockClear();
-    fireEvent.press(view.getByText('Boost'));
+    fireEvent.press(view.getByLabelText('Boost'));
+    expect(mockNavigate).toHaveBeenCalledWith('Boost');
+
+    mockNavigate.mockClear();
     fireEvent.press(view.getByText('Journal'));
-    expect(mockNavigate).not.toHaveBeenCalled();
+    expect(mockNavigate).toHaveBeenCalledWith('StudyJournal');
   });
 
   it('passes the selected duration through instead of replacing it with the saved preference', () => {
