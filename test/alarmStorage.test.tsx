@@ -7,7 +7,7 @@ jest.mock('@react-native-async-storage/async-storage', () => ({
   setItem: jest.fn(async (key: string, value: string) => { mockStorage.set(key, value); }),
 }));
 
-const { ALARM_STORAGE_KEY, getSecondsUntilAlarm, readAlarmSummary } = require('../src/modules/alarm/alarmStorage') as typeof import('../src/modules/alarm/alarmStorage');
+const { ALARM_STORAGE_KEY, getSecondsUntilAlarm, normalizePersistedAlarms, readAlarmSummary } = require('../src/modules/alarm/alarmStorage') as typeof import('../src/modules/alarm/alarmStorage');
 
 describe('Alarm storage summary', () => {
   beforeEach(() => mockStorage.clear());
@@ -30,6 +30,15 @@ describe('Alarm storage summary', () => {
     expect(summary.activeCount).toBe(1);
     expect(summary.nextAlarm).toEqual({ hour: 23, minute: 0 });
     expect(summary.use24h).toBe(true);
+  });
+
+  it('normalizes nullable alarm collections loaded from persisted storage', () => {
+    expect(normalizePersistedAlarms([
+      { id: 'legacy', days: null, missions: null },
+      null,
+    ])).toEqual([
+      { id: 'legacy', days: [], missions: [] },
+    ]);
   });
 
   it('honors repeat days and rejects a past one-time schedule as upcoming', () => {

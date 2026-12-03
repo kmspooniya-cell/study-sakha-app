@@ -50,6 +50,7 @@ import {
   formatAlarmOccurrenceLabel,
   formatLocalDateLabel,
   getSecondsUntilAlarm as getStoredSecondsUntilAlarm,
+  normalizePersistedAlarms,
 } from './alarmStorage';
 import { NativeDatePicker, WebDatePicker } from '../../../components/NativeSchedulePickers';
 import {
@@ -1075,8 +1076,9 @@ let mounted = true;
 try {
 const raw = await AsyncStorage.getItem(ALARM_STORAGE_KEY);
 if (raw && mounted) {
-const parsed = JSON.parse(raw);
-if (Array.isArray(parsed.alarms)) setAlarms(parsed.alarms);
+const parsed = JSON.parse(raw) as Record<string, unknown> | null;
+if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+setAlarms(normalizePersistedAlarms<AlarmItem>(parsed.alarms));
 if (Array.isArray(parsed.plannerTasks)) setPlannerTasks(parsed.plannerTasks);
 if (Array.isArray(parsed.history)) setHistory(parsed.history);
 // Do not hydrate legacy local/demo friend entries (fr-*); Friends are loaded from Supabase.
@@ -1085,8 +1087,9 @@ if (typeof parsed.studyStreak === 'number') setStudyStreak(parsed.studyStreak);
 if (typeof parsed.activeThemeId === 'string' && ALARM_THEMES.some((t) => t.id === parsed.activeThemeId)) setActiveThemeId(parsed.activeThemeId);
 if (typeof parsed.themeAnimated === 'boolean') setThemeAnimated(parsed.themeAnimated);
 if (typeof parsed.themeIntensity === 'number') setThemeIntensity(parsed.themeIntensity);
-if (parsed.settings) setSettings({ ...DEFAULT_SETTINGS, ...parsed.settings });
-if (parsed.bedtimeConfig) setBedtimeConfig({ ...DEFAULT_BEDTIME, ...parsed.bedtimeConfig });
+if (parsed.settings && typeof parsed.settings === 'object') setSettings({ ...DEFAULT_SETTINGS, ...parsed.settings });
+if (parsed.bedtimeConfig && typeof parsed.bedtimeConfig === 'object') setBedtimeConfig({ ...DEFAULT_BEDTIME, ...parsed.bedtimeConfig });
+}
 }
 } catch {
 // Fallback to initial demo state if storage is unavailable

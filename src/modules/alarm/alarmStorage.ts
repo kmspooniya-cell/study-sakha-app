@@ -2,6 +2,27 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 
 export const ALARM_STORAGE_KEY = '@study_sakha_alarm_module_v1';
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function normalizeStringArray(value: unknown): string[] {
+  return Array.isArray(value)
+    ? value.filter((item): item is string => typeof item === 'string')
+    : [];
+}
+
+export function normalizePersistedAlarms<T extends object>(value: unknown): T[] {
+  if (!Array.isArray(value)) return [];
+  return value
+    .filter(isRecord)
+    .map((alarm) => ({
+      ...alarm,
+      days: normalizeStringArray(alarm.days),
+      missions: normalizeStringArray(alarm.missions),
+    })) as T[];
+}
+
 type StoredAlarm = {
   hour?: unknown;
   minute?: unknown;
