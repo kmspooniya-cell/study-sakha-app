@@ -198,7 +198,7 @@ describe('Study Planner real task data & focus integration', () => {
     restarted.unmount();
   });
 
-  it('displays dynamic form-entered planned duration (45 min -> 60 min) in Task Detail', async () => {
+  it('preserves internally calculated planned duration when editing without a duration control', async () => {
     const today = localToday();
     const view = render(
       <StoreProvider>
@@ -211,23 +211,21 @@ describe('Study Planner real task data & focus integration', () => {
     fireEvent.press(view.getByText('Add Plan'));
 
     fireEvent.changeText(view.getByPlaceholderText('Task Title'), 'Current Affairs');
-    fireEvent.changeText(view.getByLabelText('Planned duration minutes'), '45');
     fireEvent.press(view.getByText(/Save \(/));
 
     await waitFor(() => expect(view.getByText('Current Affairs')).toBeTruthy());
     fireEvent.press(view.getByText('Current Affairs'));
 
-    expect(view.getByText('45 min')).toBeTruthy();
-    expect(view.getAllByText('0m focused / 45m planned · 0%')).toHaveLength(2);
+    expect(view.getByText('60 min')).toBeTruthy();
+    expect(view.getByText('0m focused / 1h planned · 0%')).toBeTruthy();
 
     fireEvent.press(view.getByText('Edit Plan'));
-    fireEvent.changeText(view.getByLabelText('Planned duration minutes'), '60');
     fireEvent.press(view.getByText('Update Task'));
 
     await waitFor(() => expect(view.getByText('Current Affairs')).toBeTruthy());
     fireEvent.press(view.getByText('Current Affairs'));
     expect(view.getByText('60 min')).toBeTruthy();
-    expect(view.getAllByText('0m focused / 60m planned · 0%')).toHaveLength(2);
+    expect(view.getByText('0m focused / 1h planned · 0%')).toBeTruthy();
 
     const storageKey = getUserScopedStorageKey('sakha-store-v1', mockUser.id);
     const saved = JSON.parse(mockStorage.get(storageKey) ?? '{}');
@@ -366,9 +364,10 @@ describe('Study Planner real task data & focus integration', () => {
     await openTodayPlanDetail(view);
 
     expect(view.getByText('60 min')).toBeTruthy();
-    expect(view.getByText('45m')).toBeTruthy();
-    expect(view.getAllByText('45m focused / 60m planned · 75%').length).toBeGreaterThan(0);
-    expect(view.getAllByText('75%').length).toBeGreaterThan(0);
+    expect(view.getByText('45m focused / 1h planned · 75%')).toBeTruthy();
+    expect(view.getAllByText('75%')).toHaveLength(1);
+    expect(view.queryByText('Actual Focused')).toBeNull();
+    expect(view.queryByText('Focus Progress')).toBeNull();
     expect(view.getByText('Continue')).toBeTruthy();
     view.unmount();
 
@@ -378,7 +377,7 @@ describe('Study Planner real task data & focus integration', () => {
       </StoreProvider>,
     );
     await openTodayPlanDetail(restarted);
-    expect(restarted.getAllByText('45m focused / 60m planned · 75%').length).toBeGreaterThan(0);
+    expect(restarted.getByText('45m focused / 1h planned · 75%')).toBeTruthy();
     restarted.unmount();
   });
 });

@@ -9,12 +9,12 @@ import React, {
 } from 'react';
 import {
   Animated,
+  FlatList,
   Modal,
   NativeScrollEvent,
   NativeSyntheticEvent,
   Platform,
   Pressable,
-  ScrollView,
   StyleSheet,
   Text,
   TextInput,
@@ -81,8 +81,11 @@ export interface StudySakhaScheduleProps {
   /** Controlled values used when creating or editing a Planner entry */
   initialValues?: ScheduleInitialValues;
   syncKey?: string;
+  availableContentWidth?: number;
   /** Optional callback fired whenever any schedule value changes */
   onChange?: (data: ScheduleData) => void;
+  /** Keep the shared start/end wheel controls without Planner-only schedule options. */
+  pickerOnly?: boolean;
 }
 
 export interface StudySakhaScheduleRef {
@@ -188,6 +191,26 @@ function addDays(dt: Date, offset: number): Date {
   return makeDate(dt.getFullYear(), dt.getMonth(), dt.getDate() + offset);
 }
 
+const DATE_WHEEL_MAX_DATE = makeDate(2035, 11, 31);
+
+export function createDateWheelOptions(centerDate: Date): WheelItem<Date>[] {
+  const firstDate = addDays(centerDate, -45);
+  const lastDate = centerDate > DATE_WHEEL_MAX_DATE ? centerDate : DATE_WHEEL_MAX_DATE;
+  const firstDay = Date.UTC(firstDate.getFullYear(), firstDate.getMonth(), firstDate.getDate());
+  const lastDay = Date.UTC(lastDate.getFullYear(), lastDate.getMonth(), lastDate.getDate());
+  const count = Math.floor((lastDay - firstDay) / 86400000) + 1;
+
+  return Array.from({ length: count }, (_, index) => {
+    const date = addDays(firstDate, index);
+    const key = toKey(date);
+    return {
+      value: date,
+      key,
+      label: `${DAYS_SHORT[date.getDay()]}, ${MONTHS_SHORT[date.getMonth()]} ${date.getDate()}, ${date.getFullYear()}`,
+    };
+  });
+}
+
 function formatRowShortDate(dt: Date): string {
   return `${DAYS_SHORT[dt.getDay()]}, ${dt.getMonth() + 1}/${dt.getDate()}`;
 }
@@ -232,29 +255,22 @@ interface DrumWheelProps<T> {
 }
 
 function DrumWheel<T>({ items, selectedIndex, onSelectIndex, flex = 1 }: DrumWheelProps<T>) {
-  const scrollRef = useRef<ScrollView | null>(null);
+  const scrollRef = useRef<FlatList<WheelItem<T>> | null>(null);
   const scrollY = useRef(new Animated.Value(selectedIndex * WHEEL_ITEM_H)).current;
   const lastCommittedIdx = useRef<number>(selectedIndex);
-  const isMountedRef = useRef<boolean>(false);
+  const initialPositionedRef = useRef(false);
 
   // Sync scroll position when selectedIndex or items list changes externally
   useEffect(() => {
     const safeIdx = Math.max(0, Math.min(selectedIndex, Math.max(0, items.length - 1)));
+    // A wheel's own live selection already matches lastCommittedIdx. Only correct
+    // when its data or its externally controlled value changes.
+    if (initialPositionedRef.current && safeIdx === lastCommittedIdx.current) return;
+    const targetY = safeIdx * WHEEL_ITEM_H;
+    scrollRef.current?.scrollToOffset({ offset: targetY, animated: false });
+    scrollY.setValue(targetY);
     lastCommittedIdx.current = safeIdx;
-
-    const scrollToTarget = () => {
-      const targetY = safeIdx * WHEEL_ITEM_H;
-      scrollRef.current?.scrollTo({ y: targetY, animated: false });
-      scrollY.setValue(targetY);
-    };
-
-    if (!isMountedRef.current) {
-      isMountedRef.current = true;
-      const timer = setTimeout(scrollToTarget, 30);
-      return () => clearTimeout(timer);
-    } else {
-      scrollToTarget();
-    }
+    initialPositionedRef.current = true;
   }, [selectedIndex, items.length, scrollY]);
 
   const commitOffset = useCallback(
@@ -271,18 +287,25 @@ function DrumWheel<T>({ items, selectedIndex, onSelectIndex, flex = 1 }: DrumWhe
   );
 
   const handleMomentumEnd = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
-    commitOffset(e.nativeEvent.contentOffset.y);
+    const offset = e.nativeEvent.contentOffset.y;
+    const index = Math.max(0, Math.min(Math.round(offset / WHEEL_ITEM_H), items.length - 1));
+    const exactOffset = index * WHEEL_ITEM_H;
+    if (Math.abs(offset - exactOffset) > 0.5) {
+      scrollRef.current?.scrollToOffset({ offset: exactOffset, animated: false });
+    }
+    scrollY.setValue(exactOffset);
+    commitOffset(exactOffset);
   };
 
   const handleScrollEndDrag = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
+    const offset = e.nativeEvent.contentOffset.y;
     const velocityY = e.nativeEvent.velocity?.y ?? 0;
-    if (Math.abs(velocityY) < 0.05) {
-      commitOffset(e.nativeEvent.contentOffset.y);
-    }
+    if (Math.abs(velocityY) < 0.05) handleMomentumEnd(e);
+    else commitOffset(offset);
   };
 
   const handleTapItem = (idx: number) => {
-    scrollRef.current?.scrollTo({ y: idx * WHEEL_ITEM_H, animated: true });
+    scrollRef.current?.scrollToOffset({ offset: idx * WHEEL_ITEM_H, animated: true });
     if (idx !== lastCommittedIdx.current && items[idx]) {
       lastCommittedIdx.current = idx;
       onSelectIndex(idx, items[idx]);
@@ -291,8 +314,18 @@ function DrumWheel<T>({ items, selectedIndex, onSelectIndex, flex = 1 }: DrumWhe
 
   return (
     <View style={[styles.wheelColumn, { flex }]}>
-      <Animated.ScrollView
-        ref={scrollRef as any}
+      <FlatList
+        ref={scrollRef}
+        data={items}
+        keyExtractor={(item, idx) => `${item.key ?? item.label}-${idx}`}
+        getItemLayout={(_data, index) => ({
+          length: WHEEL_ITEM_H,
+          offset: index * WHEEL_ITEM_H,
+          index,
+        })}
+        initialNumToRender={9}
+        maxToRenderPerBatch={12}
+        windowSize={5}
         nestedScrollEnabled
         showsVerticalScrollIndicator={false}
         snapToInterval={WHEEL_ITEM_H}
@@ -300,13 +333,23 @@ function DrumWheel<T>({ items, selectedIndex, onSelectIndex, flex = 1 }: DrumWhe
         bounces={false}
         contentContainerStyle={styles.wheelContentContainer}
         scrollEventThrottle={16}
-        onScroll={Animated.event([{ nativeEvent: { contentOffset: { y: scrollY } } }], {
-          useNativeDriver: true,
-        })}
+        onLayout={() => {
+          if (!initialPositionedRef.current) {
+            const targetY = Math.max(0, Math.min(selectedIndex, items.length - 1)) * WHEEL_ITEM_H;
+            scrollRef.current?.scrollToOffset({ offset: targetY, animated: false });
+            scrollY.setValue(targetY);
+            lastCommittedIdx.current = Math.max(0, Math.min(selectedIndex, items.length - 1));
+            initialPositionedRef.current = true;
+          }
+        }}
+        onScroll={(e) => {
+          const offset = e.nativeEvent.contentOffset.y;
+          scrollY.setValue(offset);
+          commitOffset(offset);
+        }}
         onMomentumScrollEnd={handleMomentumEnd}
         onScrollEndDrag={handleScrollEndDrag}
-      >
-        {items.map((item, idx) => {
+        renderItem={({ item, index: idx }) => {
           const centerY = idx * WHEEL_ITEM_H;
           const inputRange = [
             centerY - WHEEL_ITEM_H * 2,
@@ -338,7 +381,6 @@ function DrumWheel<T>({ items, selectedIndex, onSelectIndex, flex = 1 }: DrumWhe
 
           return (
             <Pressable
-              key={`${item.key ?? item.label}-${idx}`}
               onPress={() => handleTapItem(idx)}
               style={styles.wheelOptionRow}
             >
@@ -357,8 +399,8 @@ function DrumWheel<T>({ items, selectedIndex, onSelectIndex, flex = 1 }: DrumWhe
               </Animated.Text>
             </Pressable>
           );
-        })}
-      </Animated.ScrollView>
+        }}
+      />
     </View>
   );
 }
@@ -414,7 +456,7 @@ const AllDayToggle: React.FC<AllDayToggleProps> = ({ value, onToggle }) => {
 // ============================================================================
 
 const StudySakhaScheduleSection = forwardRef<StudySakhaScheduleRef, StudySakhaScheduleProps>(
-  ({ initialDate, initialValues, syncKey, onChange }, ref) => {
+  ({ initialDate, initialValues, syncKey, availableContentWidth, onChange, pickerOnly = false }, ref) => {
     const today = useMemo(() => {
       const n = new Date();
       return makeDate(n.getFullYear(), n.getMonth(), n.getDate());
@@ -647,18 +689,8 @@ const StudySakhaScheduleSection = forwardRef<StudySakhaScheduleRef, StudySakhaSc
     // WHEEL DATA MEMOS (Start/End Time Sheet)
     // ------------------------------------------------------------------------
     const timeDateOptions = useMemo<WheelItem<Date>[]>(() => {
-      const arr: WheelItem<Date>[] = [];
-      for (let offset = -45; offset <= 45; offset++) {
-        const dt = addDays(timeWheelCenterDate, offset);
-        const key = toKey(dt);
-        const label =
-          key === todayKey
-            ? 'Today'
-            : `${DAYS_SHORT[dt.getDay()]}, ${MONTHS_SHORT[dt.getMonth()]} ${dt.getDate()}`;
-        arr.push({ value: dt, key, label });
-      }
-      return arr;
-    }, [timeWheelCenterDate, todayKey]);
+      return createDateWheelOptions(timeWheelCenterDate);
+    }, [timeWheelCenterDate]);
 
     const hourOptions = useMemo<WheelItem<number>[]>(
       () =>
@@ -856,13 +888,13 @@ const StudySakhaScheduleSection = forwardRef<StudySakhaScheduleRef, StudySakhaSc
         {/* ================================================================ */}
         <View style={styles.card}>
           {/* ROW 1: All day + Green Toggle Switch */}
-          <View style={styles.allDayRow}>
+          {!pickerOnly ? <View style={styles.allDayRow}>
             <View style={styles.rowLeftGroup}>
               <Ionicons name="sunny-outline" size={20} color="#94a3b8" />
               <Text style={styles.rowLabel}>All day</Text>
             </View>
             <AllDayToggle value={allDay} onToggle={() => setAllDay((prev) => !prev)} />
-          </View>
+          </View> : null}
 
           {/* ROW 2 & 3: Start & End with Vertical Dotted Connector */}
           <View style={styles.startEndBlock}>
@@ -902,7 +934,7 @@ const StudySakhaScheduleSection = forwardRef<StudySakhaScheduleRef, StudySakhaSc
           </View>
 
           {/* ROW 4 & 5: Repeat + Repeat end */}
-          <View style={styles.repeatBlock}>
+          {!pickerOnly ? <View style={styles.repeatBlock}>
             <TouchableOpacity
               activeOpacity={0.65}
               onPress={() => setRepeatMenuVisible(true)}
@@ -940,7 +972,7 @@ const StudySakhaScheduleSection = forwardRef<StudySakhaScheduleRef, StudySakhaSc
                 </View>
               </TouchableOpacity>
             )}
-          </View>
+          </View> : null}
         </View>
 
         {/* ================================================================ */}
@@ -1173,7 +1205,10 @@ const StudySakhaScheduleSection = forwardRef<StudySakhaScheduleRef, StudySakhaSc
             style={styles.bottomSheetBackdrop}
             onPress={() => setTimeSheetTarget(null)}
           >
-            <Pressable style={styles.timeWheelSheet} onPress={() => {}}>
+            <Pressable
+              style={[styles.timeWheelSheet, availableContentWidth ? { width: availableContentWidth } : null]}
+              onPress={() => {}}
+            >
               {/* Header: Start time / End time + Done */}
               <View style={styles.timeSheetHeader}>
                 <Text style={styles.timeSheetTitle}>
@@ -1210,7 +1245,7 @@ const StudySakhaScheduleSection = forwardRef<StudySakhaScheduleRef, StudySakhaSc
                         activeTimeParts.period
                       )
                     }
-                    flex={allDay ? 1 : 2.1}
+                    flex={allDay ? 1 : 4}
                   />
 
                   {!allDay && (
@@ -1675,6 +1710,8 @@ const styles = StyleSheet.create({
   },
   timeWheelSheet: {
     width: '100%',
+    maxWidth: '100%',
+    alignSelf: 'center',
     backgroundColor: '#ffffff',
     borderTopLeftRadius: 26,
     borderTopRightRadius: 26,

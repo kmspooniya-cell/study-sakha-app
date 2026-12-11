@@ -1,5 +1,6 @@
 import { describe, expect, it } from '@jest/globals';
 import type { PlannerScheduleItem, State } from '../lib/store';
+import { createDateWheelOptions } from '../components/GeminiPlannerSchedule';
 import {
   getPlannerScheduleOccurrence,
   getPlannerScheduleOccurrences,
@@ -26,6 +27,18 @@ function makeState(overrides: Partial<State> = {}) {
 }
 
 describe('schedule plan occurrences', () => {
+  it('generates date-wheel entries through December 31, 2035 with full date labels', () => {
+    const options = createDateWheelOptions(new Date(2026, 11, 11));
+    const dateKeys = new Set(options.map((option) => option.key));
+    const leapDay = options.find((option) => option.key === '2028-02-29');
+
+    expect(options[0].key).toBe('2026-10-27');
+    expect(options[options.length - 1].key).toBe('2035-12-31');
+    expect(dateKeys.has('2028-02-29')).toBe(true);
+    expect(leapDay?.label).toMatch(/^[A-Z][a-z]{2}, Feb 29, 2028$/);
+    expect(options.every((option) => /, \d{4}$/.test(option.label))).toBe(true);
+  });
+
   it('classifies missed, upcoming and completed occurrences with capped progress and actual time', () => {
     const firstId = getScheduleOccurrenceId(dailyPlan.id, '2026-11-20');
     const completedId = getScheduleOccurrenceId(dailyPlan.id, '2026-11-21');

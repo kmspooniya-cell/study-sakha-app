@@ -549,8 +549,7 @@ function formatTime12h(timeStr) {
 
 function formatFocusedTime(seconds: number) {
   const minutes = Math.floor(Math.max(0, seconds) / 60);
-  if (minutes === 60) return '60m';
-  return minutes > 60
+  return minutes >= 60
     ? `${Math.floor(minutes / 60)}h${minutes % 60 ? ` ${minutes % 60}m` : ''}`
     : `${minutes}m`;
 }
@@ -1494,7 +1493,6 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
   const formDurationTouched = activeFormState.durationTouched;
   const formVacationPreset = activeFormState.vacationPreset;
   const formCoverPhotoName = activeFormState.coverPhotoName;
-  const formShowActivityTimeEditor = activeFormState.showActivityTimeEditor;
   const formDraft = activeFormState.draft;
 
   const scheduleInitialValues = useMemo(() => {
@@ -1567,7 +1565,6 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
   const setFormDurationTouched = useCallback((v: boolean | ((p: boolean) => boolean)) => updateActiveFormField('durationTouched', v), [updateActiveFormField]);
   const setFormVacationPreset = useCallback((v: string | ((p: string) => string)) => updateActiveFormField('vacationPreset', v), [updateActiveFormField]);
   const setFormCoverPhotoName = useCallback((v: string | ((p: string) => string)) => updateActiveFormField('coverPhotoName', v), [updateActiveFormField]);
-  const setFormShowActivityTimeEditor = useCallback((v: boolean | ((p: boolean) => boolean)) => updateActiveFormField('showActivityTimeEditor', v), [updateActiveFormField]);
   const setFormDraft = useCallback((v: PlannerFormDraft | ((p: PlannerFormDraft) => PlannerFormDraft)) => updateActiveFormField('draft', v), [updateActiveFormField]);
 
   // Modals & native picker overlays
@@ -1945,6 +1942,15 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
       setFormError('Please select a valid end time.');
       return;
     }
+    if (
+      formCategory === 'activity' &&
+      normalizedStart.value &&
+      normalizedEnd.value &&
+      `${v.endDate || v.date}T${normalizedEnd.value}` < `${v.date}T${normalizedStart.value}`
+    ) {
+      setFormError('Activity end date and time must be after its start.');
+      return;
+    }
 
     const isManualRange = ['task', 'class', 'vacation'].includes(formCategory) && formDateRangeMode === 'manual';
     const effectiveFrom = isManualRange ? v.rangeFrom || v.date : v.date;
@@ -1975,7 +1981,7 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
       }
     }
 
-    const usesRangeDuration = formCategory === 'task' || formCategory === 'class';
+    const usesRangeDuration = ['task', 'class', 'activity'].includes(formCategory);
     const parsedDurationInput = formDurationText.trim()
       ? Number(formDurationText.trim())
       : null;
@@ -2446,80 +2452,6 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
     );
   };
 
-  const renderDurationControl = () => (
-    <View>
-      <Text style={[styles.formLabel, { color: theme.textMuted }]}>DURATION</Text>
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-        <TouchableOpacity
-          activeOpacity={0.8}
-          onPress={() => {
-            const current = formPlannedDuration ?? 60;
-            const next = Math.max(5, Math.min(600, current - 15));
-            setFormDurationTouched(true);
-            setFormPlannedDuration(next);
-            setFormDurationText(String(next));
-          }}
-          accessibilityLabel="Decrease duration"
-          style={{
-            width: 36,
-            height: 36,
-            borderRadius: 18,
-            backgroundColor: theme.stepperMinusBg,
-            alignItems: 'center',
-            justifyContent: 'center',
-          }}
-        >
-          <Text style={{ fontSize: 20, fontWeight: '700', color: theme.stepperMinusText, lineHeight: 22 }}>−</Text>
-        </TouchableOpacity>
-        <View style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-          <TextInput
-            value={formDurationText}
-            onChangeText={(txt) => {
-              const cleaned = txt.replace(/[^0-9]/g, '');
-              setFormDurationTouched(true);
-              setFormDurationText(cleaned);
-              if (cleaned === '') {
-                setFormPlannedDuration(null);
-              } else {
-                const parsed = Number(cleaned);
-                if (Number.isFinite(parsed)) {
-                  setFormPlannedDuration(Math.min(600, Math.max(0, parsed)));
-                }
-              }
-            }}
-            placeholder="60"
-            placeholderTextColor={theme.textFaint}
-            keyboardType="number-pad"
-            accessibilityLabel="Planned duration minutes"
-            style={[styles.inputField, { flex: 1, backgroundColor: theme.bgInput, color: theme.textPrimary, textAlign: 'center', fontWeight: '700' }]}
-          />
-          <Text style={{ fontSize: 13, fontWeight: '600', color: theme.textMuted }}>min</Text>
-        </View>
-        <TouchableOpacity
-          activeOpacity={0.8}
-          onPress={() => {
-            const current = formPlannedDuration ?? 0;
-            const next = Math.max(5, Math.min(600, current + 15));
-            setFormDurationTouched(true);
-            setFormPlannedDuration(next);
-            setFormDurationText(String(next));
-          }}
-          accessibilityLabel="Increase duration"
-          style={{
-            width: 36,
-            height: 36,
-            borderRadius: 18,
-            backgroundColor: theme.bgSubtle,
-            alignItems: 'center',
-            justifyContent: 'center',
-          }}
-        >
-          <Text style={{ fontSize: 20, fontWeight: '700', color: theme.textSecondary, lineHeight: 22 }}>+</Text>
-        </TouchableOpacity>
-      </View>
-    </View>
-  );
-
   const renderStandardWhenSection = (includeVacationPresets = false) => {
     const isRepeating = formRecurrenceMode === 'repeating';
     const presets = [
@@ -2573,6 +2505,7 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
         <GeminiPlannerSchedule
           initialDate={parseISODate(formDraft.date)}
           initialValues={scheduleInitialValues}
+          availableContentWidth={Math.max(0, Math.min(width, 672) - (isSm ? 48 : 40))}
           syncKey={`${formCategory}:${editingPlanId ?? 'new'}`}
           onChange={(data: ScheduleData) => {
             const startTime = `${String(Math.floor(data.startMin / 60)).padStart(2, '0')}:${String(data.startMin % 60).padStart(2, '0')}`;
@@ -2626,101 +2559,6 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
         />
 
 
-        <View>
-          <Text style={[styles.formLabel, { color: theme.textMuted }]}>DATE RANGE</Text>
-          <View style={{ flexDirection: 'row', gap: 8 }}>
-            {[
-              { id: 'none', label: 'None' },
-              { id: 'term', label: 'Term' },
-              { id: 'manual', label: 'Manual' },
-            ].map((rm) => {
-              const active = formDateRangeMode === rm.id;
-              return (
-                <TouchableOpacity
-                  key={rm.id}
-                  activeOpacity={0.8}
-                  onPress={() => setFormDateRangeMode(rm.id)}
-                  style={{
-                    flex: 1,
-                    paddingVertical: 10,
-                    paddingHorizontal: 12,
-                    borderRadius: 12,
-                    alignItems: 'center',
-                    borderWidth: 1,
-                    backgroundColor: active ? theme.blueSoftBg : theme.bgInput,
-                    borderColor: active ? theme.blueActiveBorder : 'transparent',
-                  }}
-                >
-                  <Text
-                    style={{
-                      fontSize: 12,
-                      fontWeight: active ? '700' : '600',
-                      color: active ? theme.blueSoftText : theme.textSecondary,
-                    }}
-                  >
-                    {rm.label}
-                  </Text>
-                </TouchableOpacity>
-              );
-            })}
-          </View>
-
-          {formDateRangeMode === 'term' && (
-            <View style={{ marginTop: 10 }}>
-              <Text style={[styles.formLabel, { color: theme.textMuted }]}>SELECT TERM</Text>
-              <TouchableOpacity
-                activeOpacity={0.75}
-                onPress={() =>
-                  setSelectPicker({
-                    title: 'Select Term',
-                    options: TERM_OPTIONS,
-                    field: 'termName',
-                  })
-                }
-                style={[styles.selectBtn, { backgroundColor: theme.bgInput }]}
-              >
-                <Text style={{ fontSize: 14, fontWeight: '500', color: theme.textPrimary }}>
-                  {formDraft.termName || TERM_OPTIONS[0]}
-                </Text>
-                <ChevronDownIcon color={theme.textFaint} size={16} />
-              </TouchableOpacity>
-            </View>
-          )}
-
-          {formDateRangeMode === 'manual' && (
-            <View style={{ marginTop: 10 }}>
-              <View style={{ flexDirection: 'row', gap: 12 }}>
-                <View style={{ flex: 1 }}>
-                  <Text style={[styles.formLabel, { color: theme.textMuted }]}>FROM</Text>
-                  <TouchableOpacity
-                    activeOpacity={0.75}
-                    onPress={() => setDatePickerTarget('rangeFrom')}
-                    style={[styles.inputField, { backgroundColor: theme.bgInput, justifyContent: 'center' }]}
-                  >
-                    <Text style={{ fontSize: 14, fontWeight: '500', color: theme.textPrimary }}>
-                      {formDraft.rangeFrom || formDraft.date}
-                    </Text>
-                  </TouchableOpacity>
-                </View>
-                <View style={{ flex: 1 }}>
-                  <Text style={[styles.formLabel, { color: theme.textMuted }]}>UNTIL</Text>
-                  <TouchableOpacity
-                    activeOpacity={0.75}
-                    onPress={() => setDatePickerTarget('rangeUntil')}
-                    style={[styles.inputField, { backgroundColor: theme.bgInput, justifyContent: 'center' }]}
-                  >
-                    <Text style={{ fontSize: 14, fontWeight: '500', color: theme.textPrimary }}>
-                      {formDraft.rangeUntil || formDraft.date}
-                    </Text>
-                  </TouchableOpacity>
-                </View>
-              </View>
-              <Text style={{ marginTop: 8, fontSize: 12, fontWeight: '700', color: theme.blueSoftText }}>
-                {getDaySpanLabel(formDraft.rangeFrom || formDraft.date, formDraft.rangeUntil || formDraft.date)}
-              </Text>
-            </View>
-          )}
-        </View>
       </View>
     );
   };
@@ -3055,7 +2893,6 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
                 </View>
 
                 {renderStandardWhenSection(false)}
-                {renderDurationControl()}
 
                 <View>
                   <Text style={[styles.formLabel, { color: theme.textMuted }]}>DETAILS</Text>
@@ -3199,6 +3036,7 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
 
                   <GeminiPlannerSchedule
                     initialDate={parseISODate(formDraft.date)}
+                    availableContentWidth={Math.max(0, Math.min(width, 672) - (isSm ? 48 : 40))}
                     initialValues={{
                       ...scheduleInitialValues,
                       repeat: 'Not set',
@@ -3212,49 +3050,12 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
                         date: data.startDateKey,
                         endDate: data.endDateKey,
                         startTime,
+                        endTime: `${String(Math.floor(data.endMin / 60)).padStart(2, '0')}:${String(data.endMin % 60).padStart(2, '0')}`,
                         allDay: data.allDay,
                       }));
+                      setFormExamDuration(data.durationMin);
                     }}
                   />
-
-                  <View>
-                    <Text style={[styles.formLabel, { color: theme.textMuted }]}>DURATION</Text>
-                    <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 24, paddingVertical: 4 }}>
-                      <TouchableOpacity
-                        activeOpacity={0.8}
-                        onPress={() => setFormExamDuration((d) => Math.max(15, Math.min(360, d - 15)))}
-                        accessibilityLabel="Decrease duration"
-                        style={{
-                          width: 36,
-                          height: 36,
-                          borderRadius: 18,
-                          backgroundColor: theme.stepperMinusBg,
-                          alignItems: 'center',
-                          justifyContent: 'center',
-                        }}
-                      >
-                        <Text style={{ fontSize: 20, fontWeight: '700', color: theme.stepperMinusText, lineHeight: 22 }}>−</Text>
-                      </TouchableOpacity>
-                      <Text style={{ fontSize: 14, fontWeight: '700', color: theme.textPrimary, minWidth: 68, textAlign: 'center' }}>
-                        {formExamDuration} min
-                      </Text>
-                      <TouchableOpacity
-                        activeOpacity={0.8}
-                        onPress={() => setFormExamDuration((d) => Math.max(15, Math.min(360, d + 15)))}
-                        accessibilityLabel="Increase duration"
-                        style={{
-                          width: 36,
-                          height: 36,
-                          borderRadius: 18,
-                          backgroundColor: theme.bgSubtle,
-                          alignItems: 'center',
-                          justifyContent: 'center',
-                        }}
-                      >
-                        <Text style={{ fontSize: 20, fontWeight: '700', color: theme.textSecondary, lineHeight: 22 }}>+</Text>
-                      </TouchableOpacity>
-                    </View>
-                  </View>
                 </View>
 
                 {renderWhereSection('exam')}
@@ -3383,88 +3184,26 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
                   </TouchableOpacity>
                 </View>
 
-                <View>
-                  <Text style={[styles.formLabel, { color: theme.textMuted }]}>DATE & TIME</Text>
-                  <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 10 }}>
-                    <TouchableOpacity
-                      activeOpacity={0.75}
-                      onPress={() => setDatePickerTarget('date')}
-                      style={{
-                        paddingHorizontal: 16,
-                        paddingVertical: 8,
-                        borderRadius: 999,
-                        backgroundColor: theme.bgSubtle,
-                      }}
-                    >
-                      <Text style={{ fontSize: 14, fontWeight: '600', color: theme.textPrimary }}>
-                        {formatPillDate(formDraft.date)}
-                      </Text>
-                    </TouchableOpacity>
-
-                    <TouchableOpacity
-                      activeOpacity={0.75}
-                      onPress={() => setFormShowActivityTimeEditor((v) => !v)}
-                      style={{
-                        flexDirection: 'row',
-                        alignItems: 'center',
-                        gap: 8,
-                        paddingHorizontal: 16,
-                        paddingVertical: 8,
-                        borderRadius: 999,
-                        borderWidth: 1,
-                        borderColor: theme.outlinedPillBorder,
-                        backgroundColor: theme.bgSurface,
-                      }}
-                    >
-                      <ClockIcon color={theme.textMuted} size={16} />
-                      <Text style={{ fontSize: 14, fontWeight: '600', color: theme.textPrimary }}>
-                        {formatTime12h(formDraft.startTime || '16:00')} - {formatTime12h(formDraft.endTime || '17:00')}
-                      </Text>
-                    </TouchableOpacity>
-                  </View>
-
-                  {formShowActivityTimeEditor && (
-                    <View
-                      style={{
-                        flexDirection: 'row',
-                        gap: 12,
-                        marginTop: 12,
-                        padding: 12,
-                        borderRadius: 16,
-                        backgroundColor: theme.bgMuted,
-                        borderWidth: 1,
-                        borderColor: theme.borderDefault,
-                      }}
-                    >
-                      <View style={{ flex: 1 }}>
-                        <Text style={[styles.formLabel, { color: theme.textMuted }]}>STARTS</Text>
-                        <TouchableOpacity
-                          activeOpacity={0.75}
-                          onPress={() => setTimePickerTarget({ field: 'startTime', title: 'Starts' })}
-                          style={[styles.inputField, { backgroundColor: theme.bgInput, justifyContent: 'center' }]}
-                        >
-                          <Text style={{ fontSize: 14, fontWeight: '500', color: theme.textPrimary }}>
-                            {formDraft.startTime || '16:00'}
-                          </Text>
-                        </TouchableOpacity>
-                      </View>
-                      <View style={{ flex: 1 }}>
-                        <Text style={[styles.formLabel, { color: theme.textMuted }]}>ENDS</Text>
-                        <TouchableOpacity
-                          activeOpacity={0.75}
-                          onPress={() => setTimePickerTarget({ field: 'endTime', title: 'Ends' })}
-                          style={[styles.inputField, { backgroundColor: theme.bgInput, justifyContent: 'center' }]}
-                        >
-                          <Text style={{ fontSize: 14, fontWeight: '500', color: theme.textPrimary }}>
-                            {formDraft.endTime || '17:00'}
-                          </Text>
-                        </TouchableOpacity>
-                      </View>
-                    </View>
-                  )}
+                <View style={[styles.formCard, { backgroundColor: theme.bgSurface, borderColor: theme.borderDefault }]}>
+                  <Text style={[styles.formLabel, { color: theme.textMuted }]}>DATE &amp; TIME</Text>
+                  <GeminiPlannerSchedule
+                    pickerOnly
+                    initialDate={parseISODate(formDraft.date)}
+                    initialValues={{ ...scheduleInitialValues, repeat: 'Not set', repeatEndType: 'never' }}
+                    availableContentWidth={Math.max(0, Math.min(width, 672) - (isSm ? 48 : 40))}
+                    syncKey={`activity:${editingPlanId ?? 'new'}`}
+                    onChange={(data: ScheduleData) => {
+                      setFormDraft((prev) => ({
+                        ...prev,
+                        date: data.startDateKey,
+                        endDate: data.endDateKey,
+                        startTime: `${String(Math.floor(data.startMin / 60)).padStart(2, '0')}:${String(data.startMin % 60).padStart(2, '0')}`,
+                        endTime: `${String(Math.floor(data.endMin / 60)).padStart(2, '0')}:${String(data.endMin % 60).padStart(2, '0')}`,
+                      }));
+                      setFormPlannedDuration(data.durationMin);
+                    }}
+                  />
                 </View>
-
-                {renderDurationControl()}
 
                 <View>
                   <Text style={[styles.formLabel, { color: theme.textMuted }]}>NOTES</Text>
@@ -3483,12 +3222,11 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
             )}
           </ScrollView>
 
-          {/* Stacked Action Footer (Exact Save + Cancel) */}
-          <View style={[styles.sheetFooter, { borderTopColor: theme.borderSubtle, backgroundColor: theme.bgSurface, gap: 10 }]}>
+          <View style={[styles.sheetFooter, { borderTopColor: theme.borderSubtle, backgroundColor: theme.bgSurface, flexDirection: 'row', gap: 10 }]}>
             <TouchableOpacity
               activeOpacity={0.9}
               onPress={handleFormSubmit}
-              style={[styles.primarySaveBtn, { backgroundColor: theme.blue600 }]}
+              style={[styles.primarySaveBtn, { backgroundColor: theme.blue600, flex: 1, minWidth: 0, width: undefined, flexBasis: 0, ...(formCategory === 'activity' ? {} : { paddingVertical: 14 }) }]}
             >
               <Text style={{ fontSize: 14, fontWeight: '700', color: '#FFFFFF' }}>{saveButtonLabel}</Text>
             </TouchableOpacity>
@@ -3497,6 +3235,7 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
               onPress={closeBottomSheet}
               style={[
                 styles.cancelOutlineBtn,
+                { flex: 1, minWidth: 0, width: undefined, flexBasis: 0, ...(formCategory === 'activity' ? {} : { paddingVertical: 14 }) },
                 {
                   borderColor: theme.blue500,
                   backgroundColor: theme.bgSurface,
@@ -3535,9 +3274,12 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
       : plannedMinutes !== null && plannedMinutes > 0
         ? `${plannedMinutes}m`
         : null;
+    const focusedPercentage = occurrence.plannedSeconds && occurrence.plannedSeconds > 0
+      ? Math.round((Math.max(0, occurrence.actualSeconds) / occurrence.plannedSeconds) * 100)
+      : 0;
     const focusProgressValue = plannedDisplay
-      ? `${actualFocusedDisplay} focused / ${plannedDisplay} planned · ${occurrence.progressPercent}%`
-      : `${actualFocusedDisplay} focused`;
+      ? `${actualFocusedDisplay} focused / ${plannedDisplay} planned · ${focusedPercentage}%`
+      : `${actualFocusedDisplay} focused / Not set planned · 0%`;
 
     const rows = [];
     rows.push({ label: 'Date', value: formatFullDate(plan.date) });
@@ -3558,9 +3300,6 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
     if (plan.examType) rows.push({ label: 'Exam Type', value: plan.examType });
     if (plan.category !== 'vacation') {
       rows.push({ label: 'Duration', value: durationValue });
-      rows.push({ label: 'Actual Focused', value: actualFocusedDisplay });
-      rows.push({ label: 'Focus Progress', value: focusProgressValue });
-      rows.push({ label: 'Progress', value: `${occurrence.progressPercent}%` });
     }
     if (plan.activityType) rows.push({ label: 'Category', value: plan.activityType });
     if (plan.teacher || plan.instructor) rows.push({ label: 'Teacher', value: plan.teacher || plan.instructor });
@@ -3647,19 +3386,19 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
             >
               <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
                 <Text style={{ fontSize: 12, fontWeight: '700', color: theme.textMuted, letterSpacing: 0.5 }}>
-                  FOCUS PROGRESS
+                  Progress
                 </Text>
-                <Text style={{ fontSize: 13, fontWeight: '700', color: occurrence.progressPercent >= 100 ? theme.emerald600 : theme.blueSoftText }}>
-                  {occurrence.progressPercent}%
+                <Text style={{ fontSize: 13, fontWeight: '700', color: focusedPercentage >= 100 ? theme.emerald600 : theme.blueSoftText }}>
+                  {focusedPercentage}%
                 </Text>
               </View>
               <View style={{ height: 8, borderRadius: 999, backgroundColor: theme.bgSubtle, overflow: 'hidden' }}>
                 <View
                   style={{
                     height: '100%',
-                    width: `${Math.min(100, Math.max(0, occurrence.progressPercent))}%`,
+                    width: `${Math.min(100, Math.max(0, focusedPercentage))}%`,
                     borderRadius: 999,
-                    backgroundColor: occurrence.progressPercent >= 100 ? theme.emerald500 : theme.blue600,
+                    backgroundColor: focusedPercentage >= 100 ? theme.emerald500 : theme.blue600,
                   }}
                 />
               </View>
@@ -3678,11 +3417,11 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
             </View>
           )}
           {occurrence.status !== 'completed' && (
-            <View style={{ gap: 10 }}>
+            <View style={{ flexDirection: 'row', gap: 10 }}>
               <TouchableOpacity
                 activeOpacity={0.9}
                 onPress={() => openFocusForPlan(plan, occurrence.date)}
-                style={[styles.primarySaveBtn, { backgroundColor: theme.blue600 }]}
+                style={[styles.primarySaveBtn, { flex: 1, minWidth: 0, minHeight: 50, backgroundColor: theme.blue600 }]}
               >
                 <Text style={{ fontSize: 14, fontWeight: '700', color: '#FFFFFF' }}>
                   {occurrence.status === 'missed' ? 'Complete This' : occurrence.actualSeconds > 0 ? 'Continue' : 'Start Focus'}
@@ -3691,7 +3430,7 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
               <TouchableOpacity
                 activeOpacity={0.85}
                 onPress={() => markPlanCompleted(plan, occurrence.date)}
-                style={[styles.primarySaveBtn, { backgroundColor: theme.bgSubtle }]}
+                style={[styles.primarySaveBtn, { flex: 1, minWidth: 0, minHeight: 50, backgroundColor: theme.bgSubtle }]}
               >
                 <Text style={{ fontSize: 14, fontWeight: '700', color: theme.textSecondary }}>Mark as Completed</Text>
               </TouchableOpacity>
