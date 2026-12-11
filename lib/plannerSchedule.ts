@@ -7,6 +7,22 @@ export type PlannerScheduleTimeSlot = {
   endTime: string;
 };
 
+export type PlannerRecurrenceFrequency = 'none' | 'daily' | 'weekly' | 'biweekly' | 'monthly' | 'yearly' | 'custom';
+export type PlannerCustomRecurrenceUnit = 'day' | 'week' | 'month' | 'year';
+export type PlannerMonthlyPattern = 'day' | 'weekday';
+
+export type PlannerRecurrenceRule = {
+  frequency: PlannerRecurrenceFrequency;
+  interval: number;
+  weekdays: number[];
+  customUnit?: PlannerCustomRecurrenceUnit;
+  monthlyPattern?: PlannerMonthlyPattern;
+  monthlyOrdinal?: number;
+  monthlyWeekday?: number;
+  endType: 'never' | 'date';
+  endDate?: string;
+};
+
 export type PlannerScheduleItem = {
   id: string;
   category: PlannerScheduleCategory;
@@ -50,7 +66,9 @@ export type PlannerScheduleItem = {
   rangeFrom?: string;
   rangeUntil?: string;
   activityType?: string;
-  recurrence?: 'none' | 'daily' | 'weekly' | 'monthly' | 'yearly';
+  allDay?: boolean;
+  recurrence?: 'none' | 'daily' | 'weekly' | 'biweekly' | 'monthly' | 'yearly' | 'custom';
+  recurrenceRule?: PlannerRecurrenceRule;
   repeatDays?: number[];
   repeatUntil?: string;
 };
@@ -331,10 +349,60 @@ export function migratePlannerScheduleItem(value: unknown): PlannerScheduleItem 
 
   const recurrence = normalizeOptionalEnum(
     value.recurrence,
-    ['none', 'daily', 'weekly', 'monthly', 'yearly'] as const,
+    ['none', 'daily', 'weekly', 'biweekly', 'monthly', 'yearly', 'custom'] as const,
   );
   if (!recurrence.ok) return null;
   if (recurrence.value !== undefined) result.recurrence = recurrence.value;
+
+  if (value.allDay !== undefined && value.allDay !== null) {
+    if (typeof value.allDay !== 'boolean') return null;
+    result.allDay = value.allDay;
+  }
+
+  if (value.recurrenceRule !== undefined && value.recurrenceRule !== null) {
+    if (!isRecord(value.recurrenceRule)) return null;
+    const rule = value.recurrenceRule;
+    const frequency = normalizeOptionalEnum(
+      rule.frequency,
+      ['none', 'daily', 'weekly', 'biweekly', 'monthly', 'yearly', 'custom'] as const,
+    );
+    const endType = normalizeOptionalEnum(rule.endType, ['never', 'date'] as const);
+    if (!frequency.ok || !frequency.value || !endType.ok || !endType.value) return null;
+    if (!Number.isInteger(rule.interval) || Number(rule.interval) < 1 || Number(rule.interval) > 30) return null;
+    if (!Array.isArray(rule.weekdays) || !rule.weekdays.every((day) => typeof day === 'number' && Number.isInteger(day) && day >= 0 && day <= 6)) return null;
+
+    const normalizedRule: PlannerRecurrenceRule = {
+      frequency: frequency.value,
+      interval: Number(rule.interval),
+      weekdays: [...rule.weekdays] as number[],
+      endType: endType.value,
+    };
+
+    if (rule.customUnit !== undefined) {
+      const unit = normalizeOptionalEnum(rule.customUnit, ['day', 'week', 'month', 'year'] as const);
+      if (!unit.ok || !unit.value) return null;
+      normalizedRule.customUnit = unit.value;
+    }
+    if (rule.monthlyPattern !== undefined) {
+      const pattern = normalizeOptionalEnum(rule.monthlyPattern, ['day', 'weekday'] as const);
+      if (!pattern.ok || !pattern.value) return null;
+      normalizedRule.monthlyPattern = pattern.value;
+    }
+    if (rule.monthlyOrdinal !== undefined) {
+      if (!Number.isInteger(rule.monthlyOrdinal) || Number(rule.monthlyOrdinal) < 1 || Number(rule.monthlyOrdinal) > 5) return null;
+      normalizedRule.monthlyOrdinal = Number(rule.monthlyOrdinal);
+    }
+    if (rule.monthlyWeekday !== undefined) {
+      if (!Number.isInteger(rule.monthlyWeekday) || Number(rule.monthlyWeekday) < 0 || Number(rule.monthlyWeekday) > 6) return null;
+      normalizedRule.monthlyWeekday = Number(rule.monthlyWeekday);
+    }
+    if (endType.value === 'date') {
+      const endDate = normalizePlannerDate(rule.endDate);
+      if (!endDate.ok || !endDate.value) return null;
+      normalizedRule.endDate = endDate.value;
+    }
+    result.recurrenceRule = normalizedRule;
+  }
 
   if (value.hasCoverPhoto !== undefined && value.hasCoverPhoto !== null) {
     if (typeof value.hasCoverPhoto !== 'boolean') return null;

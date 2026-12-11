@@ -4,6 +4,7 @@ import {
   getPlannerScheduleOccurrence,
   getPlannerScheduleOccurrences,
   getScheduleOccurrenceId,
+  scheduleItemOccursOnDate,
 } from '../lib/planner';
 
 const dailyPlan: PlannerScheduleItem = {
@@ -57,5 +58,57 @@ describe('schedule plan occurrences', () => {
       { date: '2026-11-21', status: 'completed', actualSeconds: 0 },
       { date: '2026-11-22', status: 'upcoming', actualSeconds: 0 },
     ]);
+  });
+
+  it('supports biweekly recurrence and repeat end dates', () => {
+    const item: PlannerScheduleItem = {
+      id: 'biweekly',
+      category: 'Classes',
+      title: 'Physics',
+      date: '2026-01-05',
+      recurrence: 'biweekly',
+      recurrenceRule: {
+        frequency: 'biweekly', interval: 2, weekdays: [1], endType: 'date', endDate: '2026-02-16',
+      },
+    };
+
+    expect(scheduleItemOccursOnDate(item, '2026-01-05')).toBe(true);
+    expect(scheduleItemOccursOnDate(item, '2026-01-12')).toBe(false);
+    expect(scheduleItemOccursOnDate(item, '2026-01-19')).toBe(true);
+    expect(scheduleItemOccursOnDate(item, '2026-02-23')).toBe(false);
+  });
+
+  it('supports custom day, week and month recurrence', () => {
+    const customDay: PlannerScheduleItem = {
+      id: 'custom-day', category: 'Tasks', title: 'Daily 3', date: '2026-01-31', recurrence: 'custom',
+      recurrenceRule: { frequency: 'custom', interval: 3, weekdays: [], customUnit: 'day', endType: 'never' },
+    };
+    expect(scheduleItemOccursOnDate(customDay, '2026-02-03')).toBe(true);
+    expect(scheduleItemOccursOnDate(customDay, '2026-02-04')).toBe(false);
+
+    const monthEnd: PlannerScheduleItem = {
+      id: 'month-end', category: 'Tasks', title: 'Month end', date: '2024-01-31', recurrence: 'custom',
+      recurrenceRule: { frequency: 'custom', interval: 1, weekdays: [], customUnit: 'month', endType: 'never' },
+    };
+    expect(scheduleItemOccursOnDate(monthEnd, '2024-02-29')).toBe(true);
+    expect(scheduleItemOccursOnDate(monthEnd, '2024-03-31')).toBe(true);
+  });
+
+  it('supports monthly weekday patterns and custom years', () => {
+    const weekday: PlannerScheduleItem = {
+      id: 'weekday', category: 'Classes', title: 'First Monday', date: '2026-01-05', recurrence: 'monthly',
+      recurrenceRule: {
+        frequency: 'monthly', interval: 1, weekdays: [], monthlyPattern: 'weekday', monthlyOrdinal: 1,
+        monthlyWeekday: 1, endType: 'never',
+      },
+    };
+    expect(scheduleItemOccursOnDate(weekday, '2026-02-02')).toBe(true);
+    expect(scheduleItemOccursOnDate(weekday, '2026-02-09')).toBe(false);
+
+    const leapYear: PlannerScheduleItem = {
+      id: 'leap', category: 'Tasks', title: 'Leap', date: '2024-02-29', recurrence: 'custom',
+      recurrenceRule: { frequency: 'custom', interval: 1, weekdays: [], customUnit: 'year', endType: 'never' },
+    };
+    expect(scheduleItemOccursOnDate(leapYear, '2028-02-29')).toBe(true);
   });
 });

@@ -167,21 +167,101 @@ export function scheduleItemOccursOnDate(
     return date === start;
   }
 
-  const end = item.repeatUntil || (item.dateRangeMode === 'manual' ? item.rangeUntil : '') || '';
+  const rule = item.recurrenceRule;
+  const end = rule?.endType === 'date'
+    ? rule.endDate
+    : item.repeatUntil || (item.dateRangeMode === 'manual' ? item.rangeUntil : '') || '';
   if (end && date > end) return false;
-  const startDate = new Date(`${start}T00:00:00`);
-  const targetDate = new Date(`${date}T00:00:00`);
+
+  const startDate = new Date(`${start}T00:00:00Z`);
+  const targetDate = new Date(`${date}T00:00:00Z`);
+  if (Number.isNaN(startDate.getTime()) || Number.isNaN(targetDate.getTime())) return false;
+
+  if (rule) {
+    const interval = rule.interval;
+    const elapsedDays = Math.round((targetDate.getTime() - startDate.getTime()) / 86400000);
+
+    if (rule.frequency === 'daily') {
+      return elapsedDays % interval === 0;
+    }
+    if (rule.frequency === 'weekly' || rule.frequency === 'biweekly') {
+      const weekInterval = rule.frequency === 'biweekly' ? Math.max(2, interval) : interval;
+      const weekDiff = Math.floor(elapsedDays / 7);
+      const weekdays = rule.weekdays.length ? rule.weekdays : [startDate.getUTCDay()];
+      return weekDiff % weekInterval === 0 && weekdays.includes(targetDate.getUTCDay());
+    }
+    if (rule.frequency === 'monthly') {
+      const monthDiff = (targetDate.getUTCFullYear() - startDate.getUTCFullYear()) * 12
+        + targetDate.getUTCMonth() - startDate.getUTCMonth();
+      if (monthDiff < 0 || monthDiff % interval !== 0) return false;
+      if (rule.monthlyPattern === 'weekday') {
+        const weekday = rule.monthlyWeekday ?? startDate.getUTCDay();
+        const ordinal = rule.monthlyOrdinal ?? 1;
+        let matchDay = 1;
+        let count = 0;
+        const monthLength = new Date(Date.UTC(targetDate.getUTCFullYear(), targetDate.getUTCMonth() + 1, 0)).getUTCDate();
+        for (let day = 1; day <= monthLength; day++) {
+          const candidate = new Date(Date.UTC(targetDate.getUTCFullYear(), targetDate.getUTCMonth(), day));
+          if (candidate.getUTCDay() === weekday && ++count === ordinal) {
+            matchDay = day;
+            break;
+          }
+        }
+        return targetDate.getUTCDate() === matchDay;
+      }
+      const lastDay = new Date(Date.UTC(targetDate.getUTCFullYear(), targetDate.getUTCMonth() + 1, 0)).getUTCDate();
+      return targetDate.getUTCDate() === Math.min(startDate.getUTCDate(), lastDay);
+    }
+    if (rule.frequency === 'yearly') {
+      const yearDiff = targetDate.getUTCFullYear() - startDate.getUTCFullYear();
+      if (yearDiff < 0 || yearDiff % interval !== 0) return false;
+      const lastDay = new Date(Date.UTC(targetDate.getUTCFullYear(), startDate.getUTCMonth() + 1, 0)).getUTCDate();
+      return targetDate.getUTCMonth() === startDate.getUTCMonth()
+        && targetDate.getUTCDate() === Math.min(startDate.getUTCDate(), lastDay);
+    }
+    if (rule.frequency === 'custom') {
+      if (rule.customUnit === 'day') return elapsedDays % interval === 0;
+      if (rule.customUnit === 'week') {
+        const weekDiff = Math.floor(elapsedDays / 7);
+        const weekdays = rule.weekdays.length ? rule.weekdays : [startDate.getUTCDay()];
+        return weekDiff % interval === 0 && weekdays.includes(targetDate.getUTCDay());
+      }
+      if (rule.customUnit === 'month') {
+        const monthDiff = (targetDate.getUTCFullYear() - startDate.getUTCFullYear()) * 12
+          + targetDate.getUTCMonth() - startDate.getUTCMonth();
+        if (monthDiff < 0 || monthDiff % interval !== 0) return false;
+        const lastDay = new Date(Date.UTC(targetDate.getUTCFullYear(), targetDate.getUTCMonth() + 1, 0)).getUTCDate();
+        return targetDate.getUTCDate() === Math.min(startDate.getUTCDate(), lastDay);
+      }
+      if (rule.customUnit === 'year') {
+        const yearDiff = targetDate.getUTCFullYear() - startDate.getUTCFullYear();
+        if (yearDiff < 0 || yearDiff % interval !== 0) return false;
+        const lastDay = new Date(Date.UTC(targetDate.getUTCFullYear(), startDate.getUTCMonth() + 1, 0)).getUTCDate();
+        return targetDate.getUTCMonth() === startDate.getUTCMonth()
+          && targetDate.getUTCDate() === Math.min(startDate.getUTCDate(), lastDay);
+      }
+    }
+  }
+
   if (item.recurrence === 'daily') return true;
-  if (item.recurrence === 'weekly') {
-    const days = item.repeatDays?.length ? item.repeatDays : [startDate.getDay()];
-    return days.includes(targetDate.getDay());
+  if (item.recurrence === 'weekly' || item.recurrence === 'biweekly') {
+    const elapsedDays = Math.round((targetDate.getTime() - startDate.getTime()) / 86400000);
+    const weekDiff = Math.floor(elapsedDays / 7);
+    const weekInterval = item.recurrence === 'biweekly' ? 2 : 1;
+    const days = item.repeatDays?.length ? item.repeatDays : [startDate.getUTCDay()];
+    return weekDiff % weekInterval === 0 && days.includes(targetDate.getUTCDay());
   }
   if (item.recurrence === 'monthly') {
-    const lastDay = new Date(targetDate.getFullYear(), targetDate.getMonth() + 1, 0).getDate();
-    return targetDate.getDate() === Math.min(startDate.getDate(), lastDay);
+    const monthDiff = (targetDate.getUTCFullYear() - startDate.getUTCFullYear()) * 12
+      + targetDate.getUTCMonth() - startDate.getUTCMonth();
+    if (monthDiff < 0) return false;
+    const lastDay = new Date(Date.UTC(targetDate.getUTCFullYear(), targetDate.getUTCMonth() + 1, 0)).getUTCDate();
+    return targetDate.getUTCDate() === Math.min(startDate.getUTCDate(), lastDay);
   }
   if (item.recurrence === 'yearly') {
-    return targetDate.getMonth() === startDate.getMonth() && targetDate.getDate() === startDate.getDate();
+    const lastDay = new Date(Date.UTC(targetDate.getUTCFullYear(), startDate.getUTCMonth() + 1, 0)).getUTCDate();
+    return targetDate.getUTCMonth() === startDate.getUTCMonth()
+      && targetDate.getUTCDate() === Math.min(startDate.getUTCDate(), lastDay);
   }
   return false;
 }

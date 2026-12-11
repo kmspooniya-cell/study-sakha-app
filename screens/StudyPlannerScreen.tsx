@@ -24,6 +24,8 @@ import { getPreferredSubjectOptions } from '../lib/subjectRegistry';
 import { submitStudyMemberActivityToJoinedGroups } from '../lib/groupRooms';
 import { useTheme as useAppTheme } from '../lib/theme';
 import { Shell } from '../components/Shell';
+import GeminiPlannerSchedule from '../components/GeminiPlannerSchedule';
+import type { ScheduleData } from '../components/GeminiPlannerSchedule';
 import { FocusSessionSetupModal } from '../components/FocusSessionSetupModal';
 import type { FocusSessionSetup } from '../components/FocusSessionSetupModal';
 import type { AppNavigation, AppRoute } from '../lib/navigation';
@@ -37,6 +39,7 @@ import {
   normalizePlannerCategory,
   normalizePlannerTime,
   stripInvalidTimeFromRecord,
+  type PlannerRecurrenceRule,
   type PlannerRecoveryEntry,
 } from '../lib/plannerSchedule';
 import { buildFocusLockSchedules, focusLockNative } from '../lib/focusLockNative';
@@ -323,7 +326,7 @@ const WEEKDAY_INITIALS = ['S', 'M', 'T', 'W', 'T', 'F', 'S'];
 const STORAGE_KEY = 'study_sakha_planner_plans_v2';
 
 type PlanCategory = 'task' | 'class' | 'exam' | 'vacation' | 'activity';
-type Recurrence = 'none' | 'daily' | 'weekly' | 'monthly' | 'yearly';
+type Recurrence = 'none' | 'daily' | 'weekly' | 'biweekly' | 'monthly' | 'yearly' | 'custom';
 type DateRangeMode = 'none' | 'term' | 'manual';
 
 interface StudyPlan {
@@ -356,6 +359,8 @@ interface StudyPlan {
   startTime?: string;
   endTime?: string;
   recurrence?: Recurrence;
+  recurrenceRule?: PlannerRecurrenceRule;
+  allDay?: boolean;
   repeatDays?: number[];
   repeatUntil?: string;
   notes?: string;
@@ -407,6 +412,8 @@ export function scheduleItemToPlan(item: PlannerScheduleItem): StudyPlan {
     startTime: item.startTime,
     endTime: item.endTime,
     recurrence: item.recurrence,
+    recurrenceRule: item.recurrenceRule,
+    allDay: item.allDay,
     repeatDays: item.repeatDays,
     repeatUntil: item.repeatUntil,
     notes: item.notes,
@@ -469,6 +476,8 @@ export function planToScheduleItem(plan: StudyPlan): PlannerScheduleItem {
     rangeUntil: normalizedRangeUntil,
     activityType: nonEmpty(plan.activityType),
     recurrence: plan.recurrence,
+    recurrenceRule: plan.recurrenceRule,
+    allDay: plan.allDay,
     repeatDays: plan.repeatDays,
     repeatUntil: normalizedRepeatUntil,
   };
@@ -569,8 +578,10 @@ type PlannerFormDraft = {
   examType: string;
   activityType: string;
   date: string;
+  endDate: string;
   startTime: string;
   endTime: string;
+  allDay: boolean;
   termName: string;
   rangeFrom: string;
   rangeUntil: string;
@@ -580,6 +591,7 @@ type PlannerFormDraft = {
 type CategoryFormState = {
   recurrenceMode: string;
   recurrence: string;
+  recurrenceRule: PlannerRecurrenceRule | null;
   repeatDays: number[];
   dateRangeMode: string;
   whereMode: string;
@@ -605,6 +617,7 @@ function createInitialCategoryFormState(category: string, isoDate: string): Cate
   return {
     recurrenceMode: 'once',
     recurrence: 'none',
+    recurrenceRule: null,
     repeatDays: [parseISODate(isoDate).getDay()],
     dateRangeMode: category === 'vacation' ? 'manual' : 'none',
     whereMode: 'in_person',
@@ -627,8 +640,10 @@ function createInitialCategoryFormState(category: string, isoDate: string): Cate
       examType: 'Exam',
       activityType: 'Sports & Fitness',
       date: isoDate,
+      endDate: isoDate,
       startTime: defaultStart,
       endTime: defaultEnd,
+      allDay: false,
       termName: TERM_OPTIONS[0],
       rangeFrom: isoDate,
       rangeUntil: isoDate,
@@ -1469,6 +1484,7 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
   const activeFormState = formStatesByCategory[formCategory] ?? createInitialCategoryFormState(formCategory, TODAY_ISO);
   const formRecurrenceMode = activeFormState.recurrenceMode;
   const formRecurrence = activeFormState.recurrence;
+  const formRecurrenceRule = activeFormState.recurrenceRule;
   const formRepeatDays = activeFormState.repeatDays;
   const formDateRangeMode = activeFormState.dateRangeMode;
   const formWhereMode = activeFormState.whereMode;
@@ -1480,6 +1496,50 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
   const formCoverPhotoName = activeFormState.coverPhotoName;
   const formShowActivityTimeEditor = activeFormState.showActivityTimeEditor;
   const formDraft = activeFormState.draft;
+
+  const scheduleInitialValues = useMemo(() => {
+    const initialRepeat = formRecurrence === 'daily'
+      ? 'Every day'
+      : formRecurrence === 'weekly'
+        ? 'Every week'
+        : formRecurrence === 'biweekly'
+          ? 'Every 2 weeks'
+          : formRecurrence === 'monthly'
+            ? 'Every month'
+            : formRecurrence === 'yearly'
+              ? 'Every year'
+              : formRecurrence === 'custom'
+                ? 'Custom'
+                : 'Not set';
+    const rule = formRecurrenceRule;
+    const parseDate = (value: string) => {
+      const parts = value?.split('-').map(Number);
+      return parts?.length === 3 ? new Date(parts[0], parts[1] - 1, parts[2]) : parseISODate(formDraft.date);
+    };
+    return {
+      startDate: parseDate(formDraft.date),
+      startTime: formDraft.startTime,
+      endDate: parseDate(formDraft.endDate || formDraft.date),
+      endTime: formDraft.endTime,
+      allDay: formDraft.allDay,
+      repeat: initialRepeat as ScheduleData['repeat'],
+      repeatEndType: rule?.endType ?? 'never',
+      repeatEndDate: rule?.endDate ? parseDate(rule.endDate) : new Date(2034, 0, 1),
+      customRepeat: rule?.frequency === 'custom'
+        ? {
+            every: rule.interval,
+            unit: rule.customUnit ?? 'week',
+            weekdays: rule.weekdays.length ? rule.weekdays : formRepeatDays,
+          }
+        : rule?.frequency === 'weekly' || rule?.frequency === 'biweekly'
+          ? {
+              every: rule.frequency === 'biweekly' ? 2 : rule.interval,
+              unit: 'week' as const,
+              weekdays: rule.weekdays.length ? rule.weekdays : formRepeatDays,
+            }
+          : undefined,
+    };
+  }, [formDraft.allDay, formDraft.date, formDraft.endDate, formDraft.endTime, formDraft.startTime, formRecurrence, formRecurrenceRule, formRepeatDays]);
 
   const updateActiveFormField = useCallback(<K extends keyof CategoryFormState>(
     key: K,
@@ -1497,6 +1557,7 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
 
   const setFormRecurrenceMode = useCallback((v: string | ((p: string) => string)) => updateActiveFormField('recurrenceMode', v), [updateActiveFormField]);
   const setFormRecurrence = useCallback((v: string | ((p: string) => string)) => updateActiveFormField('recurrence', v), [updateActiveFormField]);
+  const setFormRecurrenceRule = useCallback((v: PlannerRecurrenceRule | null | ((p: PlannerRecurrenceRule | null) => PlannerRecurrenceRule | null)) => updateActiveFormField('recurrenceRule', v), [updateActiveFormField]);
   const setFormRepeatDays = useCallback((v: number[] | ((p: number[]) => number[])) => updateActiveFormField('repeatDays', v), [updateActiveFormField]);
   const setFormDateRangeMode = useCallback((v: string | ((p: string) => string)) => updateActiveFormField('dateRangeMode', v), [updateActiveFormField]);
   const setFormWhereMode = useCallback((v: string | ((p: string) => string)) => updateActiveFormField('whereMode', v), [updateActiveFormField]);
@@ -1783,6 +1844,7 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
       nextStates[plan.category] = {
         recurrenceMode: isRep ? 'repeating' : 'once',
         recurrence: isRep ? plan.recurrence : 'none',
+        recurrenceRule: plan.recurrenceRule ?? null,
         repeatDays: plan.repeatDays && plan.repeatDays.length ? [...plan.repeatDays] : [parseISODate(plan.date).getDay()],
         dateRangeMode: plan.dateRangeMode || (plan.category === 'vacation' ? 'manual' : 'none'),
         whereMode: plan.whereMode || 'in_person',
@@ -1805,8 +1867,10 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
           examType: plan.examType || 'Exam',
           activityType: plan.activityType || 'Sports & Fitness',
           date: plan.date || selectedDate,
+          endDate: plan.endDate || plan.date || selectedDate,
           startTime: plan.startTime || plan.time || defaultStart,
           endTime: plan.endTime || defaultEnd,
+          allDay: plan.allDay ?? false,
           termName: plan.termName || TERM_OPTIONS[0],
           rangeFrom: plan.rangeFrom || plan.date || selectedDate,
           rangeUntil: plan.rangeUntil || plan.endDate || plan.repeatUntil || plan.date || selectedDate,
@@ -1867,12 +1931,14 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
       return;
     }
 
-    const normalizedStart = normalizePlannerTime(v.startTime);
+    const normalizedStart = v.allDay
+      ? { ok: true as const, value: undefined }
+      : normalizePlannerTime(v.startTime);
     if (!normalizedStart.ok) {
       setFormError('Please select a valid start time.');
       return;
     }
-    const normalizedEnd = formCategory === 'exam'
+    const normalizedEnd = v.allDay || formCategory === 'exam'
       ? { ok: true as const, value: undefined }
       : normalizePlannerTime(v.endTime);
     if (!normalizedEnd.ok) {
@@ -1892,7 +1958,7 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
     const supportsRepeat = (state.plannerSettings?.recurringTasksEnabled ?? true) && ['task', 'class', 'vacation'].includes(formCategory);
     const finalRecurrence = supportsRepeat && formRecurrenceMode === 'repeating' ? formRecurrence : 'none';
     let finalRepeatDays = [];
-    if (finalRecurrence === 'weekly') {
+    if (finalRecurrence === 'weekly' || finalRecurrence === 'biweekly' || finalRecurrence === 'custom') {
       finalRepeatDays = formRepeatDays.length > 0 ? [...formRepeatDays] : [parseISODate(v.date).getDay()];
     }
 
@@ -1957,19 +2023,29 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
       duration: formCategory === 'vacation' ? undefined : plannedDurationLabel,
       vacationPreset: formCategory === 'vacation' ? formVacationPreset : undefined,
       coverPhotoName: formCategory === 'vacation' && formCoverPhotoName ? formCoverPhotoName : undefined,
+      allDay: formCategory !== 'exam' ? v.allDay : false,
       dateRangeMode: supportsRepeat ? formDateRangeMode : 'none',
       termName: supportsRepeat && formDateRangeMode === 'term' ? v.termName : undefined,
       rangeFrom: isManualRange ? effectiveFrom : undefined,
       rangeUntil: isManualRange ? effectiveUntil : undefined,
-      endDate: formCategory === 'vacation' && isManualRange ? effectiveUntil : undefined,
+      endDate: formCategory === 'vacation' && isManualRange
+        ? effectiveUntil
+        : v.endDate && v.endDate !== v.date
+          ? v.endDate
+          : undefined,
       activityType: formCategory === 'activity' ? v.activityType : undefined,
       date: formCategory === 'vacation' && isManualRange ? effectiveFrom : v.date,
       time: undefined,
       startTime: normalizedStart.value,
       endTime: formCategory === 'exam' ? undefined : normalizedEnd.value,
       recurrence: finalRecurrence,
+      recurrenceRule: formRecurrenceRule,
       repeatDays: finalRepeatDays,
-      repeatUntil: finalRecurrence !== 'none' && isManualRange ? effectiveUntil : undefined,
+      repeatUntil: formRecurrenceRule?.endType === 'date'
+        ? formRecurrenceRule.endDate
+        : finalRecurrence !== 'none' && isManualRange
+          ? effectiveUntil
+          : undefined,
       notes: v.notes.trim() || undefined,
     };
 
@@ -2006,6 +2082,7 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
     formPlannedDuration,
     formRecurrence,
     formRecurrenceMode,
+    formRecurrenceRule,
     formRepeatDays,
     formVacationPreset,
     formWhereMode,
@@ -2493,87 +2570,61 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
           </View>
         )}
 
-        <View>
-          <Text style={[styles.formLabel, { color: theme.textMuted }]}>WHEN</Text>
-          <View style={{ flexDirection: 'row', gap: 10 }}>
-            {[
-              { id: 'once', label: 'Once', active: !isRepeating },
-              { id: 'repeating', label: 'Repeating', active: isRepeating },
-            ].map((btn) => (
-              <TouchableOpacity
-                key={btn.id}
-                activeOpacity={0.8}
-                onPress={() => {
-                  setFormRecurrenceMode(btn.id);
-                  if (btn.id === 'once') {
-                    setFormRecurrence('none');
-                  } else if (formRecurrence === 'none') {
-                    setFormRecurrence('weekly');
-                    if (formRepeatDays.length === 0) {
-                      setFormRepeatDays([parseISODate(formDraft.date).getDay()]);
-                    }
-                  }
-                }}
-                style={{
-                  flex: 1,
-                  paddingVertical: 10,
-                  paddingHorizontal: 16,
-                  borderRadius: 12,
-                  alignItems: 'center',
-                  borderWidth: 1,
-                  backgroundColor: btn.active ? theme.blueSoftBg : theme.bgInput,
-                  borderColor: btn.active ? theme.blueActiveBorder : 'transparent',
-                }}
-              >
-                <Text
-                  style={{
-                    fontSize: 14,
-                    fontWeight: '700',
-                    color: btn.active ? theme.blueSoftText : theme.textMuted,
-                  }}
-                >
-                  {btn.label}
-                </Text>
-              </TouchableOpacity>
-            ))}
-          </View>
-        </View>
+        <GeminiPlannerSchedule
+          initialDate={parseISODate(formDraft.date)}
+          initialValues={scheduleInitialValues}
+          syncKey={`${formCategory}:${editingPlanId ?? 'new'}`}
+          onChange={(data: ScheduleData) => {
+            const startTime = `${String(Math.floor(data.startMin / 60)).padStart(2, '0')}:${String(data.startMin % 60).padStart(2, '0')}`;
+            const endTime = `${String(Math.floor(data.endMin / 60)).padStart(2, '0')}:${String(data.endMin % 60).padStart(2, '0')}`;
+            const recurrence = data.repeat === 'Every day'
+              ? 'daily'
+              : data.repeat === 'Every week'
+                ? 'weekly'
+                : data.repeat === 'Every 2 weeks'
+                  ? 'biweekly'
+                  : data.repeat === 'Every month'
+                    ? 'monthly'
+                    : data.repeat === 'Every year'
+                      ? 'yearly'
+                      : data.repeat === 'Custom'
+                        ? 'custom'
+                        : 'none';
+            const rule: PlannerRecurrenceRule = {
+              frequency: recurrence,
+              interval: recurrence === 'biweekly'
+                ? 2
+                : recurrence === 'custom'
+                  ? data.customRepeat.every
+                  : 1,
+              weekdays: data.repeat === 'Custom' || recurrence === 'weekly' || recurrence === 'biweekly'
+                ? [...data.customRepeat.weekdays]
+                : [],
+              customUnit: recurrence === 'custom' ? data.customRepeat.unit : undefined,
+              endType: data.repeatEndType,
+              endDate: data.repeatEndType === 'date' ? toISODate(data.repeatEndDate) : undefined,
+            };
 
-        {renderRecurrenceSubBlock()}
+            setFormDraft((prev) => ({
+              ...prev,
+              date: data.startDateKey,
+              endDate: data.endDateKey,
+              startTime,
+              endTime,
+              allDay: data.allDay,
+            }));
+            setFormRecurrenceMode(recurrence === 'none' ? 'once' : 'repeating');
+            setFormRecurrence(recurrence);
+            setFormRecurrenceRule(recurrence === 'none' ? null : rule);
+            if (rule.weekdays.length) setFormRepeatDays(rule.weekdays);
+            if (!data.allDay) {
+              setFormDurationTouched(true);
+              setFormDurationText(String(data.durationMin));
+              setFormPlannedDuration(data.durationMin);
+            }
+          }}
+        />
 
-        <View>
-          <Text style={[styles.formLabel, { color: theme.textMuted }]}>DATE</Text>
-          <TouchableOpacity
-            activeOpacity={0.75}
-            onPress={() => setDatePickerTarget('date')}
-            style={[styles.inputField, { backgroundColor: theme.bgInput, justifyContent: 'center' }]}
-          >
-            <Text style={{ fontSize: 14, fontWeight: '500', color: theme.textPrimary }}>{formDraft.date}</Text>
-          </TouchableOpacity>
-        </View>
-
-        <View style={{ flexDirection: 'row', gap: 12 }}>
-          <View style={{ flex: 1 }}>
-            <Text style={[styles.formLabel, { color: theme.textMuted }]}>STARTS</Text>
-            <TouchableOpacity
-              activeOpacity={0.75}
-              onPress={() => setTimePickerTarget({ field: 'startTime', title: 'Starts' })}
-              style={[styles.inputField, { backgroundColor: theme.bgInput, justifyContent: 'center' }]}
-            >
-              <Text style={{ fontSize: 14, fontWeight: '500', color: theme.textPrimary }}>{formDraft.startTime}</Text>
-            </TouchableOpacity>
-          </View>
-          <View style={{ flex: 1 }}>
-            <Text style={[styles.formLabel, { color: theme.textMuted }]}>ENDS</Text>
-            <TouchableOpacity
-              activeOpacity={0.75}
-              onPress={() => setTimePickerTarget({ field: 'endTime', title: 'Ends' })}
-              style={[styles.inputField, { backgroundColor: theme.bgInput, justifyContent: 'center' }]}
-            >
-              <Text style={{ fontSize: 14, fontWeight: '500', color: theme.textPrimary }}>{formDraft.endTime}</Text>
-            </TouchableOpacity>
-          </View>
-        </View>
 
         <View>
           <Text style={[styles.formLabel, { color: theme.textMuted }]}>DATE RANGE</Text>
@@ -3146,47 +3197,25 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
                 <View style={[styles.formCard, { backgroundColor: theme.bgSurface, borderColor: theme.borderDefault }]}>
                   <Text style={[styles.formLabel, { color: theme.textMuted }]}>WHEN</Text>
 
-                  <View style={{ flexDirection: 'row', gap: 16 }}>
-                    <View style={{ flex: 1 }}>
-                      <Text style={[styles.formLabel, { color: theme.textMuted }]}>DATE</Text>
-                      <TouchableOpacity
-                        activeOpacity={0.75}
-                        onPress={() => setDatePickerTarget('date')}
-                        style={{
-                          alignSelf: 'flex-start',
-                          paddingHorizontal: 16,
-                          paddingVertical: 8,
-                          borderRadius: 999,
-                          backgroundColor: theme.bgSubtle,
-                        }}
-                      >
-                        <Text style={{ fontSize: 14, fontWeight: '600', color: theme.textPrimary }}>
-                          {formatPillDate(formDraft.date)}
-                        </Text>
-                      </TouchableOpacity>
-                    </View>
-
-                    <View style={{ flex: 1 }}>
-                      <Text style={[styles.formLabel, { color: theme.textMuted }]}>TIME</Text>
-                      <TouchableOpacity
-                        activeOpacity={0.75}
-                        onPress={() => setTimePickerTarget({ field: 'startTime', title: 'Exam Time' })}
-                        style={{
-                          alignSelf: 'flex-start',
-                          paddingHorizontal: 16,
-                          paddingVertical: 8,
-                          borderRadius: 999,
-                          borderWidth: 1,
-                          borderColor: theme.outlinedPillBorder,
-                          backgroundColor: theme.bgSurface,
-                        }}
-                      >
-                        <Text style={{ fontSize: 14, fontWeight: '600', color: theme.textPrimary }}>
-                          {formatTime12h(formDraft.startTime || '10:00')}
-                        </Text>
-                      </TouchableOpacity>
-                    </View>
-                  </View>
+                  <GeminiPlannerSchedule
+                    initialDate={parseISODate(formDraft.date)}
+                    initialValues={{
+                      ...scheduleInitialValues,
+                      repeat: 'Not set',
+                      repeatEndType: 'never',
+                    }}
+                    syncKey={`exam:${editingPlanId ?? 'new'}`}
+                    onChange={(data: ScheduleData) => {
+                      const startTime = `${String(Math.floor(data.startMin / 60)).padStart(2, '0')}:${String(data.startMin % 60).padStart(2, '0')}`;
+                      setFormDraft((prev) => ({
+                        ...prev,
+                        date: data.startDateKey,
+                        endDate: data.endDateKey,
+                        startTime,
+                        allDay: data.allDay,
+                      }));
+                    }}
+                  />
 
                   <View>
                     <Text style={[styles.formLabel, { color: theme.textMuted }]}>DURATION</Text>
