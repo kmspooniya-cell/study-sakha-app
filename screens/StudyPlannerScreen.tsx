@@ -12,6 +12,7 @@ import {
   Easing,
   StyleSheet,
   Platform,
+  Keyboard,
   KeyboardAvoidingView,
   useWindowDimensions,
 } from 'react-native';
@@ -1586,6 +1587,17 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
   });
   const [recoveryDraftError, setRecoveryDraftError] = useState('');
   const [recoveryBusy, setRecoveryBusy] = useState(false);
+  const [keyboardVisible, setKeyboardVisible] = useState(false);
+
+  useEffect(() => {
+    if (!sheetMounted || Platform.OS === 'web') return undefined;
+    const show = Keyboard.addListener('keyboardDidShow', () => setKeyboardVisible(true));
+    const hide = Keyboard.addListener('keyboardDidHide', () => setKeyboardVisible(false));
+    return () => {
+      show.remove();
+      hide.remove();
+    };
+  }, [sheetMounted]);
 
   // Toast state & animations
   const [toastMessage, setToastMessage] = useState('');
@@ -1734,6 +1746,7 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
 
   const closeBottomSheet = useCallback(() => {
     setSheetOpen(false);
+    setKeyboardVisible(false);
     Animated.parallel([
       Animated.timing(sheetBackdropOpacity, {
         toValue: 0,
@@ -2820,6 +2833,7 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
           <ScrollView
             style={{ flex: 1 }}
             keyboardShouldPersistTaps="handled"
+            automaticallyAdjustKeyboardInsets
             contentContainerStyle={{ paddingHorizontal: isSm ? 24 : 20, paddingVertical: 16, gap: 16 }}
           >
             <Text style={{ textAlign: 'center', fontSize: isSm ? 24 : 20, fontWeight: '800', color: theme.textPrimary }}>
@@ -4296,7 +4310,7 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
       {/* =================================================================== */}
       <Modal visible={sheetMounted} transparent animationType="none" onRequestClose={closeBottomSheet}>
         <KeyboardAvoidingView
-          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+          behavior={Platform.OS === 'ios' ? 'padding' : Platform.OS === 'android' ? 'height' : undefined}
           style={{ flex: 1, justifyContent: 'flex-end', alignItems: 'center' }}
         >
           <Animated.View
@@ -4312,8 +4326,9 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
             style={[
               styles.bottomSheetPanel,
               {
-                height: Math.min(height * 0.9, height - insets.top - insets.bottom),
+                height: keyboardVisible ? undefined : Math.min(height * 0.9, height - insets.top - insets.bottom),
                 maxHeight: height - insets.top - insets.bottom,
+                flexShrink: 1,
                 paddingBottom: insets.bottom,
                 backgroundColor: theme.bgSurface,
                 borderTopColor: theme.borderDefault,

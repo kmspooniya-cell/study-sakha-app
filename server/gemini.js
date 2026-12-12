@@ -12,6 +12,16 @@ const {
 const GEMINI_REQUEST_TIMEOUT_MS = Math.min(getTimeoutMs(process.env.GEMINI_REQUEST_TIMEOUT_MS, 40_000), 45_000);
 const GEMINI_TIMEOUT_CODE = 'GEMINI_REQUEST_TIMEOUT';
 
+const SAKHA_ACTION_DECLARATIONS = [
+  { name: 'getPlannerTasks', description: 'Read planner tasks for a date.', parameters: { type: 'OBJECT', properties: { date: { type: 'STRING' } } } },
+  { name: 'createPlannerTask', description: 'Create one ordinary planner task. Use YYYY-MM-DD dates.', parameters: { type: 'OBJECT', required: ['label', 'targetDate'], properties: { label: { type: 'STRING' }, targetDate: { type: 'STRING' }, minutes: { type: 'NUMBER' }, category: { type: 'STRING' }, taskType: { type: 'STRING', enum: ['Study', 'Revision', 'PYQ', 'Test', 'Current Affairs'] }, priority: { type: 'STRING', enum: ['High', 'Medium', 'Low'] } } } },
+  { name: 'updatePlannerTask', description: 'Update an existing planner task by ID.', parameters: { type: 'OBJECT', required: ['taskId'], properties: { taskId: { type: 'STRING' }, label: { type: 'STRING' }, targetDate: { type: 'STRING' }, minutes: { type: 'NUMBER' }, category: { type: 'STRING' }, priority: { type: 'STRING', enum: ['High', 'Medium', 'Low'] } } } },
+  { name: 'completeTask', description: 'Mark an existing planner task complete by ID.', parameters: { type: 'OBJECT', required: ['taskId'], properties: { taskId: { type: 'STRING' } } } },
+  { name: 'markTaskPending', description: 'Reopen an existing planner task by ID.', parameters: { type: 'OBJECT', required: ['taskId'], properties: { taskId: { type: 'STRING' } } } },
+  { name: 'deletePlannerTask', description: 'Delete an existing planner task by ID; the app will require confirmation.', parameters: { type: 'OBJECT', required: ['taskId'], properties: { taskId: { type: 'STRING' } } } },
+  ...['getDailyProgress', 'getWeeklyProgress', 'getPerformanceSummary', 'getFocusStatistics', 'openStudyPlanner', 'openStatistics', 'openFocusCentre', 'openLibrary', 'openTests', 'openJournal'].map((name) => ({ name, description: `Use the real app to ${name}.`, parameters: { type: 'OBJECT', properties: {} } })),
+];
+
 function getGeminiClient() {
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) {
@@ -522,7 +532,7 @@ function generateCatalogFallbackResponse(userQuery, examContext) {
   };
 }
 
-async function callModelWithFallback(ai, contents, requestedModel, systemInstruction, userQuery, examContext) {
+async function callModelWithFallback(ai, contents, requestedModel, systemInstruction, userQuery, examContext, actionResult) {
   const allowedModels = GEMINI_MODELS.map((item) => item.id);
   const primaryModel = requestedModel || allowedModels[0];
   if (!allowedModels.includes(primaryModel)) {
@@ -540,6 +550,7 @@ async function callModelWithFallback(ai, contents, requestedModel, systemInstruc
           contents,
           config: {
             systemInstruction,
+            ...(actionResult ? {} : { tools: [{ functionDeclarations: SAKHA_ACTION_DECLARATIONS }] }),
             abortSignal,
           },
         }),
@@ -547,10 +558,26 @@ async function callModelWithFallback(ai, contents, requestedModel, systemInstruc
         GEMINI_TIMEOUT_CODE,
       );
 
-      if (response && response.text) {
-        console.log(`[Sakha AI] Model ${model} responded successfully.`);
+      const functionCalls = Array.isArray(response?.functionCalls) ? response.functionCalls : [];
+      const text = typeof response?.text === 'string' ? response.text : '';
+      if (response && (text || functionCalls.length)) {
+        console.log('[Sakha AI] Gemini response normalized', {
+          model,
+          candidateCount: Array.isArray(response.candidates) ? response.candidates.length : undefined,
+          finishReasons: Array.isArray(response.candidates)
+            ? response.candidates.map((candidate) => candidate?.finishReason).filter(Boolean)
+            : [],
+          partKinds: Array.isArray(response.candidates)
+            ? response.candidates.flatMap((candidate) => Array.isArray(candidate?.content?.parts)
+              ? candidate.content.parts.map((part) => part?.functionCall ? 'functionCall' : part?.text ? 'text' : 'other')
+              : [])
+            : [],
+          textLength: text.length,
+          functionCallCount: functionCalls.length,
+        });
         return {
-          text: response.text,
+          text,
+          functionCalls,
           modelUsed: model,
           fallbackUsed: model !== primaryModel,
         };
@@ -585,7 +612,7 @@ async function callModelWithFallback(ai, contents, requestedModel, systemInstruc
   throw lastError || new Error('Failed to generate response from Gemini API.');
 }
 
-function buildGeminiContents(history, message) {
+function buildGeminiContents(history, message, actionResult, attachments = []) {
   const contents = [];
   if (Array.isArray(history) && history.length > 0) {
     const recentHistory = history.slice(-12);
@@ -606,11 +633,17 @@ function buildGeminiContents(history, message) {
   const userText = (message || '').trim();
   if (contents.length > 0 && contents[contents.length - 1].role === 'user') {
     contents[contents.length - 1].parts[0].text += `\n${userText}`;
+    contents[contents.length - 1].parts.push(...attachments.map((item) => ({ inlineData: { mimeType: item.mimeType, data: item.data } })));
   } else {
     contents.push({
       role: 'user',
-      parts: [{ text: userText }],
+      parts: [{ text: userText }, ...attachments.map((item) => ({ inlineData: { mimeType: item.mimeType, data: item.data } }))],
     });
+  }
+
+  if (actionResult && typeof actionResult === 'object') {
+    contents.push({ role: 'model', parts: [{ functionCall: { name: actionResult.name, args: actionResult.args || {} } }] });
+    contents.push({ role: 'user', parts: [{ functionResponse: { name: actionResult.name, response: actionResult } }] });
   }
 
   return contents;
@@ -713,7 +746,7 @@ async function handleChat(req, res) {
   let message = '';
   try {
     const body = req.body || {};
-    const { history = [], model, examContext } = body;
+    const { history = [], model, examContext, actionResult, attachments = [] } = body;
     if (!req.authenticatedUser?.id) {
       return res.status(401).json({ error: 'Sign in to use Sakha AI.' });
     }
@@ -746,10 +779,29 @@ async function handleChat(req, res) {
       });
     }
 
-    const systemInstruction = buildSystemInstruction(safeExamContext, message);
-    const contents = buildGeminiContents(history, message);
+    const systemInstruction = `${buildSystemInstruction(safeExamContext, message)}\n\nWhen a real app action result is supplied, report only that result. Never claim a mutation succeeded unless the result status is success. If confirmation is required, explain the preview and ask the user to confirm.`;
+    const contents = buildGeminiContents(history, message, actionResult, attachments);
 
-    const rawResult = await callModelWithFallback(ai, contents, model, systemInstruction, message, safeExamContext);
+    const rawResult = await callModelWithFallback(ai, contents, model, systemInstruction, message, safeExamContext, actionResult);
+
+    console.log('[Sakha AI] Backend response payload prepared', {
+      modelUsed: rawResult.modelUsed,
+      textLength: typeof rawResult.text === 'string' ? rawResult.text.length : 0,
+      functionCallCount: Array.isArray(rawResult.functionCalls) ? rawResult.functionCalls.length : 0,
+      hasActionResult: Boolean(actionResult),
+      attachmentCount: Array.isArray(attachments) ? attachments.length : 0,
+    });
+
+    if (!actionResult && rawResult.functionCalls?.length) {
+      const call = rawResult.functionCalls[0];
+      return res.json({
+        text: '',
+        toolCall: { name: call.name, args: call.args || {} },
+        modelUsed: rawResult.modelUsed,
+        fallbackUsed: Boolean(rawResult.fallbackUsed),
+        timestamp: Date.now(),
+      });
+    }
 
     // Parse action, chips, and sources from response text
     const parsed = parseActionAndChips(rawResult.text);

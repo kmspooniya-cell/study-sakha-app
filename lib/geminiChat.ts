@@ -4,6 +4,7 @@ import { ChatMsg, ExamId, SourceRef } from './types';
 import GEMINI_MODELS from './geminiModels.json';
 import { supabase, supabaseConfigured } from './supabase';
 import { validateApiBaseUrl } from './apiConfig';
+import type { SakhaActionCall, SakhaActionResult } from './ai/actionRegistry';
 export { validateApiBaseUrl } from './apiConfig';
 
 export const GEMINI_MODEL_OPTIONS = GEMINI_MODELS;
@@ -56,7 +57,45 @@ export type GeminiChatResponse = {
   provider?: string;
   fallbackUsed?: boolean;
   timestamp?: number;
+  toolCall?: SakhaActionCall;
 };
+
+export type GeminiAttachment = { mimeType: string; data: string; name?: string };
+
+const DEFAULT_CODESPACES_API_PORT = '3000';
+
+function getCodespacesApiBaseUrl(): string | null {
+  if (typeof window === 'undefined' || !window.location) return null;
+  const hostname = window.location.hostname;
+  const forwardedHost = hostname.match(/^(.*)-(\d+)(\.[^.]+\.github\.dev)$/i);
+  if (!forwardedHost) return null;
+  const apiPort = process.env.EXPO_PUBLIC_CODESPACES_API_PORT?.trim() || DEFAULT_CODESPACES_API_PORT;
+  if (!/^\d{2,5}$/.test(apiPort)) return null;
+  return `https://${forwardedHost[1]}-${apiPort}${forwardedHost[3]}`;
+}
+
+function isSuccessfulGeminiPayload(value: unknown): value is {
+  text?: unknown;
+  toolCall?: SakhaActionCall;
+  action?: unknown;
+  actions?: unknown;
+  sources?: unknown;
+  chips?: unknown;
+  modelUsed?: unknown;
+  provider?: unknown;
+  fallbackUsed?: unknown;
+  timestamp?: unknown;
+} {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const payload = value as Record<string, unknown>;
+  if (typeof payload.error === 'string') return false;
+  return typeof payload.text === 'string' || (
+    payload.toolCall !== undefined &&
+    typeof payload.toolCall === 'object' &&
+    payload.toolCall !== null &&
+    typeof (payload.toolCall as Record<string, unknown>).name === 'string'
+  );
+}
 
 export type ApiHealthStatus = {
   status: string;
@@ -86,7 +125,8 @@ const SESSION_LOOKUP_TIMEOUT_MS = 10_000;
 /**
  * Resolves the backend base URL for API requests.
  * Uses EXPO_PUBLIC_API_BASE_URL in mobile and production builds.
- * On web in preview environments, falls back to the current origin (relative path).
+ * On web in Codespaces, derives the API forwarded hostname from the current
+ * forwarded frontend hostname. Deployed web falls back to same-origin /api.
  * On native platforms (Android / iOS), throws a clear configuration error if missing.
  */
 export function getApiBaseUrl(): string {
@@ -96,8 +136,12 @@ export function getApiBaseUrl(): string {
     return validateApiBaseUrl(configuredUrl);
   }
 
-  // In web browser / AI Studio preview environments, always use relative path ('/api/...')
+  // Codespaces exposes each forwarded port as the same hostname with a port
+  // segment, e.g. <codespace>-8081.app.github.dev. Browser localhost points
+  // to the user's machine, so derive the Express forwarded origin instead.
   if (Platform.OS === 'web' || typeof window !== 'undefined') {
+    const codespacesUrl = getCodespacesApiBaseUrl();
+    if (codespacesUrl) return codespacesUrl;
     return '';
   }
 
@@ -151,12 +195,18 @@ export async function checkApiHealth(): Promise<ApiHealthStatus> {
     throw new Error(`Health check request failed with status ${res.status}`);
   }
 
-  const data = await res.json();
+  const contentType = res.headers.get('content-type') || '';
+  const finalUrl = res.url || endpoint;
+  const raw = await res.text();
+  if (!contentType.toLowerCase().includes('application/json')) {
+    throw new Error(`Sakha AI health endpoint returned ${contentType || 'an unknown content type'} from ${finalUrl}, not JSON.`);
+  }
+  const data = JSON.parse(raw) as Record<string, unknown>;
   return {
-    status: data.status || 'ok',
-    service: data.service,
+    status: typeof data.status === 'string' ? data.status : 'ok',
+    service: typeof data.service === 'string' ? data.service : undefined,
     hasGeminiKey: Boolean(data.hasGeminiKey),
-    timestamp: data.timestamp || Date.now(),
+    timestamp: typeof data.timestamp === 'number' ? data.timestamp : Date.now(),
   };
 }
 
@@ -166,8 +216,10 @@ export async function askGemini(params: {
   model?: GeminiModelId;
   signal?: AbortSignal;
   examContext?: ExamContext;
+  actionResult?: SakhaActionResult & { name: string; args: Record<string, unknown> };
+  attachments?: GeminiAttachment[];
 }): Promise<GeminiChatResponse> {
-  const { message, history, model, signal, examContext } = params;
+  const { message, history, model, signal, examContext, actionResult, attachments } = params;
   if (!supabaseConfigured) throw new Error('Sign in is required to use Sakha AI.');
   let sessionTimer: ReturnType<typeof setTimeout> | undefined;
   let sessionResult: Awaited<ReturnType<typeof supabase.auth.getSession>>;
@@ -188,6 +240,14 @@ export async function askGemini(params: {
   // Resolve base URL (handles native Android/iOS and web)
   const baseUrl = getApiBaseUrl();
   const endpoint = `${baseUrl}/api/chat`;
+
+  if (__DEV__) {
+    console.debug('[Sakha AI] API request target', {
+      frontendOrigin: typeof window !== 'undefined' && window.location ? window.location.origin : undefined,
+      configuredApiBase: process.env.EXPO_PUBLIC_API_BASE_URL?.trim() || '(derived/current origin)',
+      finalRequestUrl: endpoint,
+    });
+  }
 
   // Format history for server endpoint
   const formattedHistory = history
@@ -211,6 +271,8 @@ export async function askGemini(params: {
       history: formattedHistory,
       model,
       examContext,
+      actionResult,
+      attachments,
     }),
   };
   let res: Response | null = null;
@@ -227,26 +289,66 @@ export async function askGemini(params: {
   }
   if (!res) throw lastError instanceof Error ? lastError : new Error('The Study Sakha API could not be reached.');
 
-  const data = await res.json().catch(() => null);
+  const rawResponse = typeof res.text === 'function'
+    ? await res.text()
+    : JSON.stringify(await res.json().catch(() => null));
+  const contentType = res.headers?.get('content-type') ?? '';
+  if (__DEV__) {
+    console.debug('[Sakha AI] API response diagnostics', {
+      frontendOrigin: typeof window !== 'undefined' && window.location ? window.location.origin : undefined,
+      configuredApiBase: process.env.EXPO_PUBLIC_API_BASE_URL?.trim() || '(derived/current origin)',
+      finalRequestUrl: res.url || endpoint,
+      status: res.status,
+      contentType,
+    });
+  }
+  let data: unknown = null;
+  try {
+    data = rawResponse ? JSON.parse(rawResponse) : null;
+  } catch {
+    if (__DEV__) console.warn('[Sakha AI] Invalid JSON response', { status: res.status, contentType, bodyLength: rawResponse.length });
+  }
 
-  if (!res.ok || !data || data.error) {
-    const errorText = data?.error || `Server responded with status ${res.status}`;
+  if (!res.ok) {
+    const payload = data as { error?: unknown; needsKey?: unknown } | null;
+    const errorText = typeof payload?.error === 'string'
+      ? payload.error
+      : `Sakha AI request failed (HTTP ${res.status}).`;
     const err = new Error(errorText) as Error & { needsKey?: boolean; status?: number; category?: GeminiErrorCategory };
-    err.needsKey = data?.needsKey;
+    err.needsKey = payload?.needsKey === true;
     err.status = res.status;
     err.category = classifyGeminiError(err);
     throw err;
   }
 
+  if (!isSuccessfulGeminiPayload(data)) {
+    const payload = data as { error?: unknown } | null;
+    const errorText = typeof payload?.error === 'string'
+      ? payload.error
+      : contentType.toLowerCase().includes('text/html')
+        ? 'The Sakha AI API returned a web page instead of JSON. Check the configured backend URL and deployment.'
+      : 'Sakha AI returned an incomplete response. Please retry.';
+    const err = new Error(errorText) as Error & { status?: number; category?: GeminiErrorCategory };
+    err.status = res.status;
+    err.category = 'server';
+    if (__DEV__) console.warn('[Sakha AI] Malformed successful response', { status: res.status, bodyLength: rawResponse.length });
+    throw err;
+  }
+
+  if (__DEV__) console.debug('[Sakha AI] Response received', { status: res.status, toolCall: Boolean(data.toolCall), hasText: typeof data.text === 'string' && data.text.length > 0 });
+
+  const responseData = data as Record<string, unknown>;
+
   return {
-    text: data.text,
-    action: data.action || null,
-    actions: Array.isArray(data.actions) ? data.actions : data.action ? [data.action] : [],
-    sources: Array.isArray(data.sources) ? data.sources : [],
-    chips: data.chips || [],
-    modelUsed: data.modelUsed,
-    provider: data.provider,
-    fallbackUsed: data.fallbackUsed,
-    timestamp: data.timestamp || Date.now(),
+    text: typeof responseData.text === 'string' ? responseData.text : '',
+    action: (responseData.action as GeminiChatResponse['action']) || null,
+    actions: (Array.isArray(responseData.actions) ? responseData.actions : responseData.action ? [responseData.action] : []) as GeminiChatResponse['actions'],
+    sources: (Array.isArray(responseData.sources) ? responseData.sources : []) as SourceRef[],
+    chips: (Array.isArray(responseData.chips) ? responseData.chips : []) as string[],
+    modelUsed: typeof responseData.modelUsed === 'string' ? responseData.modelUsed : undefined,
+    provider: typeof responseData.provider === 'string' ? responseData.provider : undefined,
+    fallbackUsed: typeof responseData.fallbackUsed === 'boolean' ? responseData.fallbackUsed : undefined,
+    toolCall: responseData.toolCall as SakhaActionCall | undefined,
+    timestamp: typeof responseData.timestamp === 'number' ? responseData.timestamp : Date.now(),
   };
 }

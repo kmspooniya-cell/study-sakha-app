@@ -53,4 +53,39 @@ describe('Sakha AI chat request retry budget', () => {
       else process.env.EXPO_PUBLIC_API_BASE_URL = priorUrl;
     }
   });
+
+  it('accepts a 200 function-call payload even when text is empty', async () => {
+    const priorUrl = process.env.EXPO_PUBLIC_API_BASE_URL;
+    process.env.EXPO_PUBLIC_API_BASE_URL = 'https://api.example.test';
+    const responsePayload = {
+      text: '',
+      toolCall: { name: 'openStudyPlanner', args: {} },
+    };
+    const success = { ok: true, status: 200, json: async () => responsePayload } as Response;
+    const fetchMock = jest.spyOn(global, 'fetch').mockResolvedValueOnce(success);
+    try {
+      const response = await askGemini({ message: 'Planner kholo', history: [] });
+      expect(response.text).toBe('');
+      expect(response.toolCall?.name).toBe('openStudyPlanner');
+    } finally {
+      fetchMock.mockRestore();
+      if (priorUrl === undefined) delete process.env.EXPO_PUBLIC_API_BASE_URL;
+      else process.env.EXPO_PUBLIC_API_BASE_URL = priorUrl;
+    }
+  });
+
+  it('reports an incomplete payload separately from an HTTP error', async () => {
+    const priorUrl = process.env.EXPO_PUBLIC_API_BASE_URL;
+    process.env.EXPO_PUBLIC_API_BASE_URL = 'https://api.example.test';
+    const success = { ok: true, status: 200, json: async () => ({}) } as Response;
+    const fetchMock = jest.spyOn(global, 'fetch').mockResolvedValueOnce(success);
+    try {
+      await expect(askGemini({ message: 'Build a study plan', history: [] }))
+        .rejects.toThrow('incomplete response');
+    } finally {
+      fetchMock.mockRestore();
+      if (priorUrl === undefined) delete process.env.EXPO_PUBLIC_API_BASE_URL;
+      else process.env.EXPO_PUBLIC_API_BASE_URL = priorUrl;
+    }
+  });
 });

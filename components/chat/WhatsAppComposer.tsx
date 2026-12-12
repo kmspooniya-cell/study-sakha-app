@@ -10,7 +10,7 @@ import {
   type ViewStyle,
   View,
 } from 'react-native';
-import { Camera, Mic, Paperclip, Send, Smile } from 'lucide-react-native';
+import { Camera, Mic, Paperclip, Plus, Send, Smile } from 'lucide-react-native';
 import { useTheme } from '../../lib/theme';
 
 const MIN_INPUT_HEIGHT = 48;
@@ -26,6 +26,7 @@ export interface WhatsAppComposerProps {
   onEmojiPress?: () => void;
   emojiActive?: boolean;
   attachmentActive?: boolean;
+  attachmentIcon?: 'plus' | 'paperclip';
   submitOnEnter?: boolean;
   onInputHeightChange?: (height: number) => void;
   placeholder?: string;
@@ -51,6 +52,7 @@ export const WhatsAppComposer = React.memo(function WhatsAppComposer({
   onEmojiPress,
   emojiActive = false,
   attachmentActive = false,
+  attachmentIcon = 'paperclip',
   submitOnEnter = false,
   onInputHeightChange,
   placeholder = 'Message',
@@ -135,6 +137,18 @@ export const WhatsAppComposer = React.memo(function WhatsAppComposer({
           </Pressable>
         )}
 
+        {onAttachPress && (
+          <Pressable
+            onPress={onAttachPress}
+            disabled={disabled}
+            accessibilityRole="button"
+            accessibilityLabel="Add attachment"
+            style={styles.iconButton}
+          >
+            {attachmentIcon === 'plus' ? <Plus size={22} color={attachmentActive ? colors.blue : colors.textSecondary} /> : <Paperclip size={21} color={attachmentActive ? colors.blue : colors.textSecondary} />}
+          </Pressable>
+        )}
+
         <TextInput
           value={value}
           onChangeText={onTextChange}
@@ -164,18 +178,6 @@ export const WhatsAppComposer = React.memo(function WhatsAppComposer({
             },
           ]}
         />
-
-        {onAttachPress && (
-          <Pressable
-            onPress={onAttachPress}
-            disabled={disabled}
-            accessibilityRole="button"
-            accessibilityLabel="Attach file"
-            style={styles.iconButton}
-          >
-            <Paperclip size={21} color={attachmentActive ? colors.blue : colors.textSecondary} />
-          </Pressable>
-        )}
 
         {onCameraPress && (
           <Animated.View

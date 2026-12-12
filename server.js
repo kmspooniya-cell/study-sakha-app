@@ -63,13 +63,17 @@ app.use((req, res, next) => {
   next();
 });
 
-app.use(express.json({ limit: '128kb' }));
+// Image attachments are sent as base64 JSON. Keep the body bounded while
+// allowing the existing single-image composer flow to reach Gemini.
+app.use(express.json({ limit: '10mb' }));
 
 // Health check endpoint
 app.get('/api/health', (req, res) => {
   res.json({
     status: 'ok',
     service: 'Study Sakha Backend API',
+    backendIdentity: 'study-sakha-express',
+    port: String(PORT),
     hasGeminiKey: !!process.env.GEMINI_API_KEY,
     timestamp: Date.now(),
   });
@@ -158,7 +162,7 @@ function validateChatRequest(req, res, next) {
   if (!body || typeof body !== 'object' || Array.isArray(body)) {
     return res.status(400).json({ error: 'Invalid chat request.' });
   }
-  if (Buffer.byteLength(JSON.stringify(body), 'utf8') > 96 * 1024) {
+  if (Buffer.byteLength(JSON.stringify(body), 'utf8') > 10 * 1024 * 1024) {
     return res.status(413).json({ error: 'Chat request is too large.' });
   }
   if (typeof body.message !== 'string' || !body.message.trim() || body.message.length > 4000) {
@@ -178,6 +182,22 @@ function validateChatRequest(req, res, next) {
   }
   if (body.model !== undefined && !chatModelIds.has(body.model)) {
     return res.status(400).json({ error: 'The selected Gemini model is not supported.' });
+  }
+  if (body.actionResult !== undefined) {
+    const result = body.actionResult;
+    if (!result || typeof result !== 'object' || Array.isArray(result) ||
+      typeof result.name !== 'string' || result.name.length > 80 ||
+      !['success', 'failure', 'confirmation_required'].includes(result.status) ||
+      !result.args || typeof result.args !== 'object' || Array.isArray(result.args) ||
+      JSON.stringify(result).length > 16 * 1024) {
+      return res.status(400).json({ error: 'Invalid Sakha action result.' });
+    }
+  }
+  if (body.attachments !== undefined && (!Array.isArray(body.attachments) || body.attachments.length > 3 || body.attachments.some((item) =>
+    !item || typeof item !== 'object' || typeof item.mimeType !== 'string' || !/^image\/(jpeg|png|webp|heic)$/i.test(item.mimeType) ||
+    typeof item.data !== 'string' || item.data.length > 8_000_000
+  ))) {
+    return res.status(400).json({ error: 'Attachments must be up to 3 supported images.' });
   }
   return next();
 }

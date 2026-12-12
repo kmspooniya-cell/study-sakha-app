@@ -7,6 +7,8 @@ import {
   Pressable,
   Text,
   View,
+  type NativeScrollEvent,
+  type NativeSyntheticEvent,
 } from 'react-native';
 import {
   AlertCircle,
@@ -478,6 +480,8 @@ export interface GroupMessageListProps {
   onSaveAttachment: (msg: ChatMessageItem) => void;
   onDownloadAttachment: (msg: ChatMessageItem) => void;
   onRetryFailedMessage?: (msg: ChatMessageItem) => void;
+  onScroll?: (event: NativeSyntheticEvent<NativeScrollEvent>) => void;
+  onContentSizeChange?: (width: number, height: number) => void;
 }
 
 export const GroupMessageList = React.memo(function GroupMessageList({
@@ -500,6 +504,8 @@ export const GroupMessageList = React.memo(function GroupMessageList({
   onSaveAttachment,
   onDownloadAttachment,
   onRetryFailedMessage,
+  onScroll,
+  onContentSizeChange,
 }: GroupMessageListProps) {
   const { colors, f } = useTheme();
 
@@ -688,6 +694,9 @@ export const GroupMessageList = React.memo(function GroupMessageList({
         renderItem={renderItem}
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="interactive"
+        onScroll={onScroll}
+        scrollEventThrottle={16}
+        onContentSizeChange={onContentSizeChange}
         initialNumToRender={20}
         maxToRenderPerBatch={15}
         windowSize={9}

@@ -1539,6 +1539,12 @@ export default function StudySakhaGroupsRN() {
   const [messagesByChannel, setMessagesByChannel] = useState<Record<string, ChatMessageItem[]>>({});
   const [chatInput, setChatInput] = useState('');
   const chatListRef = useRef<FlatList<ChatMessageItem> | null>(null);
+  const chatNearBottomRef = useRef(true);
+  const chatInitialPositionKeyRef = useRef<string | null>(null);
+  const chatLatestMessageIdRef = useRef<string | null>(null);
+  const chatForceLatestScrollRef = useRef(false);
+  const chatScrollMetricsRef = useRef({ offsetY: 0, contentHeight: 0 });
+  const chatOlderRestoreRef = useRef<{ offsetY: number; contentHeight: number } | null>(null);
   const chatLoadRequestRef = useRef(0);
   const [chatLoadingByChannel, setChatLoadingByChannel] = useState<Record<string, boolean>>({});
   const [chatErrorByChannel, setChatErrorByChannel] = useState<Record<string, string | null>>({});
@@ -2101,11 +2107,48 @@ export default function StudySakhaGroupsRN() {
     };
   }, [activeChannel, chatRetryNonce, mapRowToMessage, mergeMessages, roomUser?.id, selectedGroupId]);
 
+  const handleChatScroll = useCallback((event: any) => {
+    const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent;
+    const distanceFromBottom = contentSize.height - (contentOffset.y + layoutMeasurement.height);
+    chatNearBottomRef.current = distanceFromBottom <= 80;
+    chatScrollMetricsRef.current = { offsetY: contentOffset.y, contentHeight: contentSize.height };
+  }, []);
+
+  const handleChatContentSizeChange = useCallback((_width: number, contentHeight: number) => {
+    const restore = chatOlderRestoreRef.current;
+    if (restore && contentHeight > restore.contentHeight) {
+      chatOlderRestoreRef.current = null;
+      requestAnimationFrame(() => {
+        chatListRef.current?.scrollToOffset({
+          offset: restore.offsetY + contentHeight - restore.contentHeight,
+          animated: false,
+        });
+      });
+    }
+    chatScrollMetricsRef.current.contentHeight = contentHeight;
+  }, []);
+
   useEffect(() => {
     const messages = messagesByChannel[activeChannel] ?? [];
-    if (!messages.length || chatLoadingOlder) return;
-    requestAnimationFrame(() => chatListRef.current?.scrollToEnd({ animated: true }));
-  }, [activeChannel, chatLoadingOlder, messagesByChannel]);
+    if (!messages.length || chatLoadingByChannel[activeChannel] || chatLoadingOlder) return;
+    const positionKey = `${selectedGroupId}:${activeChannel}`;
+    const latestMessageId = messages[messages.length - 1]?.id ?? null;
+    const isInitialPosition = chatInitialPositionKeyRef.current !== positionKey;
+    const latestChanged = latestMessageId !== chatLatestMessageIdRef.current;
+    chatLatestMessageIdRef.current = latestMessageId;
+    if (!isInitialPosition && !latestChanged && !chatForceLatestScrollRef.current) return;
+    if (!isInitialPosition && !chatNearBottomRef.current && !chatForceLatestScrollRef.current) return;
+    chatForceLatestScrollRef.current = false;
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => chatListRef.current?.scrollToEnd({ animated: !isInitialPosition }));
+    });
+    chatInitialPositionKeyRef.current = positionKey;
+  }, [activeChannel, chatLoadingByChannel, chatLoadingOlder, messagesByChannel, selectedGroupId]);
+
+  useEffect(() => {
+    if (!keyboardVisible || !chatNearBottomRef.current) return;
+    requestAnimationFrame(() => chatListRef.current?.scrollToEnd({ animated: false }));
+  }, [keyboardVisible]);
 
   useEffect(() => {
     if (!roomUser?.id) return;
@@ -2955,6 +2998,7 @@ export default function StudySakhaGroupsRN() {
     const current = messagesByChannel[activeChannel] ?? [];
     const oldestCreatedAt = current[0]?.createdAt;
     if (!oldestCreatedAt) return;
+    chatOlderRestoreRef.current = { ...chatScrollMetricsRef.current };
     setChatLoadingOlder(true);
     try {
       const older = await getStudyGroupMessages(selectedGroupId, activeChannel, 50, oldestCreatedAt);
@@ -2997,6 +3041,8 @@ export default function StudySakhaGroupsRN() {
       }
       return;
     }
+
+    chatForceLatestScrollRef.current = true;
 
     const senderName = roomUser?.name || 'Aspirant';
     const senderInitials = initialsForName(senderName);
@@ -4122,6 +4168,8 @@ export default function StudySakhaGroupsRN() {
           firstUnreadId={firstUnreadIdByChannel[activeChannel] ?? null}
           onRetryLoad={() => setChatRetryNonce((n) => n + 1)}
           onLoadOlder={() => { void handleLoadOlderMessages(); }}
+          onScroll={handleChatScroll}
+          onContentSizeChange={handleChatContentSizeChange}
           onLongPressMessage={setActionSheetMessage}
           onVotePoll={(msgId, optionId) => handlePollVote(activeChannel, msgId, optionId)}
           onToggleReaction={(msgId, reactionIdx) => toggleMessageReaction(activeChannel, msgId, reactionIdx)}

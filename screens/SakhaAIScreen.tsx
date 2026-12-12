@@ -1,26 +1,45 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
+import * as ImagePicker from 'expo-image-picker';
 import { CommonActions, useNavigation, useRoute } from '@react-navigation/native';
 import type { AppNavigation, AppRoute } from '../lib/navigation';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Animated,
+  Alert,
   Keyboard,
   KeyboardAvoidingView,
+  Modal,
   Platform,
   Pressable,
   ScrollView,
   View,
+  Image,
+  useWindowDimensions,
 } from 'react-native';
-import { LogoMark } from '../components/Logo';
+import { Logo, LogoMark } from '../components/Logo';
 import { Shell, useLayout } from '../components/Shell';
-import { Avatar, ConfirmDialog, InlineBanner, Txt } from '../components/ui';
+import { Avatar, InlineBanner, Txt } from '../components/ui';
 import { WhatsAppComposer } from '../components/chat/WhatsAppComposer';
-import { askGemini, GEMINI_MODEL_OPTIONS } from '../lib/geminiChat';
+import { askGemini, GEMINI_MODEL_OPTIONS, type GeminiAttachment } from '../lib/geminiChat';
+import { executeSakhaAction, type SakhaActionResult } from '../lib/ai/actionRegistry';
+import { conversationTitle, createConversation, loadConversations, removeConversation, saveConversations, type SakhaConversation } from '../lib/chatConversations';
 import { useStore } from '../lib/store';
 import { fonts, radii, useTheme } from '../lib/theme';
 import { ChatMsg } from '../lib/types';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { SSDSButton, SSDSSurface, SSDSText, useSSDSTheme } from '../lib/ssds';
+
+function relativeTime(at: number): string {
+  const seconds = Math.max(0, Math.floor((Date.now() - at) / 1000));
+  if (seconds < 60) return 'Just now';
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return `${minutes}m ago`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours}h ago`;
+  const days = Math.floor(hours / 24);
+  return days < 7 ? `${days}d ago` : new Date(at).toLocaleDateString([], { month: 'short', day: 'numeric' });
+}
 
 export default function SakhaAIScreen() {
   const { colors } = useTheme();
@@ -30,6 +49,7 @@ export default function SakhaAIScreen() {
   const route = useRoute<AppRoute<'SakhaAI'>>();
   const { state, streak, todayMinutes, dispatch } = useStore();
   const { isMobile } = useLayout();
+  const { width: windowWidth } = useWindowDimensions();
 
   const [input, setInput] = useState('');
   const [keyboardOpen, setKeyboardOpen] = useState(false);
@@ -38,7 +58,15 @@ export default function SakhaAIScreen() {
   const selectedModel = GEMINI_MODEL_OPTIONS[0].id;
   const [, setErrorMessage] = useState<string | null>(null);
   const [needsKey, setNeedsKey] = useState<boolean>(false);
-  const [clearDialogOpen, setClearDialogOpen] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [conversations, setConversations] = useState<SakhaConversation[]>([]);
+  const [activeConversationId, setActiveConversationId] = useState<string | null>(null);
+  const [pendingImage, setPendingImage] = useState<(GeminiAttachment & { uri: string }) | null>(null);
+  const [attachmentMenuOpen, setAttachmentMenuOpen] = useState(false);
+  const conversationsReady = useRef(false);
+  const suppressConversationPersist = useRef(false);
+  const [drawerTranslateX] = useState(() => new Animated.Value(-320));
+  const sendRef = useRef<((text: string, isRetry?: boolean, originalMsgId?: string, actionResult?: SakhaActionResult & { name: string; args: Record<string, unknown> }, attachments?: (GeminiAttachment & { uri: string })[]) => Promise<void>) | null>(null);
 
   const containerRef = useRef<View>(null);
   const scrollRef = useRef<ScrollView>(null);
@@ -48,9 +76,105 @@ export default function SakhaAIScreen() {
   const requestInFlight = useRef(false);
   const mounted = useRef(true);
 
+  const userId = state.user?.id ?? null;
+  const drawerWidth = Math.min(isMobile ? windowWidth * 0.82 : 420, windowWidth - 36);
+
+  const openHistory = useCallback(() => {
+    drawerTranslateX.setValue(-drawerWidth);
+    setHistoryOpen(true);
+    Animated.spring(drawerTranslateX, { toValue: 0, useNativeDriver: true, damping: 22, stiffness: 240, mass: 0.8 }).start();
+  }, [drawerTranslateX, drawerWidth]);
+
+  const closeHistory = useCallback(() => {
+    Animated.timing(drawerTranslateX, { toValue: -drawerWidth, duration: 190, useNativeDriver: true }).start(({ finished }) => {
+      if (finished) setHistoryOpen(false);
+    });
+  }, [drawerTranslateX, drawerWidth]);
+
   const dispatchChat = useCallback((msg: ChatMsg) => {
     dispatch({ type: state.settings.aiSaveChatHistory ? 'chat' : 'chatEphemeral', msg });
   }, [dispatch, state.settings.aiSaveChatHistory]);
+
+  const readImage = useCallback(async (asset: ImagePicker.ImagePickerAsset) => {
+    const response = await fetch(asset.uri);
+    const blob = await response.blob();
+    const data = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onloadend = () => resolve(String(reader.result).split(',')[1] ?? '');
+      reader.onerror = () => reject(new Error('Unable to read the selected image.'));
+      reader.readAsDataURL(blob);
+    });
+    if (!data) throw new Error('Unable to prepare the selected image.');
+    return { uri: asset.uri, data, mimeType: asset.mimeType ?? 'image/jpeg', name: asset.fileName ?? 'study-image' };
+  }, []);
+
+  const pickImage = useCallback(async (camera: boolean) => {
+    setAttachmentMenuOpen(false);
+    try {
+      if (camera) {
+        const permission = await ImagePicker.requestCameraPermissionsAsync();
+        if (!permission.granted) {
+          Alert.alert('Camera permission needed', 'Allow camera access to photograph a page for Sakha to analyse.');
+          return;
+        }
+      } else {
+        const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
+        if (!permission.granted) {
+          Alert.alert('Photo permission needed', 'Allow photo access to attach study material.');
+          return;
+        }
+      }
+      const result = camera
+        ? await ImagePicker.launchCameraAsync({ mediaTypes: ['images'], quality: 0.82 })
+        : await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], quality: 0.82 });
+      if (!result.canceled && result.assets[0]) setPendingImage(await readImage(result.assets[0]));
+    } catch (error) {
+      Alert.alert('Image unavailable', error instanceof Error ? error.message : 'The image could not be attached.');
+    }
+  }, [readImage]);
+
+  useEffect(() => {
+    if (!state.hydrated || !userId || conversationsReady.current) return;
+    let active = true;
+    void (async () => {
+      const loaded = await loadConversations(userId);
+      if (!active) return;
+      if (loaded.length > 0) {
+        const selected = loaded[0];
+        setConversations(loaded);
+        setActiveConversationId(selected.id);
+        suppressConversationPersist.current = true;
+        dispatch({ type: 'clearChat' });
+        selected.messages.forEach((message) => dispatchChat(message));
+      } else {
+        const created = createConversation(state.chat);
+        const next = state.chat.length ? [created] : [];
+        setConversations(next);
+        setActiveConversationId(created.id);
+        if (next.length) await saveConversations(userId, next);
+      }
+      conversationsReady.current = true;
+    })();
+    return () => { active = false; };
+  }, [dispatch, dispatchChat, state.chat, state.hydrated, userId]);
+
+  useEffect(() => {
+    if (!conversationsReady.current || !activeConversationId || !state.settings.aiSaveChatHistory) return;
+    if (suppressConversationPersist.current) {
+      suppressConversationPersist.current = false;
+      return;
+    }
+    setConversations((current) => {
+      const existing = current.find((item) => item.id === activeConversationId);
+      const now = Date.now();
+      const nextItem = existing
+        ? { ...existing, title: conversationTitle(state.chat), lastActivityAt: state.chat.length ? now : existing.lastActivityAt, messages: state.chat }
+        : { ...createConversation(state.chat, now), id: activeConversationId };
+      const next = [nextItem, ...current.filter((item) => item.id !== activeConversationId)].sort((a, b) => b.lastActivityAt - a.lastActivityAt);
+      void saveConversations(userId, next);
+      return next;
+    });
+  }, [activeConversationId, state.chat, state.settings.aiSaveChatHistory, userId]);
 
   const hasCustomName = Boolean(state.user?.name && state.user.name !== 'Guest User' && state.user.name !== 'Aspirant');
 
@@ -137,7 +261,7 @@ export default function SakhaAIScreen() {
   ]);
 
   const send = useCallback(
-    async (text: string, isRetry = false, originalMsgId?: string) => {
+    async (text: string, isRetry = false, originalMsgId?: string, actionResult?: SakhaActionResult & { name: string; args: Record<string, unknown> }, attachments: (GeminiAttachment & { uri: string })[] = []) => {
       const clean = text.trim();
       if (!clean || requestInFlight.current) return;
 
@@ -156,14 +280,15 @@ export default function SakhaAIScreen() {
         setNeedsKey(false);
       }
 
-      dispatchChat({
-        id: requestId,
-        role: 'user',
-        requestId,
-        text: clean,
-        at: state.chat.find((item) => item.id === requestId)?.at ?? Date.now(),
-        status: 'sending',
-      });
+      if (!actionResult) dispatchChat({
+          id: requestId,
+          role: 'user',
+          requestId,
+          text: clean,
+          attachments: attachments.map(({ data: _data, ...attachment }) => attachment),
+          at: state.chat.find((item) => item.id === requestId)?.at ?? Date.now(),
+          status: 'sending',
+        });
       if (!isRetry) {
         setInput('');
       } else {
@@ -192,9 +317,28 @@ export default function SakhaAIScreen() {
           model: selectedModel,
           signal: controller.signal,
           examContext,
+          actionResult,
+          attachments,
         });
 
         if (generation !== requestGeneration.current) return;
+        if (reply.toolCall) {
+          const result = executeSakhaAction(reply.toolCall, state, dispatch, nav);
+          if (result.status === 'confirmation_required') {
+            if (mounted.current) setTyping(false);
+            requestInFlight.current = false;
+            Alert.alert(result.confirmation?.title ?? 'Confirm action', result.confirmation?.detail ?? result.message, [
+              { text: 'Cancel', style: 'cancel' },
+              { text: 'Confirm', style: 'destructive', onPress: () => {
+                void sendRef.current?.(clean, false, requestId, { ...result, name: reply.toolCall!.name, args: { ...reply.toolCall!.args, _confirmed: true } });
+              } },
+            ]);
+            return;
+          }
+          requestInFlight.current = false;
+          void sendRef.current?.(clean, false, requestId, { ...result, name: reply.toolCall.name, args: reply.toolCall.args });
+          return;
+        }
         dispatchChat({
           id: requestId,
           role: 'user',
@@ -261,8 +405,15 @@ export default function SakhaAIScreen() {
         }
       }
     },
-    [dispatchChat, examContext, selectedModel, state.chat, state.settings.aiSaveChatHistory]
+    [dispatch, dispatchChat, examContext, nav, selectedModel, state]
   );
+
+  useEffect(() => {
+    sendRef.current = send;
+    return () => {
+      sendRef.current = null;
+    };
+  }, [send]);
 
   useEffect(() => {
     mounted.current = true;
@@ -417,6 +568,63 @@ export default function SakhaAIScreen() {
 
   const empty = state.chat.length === 0;
 
+  const startNewChat = useCallback(() => {
+    requestGeneration.current += 1;
+    activeRequest.current?.controller.abort();
+    activeRequest.current = null;
+    requestInFlight.current = false;
+    const created = createConversation();
+    setConversations((current) => {
+      const next = [created, ...current];
+      void saveConversations(userId, next);
+      return next;
+    });
+    setActiveConversationId(created.id);
+    suppressConversationPersist.current = true;
+    dispatch({ type: 'clearChat' });
+    setPendingImage(null);
+    closeHistory();
+  }, [closeHistory, dispatch, userId]);
+
+  const selectConversation = useCallback((conversation: SakhaConversation) => {
+    requestGeneration.current += 1;
+    activeRequest.current?.controller.abort();
+    activeRequest.current = null;
+    requestInFlight.current = false;
+    setActiveConversationId(conversation.id);
+    suppressConversationPersist.current = true;
+    dispatch({ type: 'clearChat' });
+    conversation.messages.forEach((message) => dispatchChat(message));
+    closeHistory();
+    setTimeout(() => scrollRef.current?.scrollToEnd({ animated: false }), 80);
+  }, [closeHistory, dispatch, dispatchChat]);
+
+  const deleteConversation = useCallback((conversation: SakhaConversation) => {
+    Alert.alert('Delete conversation?', `Remove “${conversation.title}”? This cannot be undone.`, [
+      { text: 'Cancel', style: 'cancel' },
+      { text: 'Delete', style: 'destructive', onPress: () => {
+        const remaining = removeConversation(conversations, conversation.id);
+        setConversations(remaining);
+        void saveConversations(userId, remaining);
+        if (conversation.id === activeConversationId) {
+          const next = remaining[0];
+          if (next) selectConversation(next);
+          else {
+            requestGeneration.current += 1;
+            activeRequest.current?.controller.abort();
+            activeRequest.current = null;
+            requestInFlight.current = false;
+            setActiveConversationId(null);
+            suppressConversationPersist.current = true;
+            dispatch({ type: 'clearChat' });
+            setPendingImage(null);
+            closeHistory();
+          }
+        }
+      } },
+    ]);
+  }, [activeConversationId, closeHistory, conversations, dispatch, selectConversation, userId]);
+
   useEffect(() => {
     if (Platform.OS === 'web') return undefined;
     const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
@@ -448,7 +656,7 @@ export default function SakhaAIScreen() {
   }, []);
 
   return (
-    <Shell active="SakhaAI" title="" scroll={false}>
+    <Shell active="SakhaAI" title="" scroll={false} hideChrome>
       <View
         ref={containerRef}
         style={{
@@ -462,6 +670,54 @@ export default function SakhaAIScreen() {
         keyboardVerticalOffset={Platform.OS === 'ios' ? 90 : 0}
         style={{ flex: 1, minHeight: 0 }}
       >
+        <View style={{ paddingTop: insets.top, borderBottomWidth: 1, borderBottomColor: colors.borderSubtle, backgroundColor: colors.surface }}>
+          <View style={{ height: 58, paddingHorizontal: 10, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+            <Pressable onPress={openHistory} accessibilityRole="button" accessibilityLabel="Open chat history" accessibilityState={{ expanded: historyOpen }} style={({ pressed }) => ({ width: 48, height: 48, borderRadius: 16, alignItems: 'center', justifyContent: 'center', backgroundColor: pressed ? colors.surfaceAlt : 'transparent' })}>
+              <Ionicons name="menu-outline" size={25} color={colors.textPrimary} />
+            </Pressable>
+            <Logo size={30} compact wordmark="Sakha AI" />
+            <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+              <Pressable onPress={startNewChat} accessibilityRole="button" accessibilityLabel="Start a new chat" style={({ pressed }) => ({ width: 48, height: 48, borderRadius: 16, alignItems: 'center', justifyContent: 'center', backgroundColor: pressed ? colors.surfaceAlt : 'transparent' })}>
+                <Ionicons name="create-outline" size={22} color={colors.textPrimary} />
+              </Pressable>
+              <Pressable onPress={() => nav.goBack()} accessibilityRole="button" accessibilityLabel="Close Sakha AI" style={({ pressed }) => ({ width: 48, height: 48, borderRadius: 16, alignItems: 'center', justifyContent: 'center', backgroundColor: pressed ? colors.surfaceAlt : 'transparent' })}>
+                <Ionicons name="close" size={25} color={colors.textPrimary} />
+              </Pressable>
+            </View>
+          </View>
+        </View>
+        <Modal visible={historyOpen} transparent animationType="none" onRequestClose={closeHistory} statusBarTranslucent>
+          <View style={{ flex: 1, flexDirection: 'row', backgroundColor: 'rgba(0,0,0,0.38)' }}>
+            <Animated.View style={{ width: drawerWidth, backgroundColor: colors.surface, paddingTop: insets.top + 12, paddingHorizontal: 18, paddingBottom: insets.bottom + 12, borderTopRightRadius: 26, borderBottomRightRadius: 26, transform: [{ translateX: drawerTranslateX }] }}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 18 }}>
+                <Txt size={24} weight="800" color={colors.textPrimary}>Chats</Txt>
+                <Pressable onPress={closeHistory} accessibilityRole="button" accessibilityLabel="Close chat history" style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}>
+                  <Ionicons name="close" size={23} color={colors.textMuted} />
+                </Pressable>
+              </View>
+              <Pressable onPress={startNewChat} accessibilityRole="button" accessibilityLabel="New chat" style={({ pressed }) => ({ minHeight: 50, borderRadius: 16, backgroundColor: pressed ? colors.surfaceAlt : colors.tint, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, gap: 10, marginBottom: 20 })}>
+                <Ionicons name="add" size={22} color={colors.blue} />
+                <Txt size={14} weight="800" color={colors.blue}>New chat</Txt>
+              </Pressable>
+              <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}>
+                {conversations.length === 0 ? (
+                  <Txt size={13} color={colors.textMuted} style={{ paddingVertical: 20 }}>Your conversations will appear here.</Txt>
+                ) : conversations.map((conversation) => (
+                  <View key={conversation.id} style={{ flexDirection: 'row', alignItems: 'center', borderRadius: 15, backgroundColor: conversation.id === activeConversationId ? colors.tint : 'transparent' }}>
+                    <Pressable onPress={() => selectConversation(conversation)} accessibilityRole="button" accessibilityLabel={`Open conversation ${conversation.title}`} style={({ pressed }) => ({ flex: 1, minHeight: 58, paddingHorizontal: 13, paddingVertical: 9, justifyContent: 'center', opacity: pressed ? 0.7 : 1 })}>
+                      <Txt size={13.5} weight={conversation.id === activeConversationId ? '800' : '600'} color={colors.textPrimary} numberOfLines={1}>{conversation.title}</Txt>
+                      <Txt size={11} color={colors.textMuted} style={{ marginTop: 3 }}>{relativeTime(conversation.lastActivityAt)}</Txt>
+                    </Pressable>
+                    <Pressable onPress={() => deleteConversation(conversation)} accessibilityRole="button" accessibilityLabel={`Delete conversation ${conversation.title}`} style={{ width: 46, height: 46, alignItems: 'center', justifyContent: 'center' }}>
+                      <Ionicons name="trash-outline" size={17} color={colors.textMuted} />
+                    </Pressable>
+                  </View>
+                ))}
+              </ScrollView>
+            </Animated.View>
+            <Pressable style={{ flex: 1 }} onPress={closeHistory} accessibilityLabel="Close chat history overlay" />
+          </View>
+        </Modal>
         {needsKey && (
           <View style={{ margin: 14, marginBottom: 0 }}>
             <InlineBanner
@@ -486,6 +742,15 @@ export default function SakhaAIScreen() {
         >
           {empty ? (
             <View style={{ gap: 16 }}>
+              <View style={{ alignItems: 'center', paddingTop: 28, paddingBottom: 8 }}>
+                <LogoMark size={68} />
+                <Txt size={26} weight="800" color={colors.textPrimary} style={{ marginTop: 14, letterSpacing: -0.7 }}>
+                  {new Date().getHours() < 12 ? 'Good morning' : new Date().getHours() < 18 ? 'Good afternoon' : 'Good evening'}{hasCustomName ? `, ${state.user?.name.split(' ')[0]}` : ''}
+                </Txt>
+                <Txt size={14} color={colors.textMuted} style={{ marginTop: 7, textAlign: 'center' }}>
+                  Your focused study partner, ready when you are.
+                </Txt>
+              </View>
               {/* Starter Prompts */}
               <SSDSSurface variant="outlined" radius="xl" padding="cardPadding" style={{ gap: 12 }}>
                 <Txt size={12.5} weight="800" color={colors.textMuted} style={{ marginBottom: 12, letterSpacing: 0.5 }}>
@@ -493,17 +758,12 @@ export default function SakhaAIScreen() {
                 </Txt>
                 <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
                   {[
-                    ...(latestResult
-                      ? ['Analyze my recent mock test performance & weak topics']
-                      : []),
-                    ...(examContext.exam
-                      ? [`Recommend best study materials for ${examContext.exam.toUpperCase()}`]
-                      : []),
-                    'What books and notes are available in the library?',
-                    'Explain Article 32 Writs in the Indian Constitution',
-                    'How do I use the Focus Center & Pomodoro timer?',
-                    'Recommend a mock test that exists in the app',
-                    'How does the Study Planner work?',
+                    'Build a study plan for me',
+                    'What’s due this week?',
+                    'Show tomorrow’s schedule',
+                    'Create a study task',
+                    'Analyse my progress',
+                    ...(latestResult ? ['Analyse my latest mock test'] : []),
                   ].slice(0, 6).map((p) => (
                     <Pressable
                       key={p}
@@ -535,7 +795,7 @@ export default function SakhaAIScreen() {
           {/* Render Chat Messages */}
           {state.chat.map((m) =>
             m.role === 'user' ? (
-              <View
+                <View
                 key={m.id}
                 style={{
                   flexDirection: 'row',
@@ -544,6 +804,9 @@ export default function SakhaAIScreen() {
                   maxWidth: isMobile ? '90%' : '80%',
                 }}
               >
+                {m.attachments?.map((attachment) => (
+                  <Image key={attachment.uri} source={{ uri: attachment.uri }} accessibilityLabel="Attached study image" style={{ width: 180, height: 120, borderRadius: 14, marginBottom: 8 }} resizeMode="cover" />
+                ))}
                 <View
                   style={{
                     backgroundColor: colors.blue,
@@ -884,6 +1147,28 @@ export default function SakhaAIScreen() {
           )}
         </ScrollView>
 
+        {attachmentMenuOpen && (
+          <View style={{ marginHorizontal: isMobile ? 12 : 20, marginBottom: 4, padding: 6, alignSelf: 'flex-start', borderRadius: 16, backgroundColor: colors.surfaceRaised, borderWidth: 1, borderColor: colors.borderSubtle, shadowColor: '#000', shadowOpacity: 0.12, shadowRadius: 12, shadowOffset: { width: 0, height: 4 }, elevation: 5 }}>
+            <Pressable onPress={() => void pickImage(true)} accessibilityRole="button" accessibilityLabel="Take photo" style={({ pressed }) => ({ minHeight: 44, paddingHorizontal: 12, borderRadius: 11, flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: pressed ? colors.surfaceAlt : 'transparent' })}>
+              <Ionicons name="camera-outline" size={19} color={colors.textPrimary} />
+              <Txt size={13} weight="700" color={colors.textPrimary}>Take photo</Txt>
+            </Pressable>
+            <Pressable onPress={() => void pickImage(false)} accessibilityRole="button" accessibilityLabel="Choose image from gallery" style={({ pressed }) => ({ minHeight: 44, paddingHorizontal: 12, borderRadius: 11, flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: pressed ? colors.surfaceAlt : 'transparent' })}>
+              <Ionicons name="images-outline" size={19} color={colors.textPrimary} />
+              <Txt size={13} weight="700" color={colors.textPrimary}>Choose from gallery</Txt>
+            </Pressable>
+          </View>
+        )}
+        {pendingImage && (
+          <View style={{ paddingHorizontal: isMobile ? 12 : 20, paddingTop: 8, backgroundColor: tokens.colors.surface }}>
+            <View style={{ alignSelf: 'flex-start', position: 'relative' }}>
+              <Image source={{ uri: pendingImage.uri }} style={{ width: 76, height: 58, borderRadius: 12 }} resizeMode="cover" />
+              <Pressable onPress={() => setPendingImage(null)} accessibilityRole="button" accessibilityLabel="Remove attached image" style={{ position: 'absolute', top: -8, right: -8, width: 26, height: 26, borderRadius: 13, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.textPrimary }}>
+                <Ionicons name="close" size={15} color={colors.surface} />
+              </Pressable>
+            </View>
+          </View>
+        )}
         {/* Input Bar */}
         <View
           style={{
@@ -901,7 +1186,15 @@ export default function SakhaAIScreen() {
           <WhatsAppComposer
             value={input}
             onTextChange={setInput}
-            onSendMessage={(text) => send(text)}
+            onSendMessage={(text) => {
+              const image = pendingImage;
+              setPendingImage(null);
+              return send(text || 'Please analyse this study image and help me understand it.', false, undefined, undefined, image ? [image] : []);
+            }}
+            onAttachPress={() => setAttachmentMenuOpen((open) => !open)}
+            attachmentIcon="plus"
+            attachmentActive={attachmentMenuOpen || Boolean(pendingImage)}
+            hasPendingContent={Boolean(pendingImage)}
             submitOnEnter
             onInputHeightChange={() => {
               if (keyboardOpen) {
@@ -916,43 +1209,8 @@ export default function SakhaAIScreen() {
             style={{ flex: 1, paddingHorizontal: 0, paddingVertical: 0 }}
           />
 
-          {state.chat.length > 0 && (
-            <Pressable
-              onPress={() => setClearDialogOpen(true)}
-              accessibilityRole="button"
-              accessibilityLabel="Clear chat conversation"
-              style={({ pressed }) => ({
-                width: 38,
-                height: 38,
-                borderRadius: 12,
-                alignItems: 'center',
-                justifyContent: 'center',
-                backgroundColor: pressed ? colors.surfaceAlt : 'transparent',
-              })}
-            >
-              <Ionicons name="trash-outline" size={17} color={colors.textMuted} />
-            </Pressable>
-          )}
         </View>
 
-        {/* Clear Chat Confirmation Dialog */}
-        <ConfirmDialog
-          visible={clearDialogOpen}
-          title="Clear Conversation?"
-          message="This will clear your current conversation history with Sakha. Your saved notes, test records, and syllabus bookmarks will remain intact."
-          confirmLabel="Clear Chat"
-          cancelLabel="Keep History"
-          danger
-          onConfirm={() => {
-            requestGeneration.current += 1;
-            activeRequest.current?.controller.abort();
-            activeRequest.current = null;
-            requestInFlight.current = false;
-            dispatch({ type: 'clearChat' });
-            setClearDialogOpen(false);
-          }}
-          onCancel={() => setClearDialogOpen(false)}
-        />
       </KeyboardAvoidingView>
       </View>
     </Shell>

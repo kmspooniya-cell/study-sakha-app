@@ -130,6 +130,7 @@ export type ChatMsg = {
   modelUsed?: string;
   fallbackUsed?: boolean;
   retryText?: string;
+  attachments?: { uri: string; mimeType: string; name?: string }[];
 };
 
 export type CurrentAffair = {
