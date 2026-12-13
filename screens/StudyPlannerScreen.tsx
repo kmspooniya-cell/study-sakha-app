@@ -4304,8 +4304,11 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
       {/* =================================================================== */}
       <Modal visible={sheetMounted} transparent animationType="none" onRequestClose={closeBottomSheet}>
         <KeyboardAvoidingView
-          behavior={Platform.OS === 'ios' ? 'padding' : Platform.OS === 'android' ? 'height' : undefined}
-          style={{ flex: 1, justifyContent: 'flex-end', alignItems: 'center', paddingBottom: insets.bottom }}
+          // Android's resize window mode already reduces this modal window to
+          // the keyboard boundary. Applying KAV height plus the bottom inset
+          // here double-adjusts the sheet and creates a visible gap above Gboard.
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+          style={{ flex: 1, justifyContent: 'flex-end', alignItems: 'center' }}
         >
           <Animated.View
             style={[

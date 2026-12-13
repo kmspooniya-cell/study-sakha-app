@@ -9,6 +9,7 @@ import React, {
 } from 'react';
 import {
   Animated,
+  InteractionManager,
   Keyboard,
   Modal,
   Platform,
@@ -328,6 +329,12 @@ const StudySakhaScheduleSection = forwardRef<StudySakhaScheduleRef, StudySakhaSc
     const [webPickerTime, setWebPickerTime] = useState('');
     const nativePickerFlowRef = useRef<'idle' | 'start-date' | 'start-time' | 'end-date' | 'end-time'>('idle');
     const nativePickerHandledRef = useRef(false);
+    const nativePickerMountedRef = useRef(true);
+    useEffect(() => () => {
+      nativePickerMountedRef.current = false;
+      nativePickerFlowRef.current = 'idle';
+      nativePickerHandledRef.current = false;
+    }, []);
     const [repeatMenuVisible, setRepeatMenuVisible] = useState<boolean>(false);
     const [customRepeatVisible, setCustomRepeatVisible] = useState<boolean>(false);
     const [repeatEndVisible, setRepeatEndVisible] = useState<boolean>(false);
@@ -549,26 +556,32 @@ const StudySakhaScheduleSection = forwardRef<StudySakhaScheduleRef, StudySakhaSc
         nativePickerHandledRef.current = false;
       };
       const openTime = () => {
+        if (!nativePickerMountedRef.current || nativePickerFlowRef.current !== `${target}-date`) return;
         nativePickerFlowRef.current = `${target}-time`;
         nativePickerHandledRef.current = false;
-        DateTimePickerAndroid.open({
-          value: new Date(draftDate.getFullYear(), draftDate.getMonth(), draftDate.getDate(), Math.floor(draftMinutes / 60), draftMinutes % 60),
-          mode: 'time',
-          design: 'material',
-          initialInputMode: 'default',
-          is24Hour: false,
-          positiveButton: { label: 'OK' },
-          negativeButton: { label: 'Cancel' },
-          onChange: (event: DateTimePickerEvent, date?: Date) => {
-            if (nativePickerHandledRef.current) return;
-            nativePickerHandledRef.current = true;
-            if (event.type === 'set' && date && Number.isFinite(date.getTime())) {
-              draftMinutes = date.getHours() * 60 + date.getMinutes();
-              commitPickerValue(target, draftDate, draftMinutes);
-            }
-            finish();
-          },
-        });
+        try {
+          DateTimePickerAndroid.open({
+            value: new Date(draftDate.getFullYear(), draftDate.getMonth(), draftDate.getDate(), Math.floor(draftMinutes / 60), draftMinutes % 60),
+            mode: 'time',
+            design: 'material',
+            initialInputMode: 'default',
+            is24Hour: false,
+            positiveButton: { label: 'OK' },
+            negativeButton: { label: 'Cancel' },
+            onChange: (event: DateTimePickerEvent, date?: Date) => {
+              if (nativePickerHandledRef.current) return;
+              nativePickerHandledRef.current = true;
+              if (event.type === 'set' && date instanceof Date && Number.isFinite(date.getTime())) {
+                draftMinutes = date.getHours() * 60 + date.getMinutes();
+                commitPickerValue(target, draftDate, draftMinutes);
+              }
+              finish();
+            },
+          });
+        } catch (error) {
+          finish();
+          console.error('[StudyPlanner] Unable to open native time picker.', error);
+        }
       };
 
       try {
@@ -581,17 +594,28 @@ const StudySakhaScheduleSection = forwardRef<StudySakhaScheduleRef, StudySakhaSc
           onChange: (event: DateTimePickerEvent, date?: Date) => {
             if (nativePickerHandledRef.current) return;
             nativePickerHandledRef.current = true;
-            if (event.type !== 'set' || !date || !Number.isFinite(date.getTime())) {
+            if (event.type !== 'set' || !(date instanceof Date) || !Number.isFinite(date.getTime())) {
               finish();
               return;
             }
-            draftDate.setFullYear(date.getFullYear(), date.getMonth(), date.getDate());
+            const selectedDate = makeDate(date.getFullYear(), date.getMonth(), date.getDate());
             if (allDay) {
-              commitPickerValue(target, draftDate, draftMinutes);
+              commitPickerValue(target, selectedDate, draftMinutes);
               finish();
               return;
             }
-            openTime();
+
+            // Android can invoke onChange before the DatePickerDialog window has
+            // finished dismissing. Opening TimePickerDialog from that callback
+            // can crash on some Android versions. Defer until RN has completed
+            // the dialog dismissal/interaction transaction, without a timer.
+            InteractionManager.runAfterInteractions(() => {
+              requestAnimationFrame(() => {
+                if (!nativePickerMountedRef.current || nativePickerFlowRef.current !== `${target}-date`) return;
+                draftDate.setTime(selectedDate.getTime());
+                openTime();
+              });
+            });
           },
         });
       } catch (error) {
