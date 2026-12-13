@@ -189,6 +189,7 @@ type WebDatePickerProps = {
   palette: WebPalette;
   onSave: (value: string) => void;
   onCancel: () => void;
+  onDismiss?: () => void;
   parseDate: (value: string) => Date | null;
   formatDate: (value: Date) => string;
 };
@@ -206,6 +207,7 @@ export function WebDatePicker({
   palette,
   onSave,
   onCancel,
+  onDismiss,
   parseDate,
   formatDate,
 }: WebDatePickerProps) {
@@ -233,7 +235,7 @@ export function WebDatePicker({
     : null;
 
   return (
-    <Modal visible={visible} transparent animationType="fade" onRequestClose={onCancel}>
+    <Modal visible={visible} transparent animationType="fade" onRequestClose={onCancel} onDismiss={onDismiss}>
       <View style={webPickerStyles.overlay}>
         <View style={[webPickerStyles.card, { backgroundColor: palette.card, borderColor: palette.border }]}>
           <Text style={[webPickerStyles.title, { color: palette.text }]}>{title}</Text>
