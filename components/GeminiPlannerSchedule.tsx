@@ -9,10 +9,8 @@ import React, {
 } from 'react';
 import {
   Animated,
-  FlatList,
+  Keyboard,
   Modal,
-  NativeScrollEvent,
-  NativeSyntheticEvent,
   Platform,
   Pressable,
   StyleSheet,
@@ -22,6 +20,8 @@ import {
   View,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { DateTimePickerAndroid, type DateTimePickerEvent } from '@react-native-community/datetimepicker';
+import { WebDatePicker, WebTimePicker } from './NativeSchedulePickers';
 
 // ============================================================================
 // 1. TYPES & PUBLIC INTERFACES
@@ -84,7 +84,7 @@ export interface StudySakhaScheduleProps {
   availableContentWidth?: number;
   /** Optional callback fired whenever any schedule value changes */
   onChange?: (data: ScheduleData) => void;
-  /** Keep the shared start/end wheel controls without Planner-only schedule options. */
+  /** Keep the shared start/end controls without Planner-only schedule options. */
   pickerOnly?: boolean;
 }
 
@@ -99,12 +99,6 @@ export interface StudySakhaScheduleRef {
   reset: (dateObj?: Date) => void;
   /** Replaces the schedule section state with saved Planner values */
   setInitialValues: (values: ScheduleInitialValues) => void;
-}
-
-interface WheelItem<T> {
-  value: T;
-  label: string;
-  key?: string;
 }
 
 // ============================================================================
@@ -126,27 +120,9 @@ const MONTHS_FULL = [
   'December',
 ];
 
-const MONTHS_SHORT = [
-  'Jan',
-  'Feb',
-  'Mar',
-  'Apr',
-  'May',
-  'Jun',
-  'Jul',
-  'Aug',
-  'Sep',
-  'Oct',
-  'Nov',
-  'Dec',
-];
-
 const DAYS_SHORT = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const MONTHS_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const WEEKDAY_LETTERS = ['S', 'M', 'T', 'W', 'T', 'F', 'S'];
-
-const WHEEL_ITEM_H = 44;
-const WHEEL_VIEWPORT_H = 216;
-const WHEEL_PADDING_V = (WHEEL_VIEWPORT_H - WHEEL_ITEM_H) / 2; // 86
 
 const REPEAT_OPTIONS: Array<{ id: RepeatOptionId; label: string }> = [
   { id: 'Not set', label: 'Not set' },
@@ -167,6 +143,30 @@ const CUSTOM_UNITS: Array<{ value: CustomRepeatUnit; label: string }> = [
 
 function makeDate(y: number, m: number, d: number): Date {
   return new Date(y, m, d, 0, 0, 0, 0);
+}
+
+function parsePickerDate(value: string): Date {
+  const [year, month, day] = value.split('-').map(Number);
+  return Number.isFinite(year) && Number.isFinite(month) && Number.isFinite(day)
+    ? makeDate(year, month - 1, day)
+    : makeDate(1970, 0, 1);
+}
+
+function formatPickerDate(value: Date): string {
+  return toKey(value);
+}
+
+function parsePickerTime(value: string): Date {
+  const minutes = parseInitialTime(value, 9 * 60);
+  return new Date(1970, 0, 1, Math.floor(minutes / 60), minutes % 60);
+}
+
+function formatPickerTime(value: Date): string {
+  return `${String(value.getHours()).padStart(2, '0')}:${String(value.getMinutes()).padStart(2, '0')}`;
+}
+
+function parsePickerMinutes(value: string): number {
+  return parseInitialTime(value, 9 * 60);
 }
 
 function parseInitialDate(value: Date | undefined, fallback: Date): Date {
@@ -191,25 +191,19 @@ function addDays(dt: Date, offset: number): Date {
   return makeDate(dt.getFullYear(), dt.getMonth(), dt.getDate() + offset);
 }
 
-const DATE_WHEEL_MAX_DATE = makeDate(2035, 11, 31);
+const DATE_OPTIONS_MAX = makeDate(2035, 11, 31);
 
-export function createDateWheelOptions(centerDate: Date): WheelItem<Date>[] {
+/** Kept as a data helper for planner recurrence tests; no wheel UI consumes it. */
+export function createDateWheelOptions(centerDate: Date) {
   const firstDate = addDays(centerDate, -45);
-  const lastDate = centerDate > DATE_WHEEL_MAX_DATE ? centerDate : DATE_WHEEL_MAX_DATE;
-  const firstDay = Date.UTC(firstDate.getFullYear(), firstDate.getMonth(), firstDate.getDate());
-  const lastDay = Date.UTC(lastDate.getFullYear(), lastDate.getMonth(), lastDate.getDate());
-  const count = Math.floor((lastDay - firstDay) / 86400000) + 1;
-
+  const lastDate = centerDate > DATE_OPTIONS_MAX ? centerDate : DATE_OPTIONS_MAX;
+  const count = Math.floor((Date.UTC(lastDate.getFullYear(), lastDate.getMonth(), lastDate.getDate()) - Date.UTC(firstDate.getFullYear(), firstDate.getMonth(), firstDate.getDate())) / 86400000) + 1;
   return Array.from({ length: count }, (_, index) => {
     const date = addDays(firstDate, index);
-    const key = toKey(date);
-    return {
-      value: date,
-      key,
-      label: `${DAYS_SHORT[date.getDay()]}, ${MONTHS_SHORT[date.getMonth()]} ${date.getDate()}, ${date.getFullYear()}`,
-    };
+    return { value: date, key: toKey(date), label: `${DAYS_SHORT[date.getDay()]}, ${MONTHS_SHORT[date.getMonth()]} ${date.getDate()}, ${date.getFullYear()}` };
   });
 }
+
 
 function formatRowShortDate(dt: Date): string {
   return `${DAYS_SHORT[dt.getDay()]}, ${dt.getMonth() + 1}/${dt.getDate()}`;
@@ -239,174 +233,8 @@ function partsToMins(h12: number, min: number, period: 'AM' | 'PM'): number {
   return h24 * 60 + min;
 }
 
-function daysInMonth(year: number, monthIdx: number): number {
-  return new Date(year, monthIdx + 1, 0).getDate();
-}
-
 // ============================================================================
-// 3. 3D DRUM WHEEL PICKER COMPONENT (60fps Animated Cylindrical Wheel)
-// ============================================================================
-
-interface DrumWheelProps<T> {
-  items: WheelItem<T>[];
-  selectedIndex: number;
-  onSelectIndex: (index: number, item: WheelItem<T>) => void;
-  flex?: number;
-}
-
-function DrumWheel<T>({ items, selectedIndex, onSelectIndex, flex = 1 }: DrumWheelProps<T>) {
-  const scrollRef = useRef<FlatList<WheelItem<T>> | null>(null);
-  const scrollY = useRef(new Animated.Value(selectedIndex * WHEEL_ITEM_H)).current;
-  const lastCommittedIdx = useRef<number>(selectedIndex);
-  const initialPositionedRef = useRef(false);
-
-  // Sync scroll position when selectedIndex or items list changes externally
-  useEffect(() => {
-    const safeIdx = Math.max(0, Math.min(selectedIndex, Math.max(0, items.length - 1)));
-    // A wheel's own live selection already matches lastCommittedIdx. Only correct
-    // when its data or its externally controlled value changes.
-    if (initialPositionedRef.current && safeIdx === lastCommittedIdx.current) return;
-    const targetY = safeIdx * WHEEL_ITEM_H;
-    scrollRef.current?.scrollToOffset({ offset: targetY, animated: false });
-    scrollY.setValue(targetY);
-    lastCommittedIdx.current = safeIdx;
-    initialPositionedRef.current = true;
-  }, [selectedIndex, items.length, scrollY]);
-
-  const commitOffset = useCallback(
-    (offsetY: number) => {
-      if (!items.length) return;
-      const rawIdx = Math.round(offsetY / WHEEL_ITEM_H);
-      const clamped = Math.max(0, Math.min(rawIdx, items.length - 1));
-      if (clamped !== lastCommittedIdx.current) {
-        lastCommittedIdx.current = clamped;
-        onSelectIndex(clamped, items[clamped]);
-      }
-    },
-    [items, onSelectIndex]
-  );
-
-  const handleMomentumEnd = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
-    const offset = e.nativeEvent.contentOffset.y;
-    const index = Math.max(0, Math.min(Math.round(offset / WHEEL_ITEM_H), items.length - 1));
-    const exactOffset = index * WHEEL_ITEM_H;
-    if (Math.abs(offset - exactOffset) > 0.5) {
-      scrollRef.current?.scrollToOffset({ offset: exactOffset, animated: false });
-    }
-    scrollY.setValue(exactOffset);
-    commitOffset(exactOffset);
-  };
-
-  const handleScrollEndDrag = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
-    const offset = e.nativeEvent.contentOffset.y;
-    const velocityY = e.nativeEvent.velocity?.y ?? 0;
-    if (Math.abs(velocityY) < 0.05) handleMomentumEnd(e);
-    else commitOffset(offset);
-  };
-
-  const handleTapItem = (idx: number) => {
-    scrollRef.current?.scrollToOffset({ offset: idx * WHEEL_ITEM_H, animated: true });
-    if (idx !== lastCommittedIdx.current && items[idx]) {
-      lastCommittedIdx.current = idx;
-      onSelectIndex(idx, items[idx]);
-    }
-  };
-
-  return (
-    <View style={[styles.wheelColumn, { flex }]}>
-      <FlatList
-        ref={scrollRef}
-        data={items}
-        keyExtractor={(item, idx) => `${item.key ?? item.label}-${idx}`}
-        getItemLayout={(_data, index) => ({
-          length: WHEEL_ITEM_H,
-          offset: index * WHEEL_ITEM_H,
-          index,
-        })}
-        initialNumToRender={9}
-        maxToRenderPerBatch={12}
-        windowSize={5}
-        nestedScrollEnabled
-        showsVerticalScrollIndicator={false}
-        snapToInterval={WHEEL_ITEM_H}
-        decelerationRate="fast"
-        bounces={false}
-        contentContainerStyle={styles.wheelContentContainer}
-        scrollEventThrottle={16}
-        onLayout={() => {
-          if (!initialPositionedRef.current) {
-            const targetY = Math.max(0, Math.min(selectedIndex, items.length - 1)) * WHEEL_ITEM_H;
-            scrollRef.current?.scrollToOffset({ offset: targetY, animated: false });
-            scrollY.setValue(targetY);
-            lastCommittedIdx.current = Math.max(0, Math.min(selectedIndex, items.length - 1));
-            initialPositionedRef.current = true;
-          }
-        }}
-        onScroll={(e) => {
-          const offset = e.nativeEvent.contentOffset.y;
-          scrollY.setValue(offset);
-          commitOffset(offset);
-        }}
-        onMomentumScrollEnd={handleMomentumEnd}
-        onScrollEndDrag={handleScrollEndDrag}
-        renderItem={({ item, index: idx }) => {
-          const centerY = idx * WHEEL_ITEM_H;
-          const inputRange = [
-            centerY - WHEEL_ITEM_H * 2,
-            centerY - WHEEL_ITEM_H,
-            centerY,
-            centerY + WHEEL_ITEM_H,
-            centerY + WHEEL_ITEM_H * 2,
-          ];
-
-          const opacity = scrollY.interpolate({
-            inputRange,
-            outputRange: [0.22, 0.58, 1, 0.58, 0.22],
-            extrapolate: 'clamp',
-          });
-
-          const scale = scrollY.interpolate({
-            inputRange,
-            outputRange: [0.76, 0.9, 1.05, 0.9, 0.76],
-            extrapolate: 'clamp',
-          });
-
-          const rotateX = scrollY.interpolate({
-            inputRange,
-            outputRange: ['42deg', '18deg', '0deg', '-18deg', '-42deg'],
-            extrapolate: 'clamp',
-          });
-
-          const isSelected = idx === selectedIndex;
-
-          return (
-            <Pressable
-              onPress={() => handleTapItem(idx)}
-              style={styles.wheelOptionRow}
-            >
-              <Animated.Text
-                numberOfLines={1}
-                style={[
-                  styles.wheelOptionText,
-                  isSelected && styles.wheelOptionTextSelected,
-                  {
-                    opacity,
-                    transform: [{ perspective: 500 }, { rotateX }, { scale }],
-                  },
-                ]}
-              >
-                {item.label}
-              </Animated.Text>
-            </Pressable>
-          );
-        }}
-      />
-    </View>
-  );
-}
-
-// ============================================================================
-// 4. CUSTOM GREEN TOGGLE SWITCH (Exact Screenshot 2 Visuals)
+// 3. CUSTOM GREEN TOGGLE SWITCH (Exact Screenshot 2 Visuals)
 // ============================================================================
 
 interface AllDayToggleProps {
@@ -494,7 +322,12 @@ const StudySakhaScheduleSection = forwardRef<StudySakhaScheduleRef, StudySakhaSc
     // ------------------------------------------------------------------------
     // SUB-POPUP VISIBILITY STATES
     // ------------------------------------------------------------------------
-    const [timeSheetTarget, setTimeSheetTarget] = useState<'start' | 'end' | null>(null);
+    const [webPickerTarget, setWebPickerTarget] = useState<'start' | 'end' | null>(null);
+    const [webPickerStep, setWebPickerStep] = useState<'date' | 'time'>('date');
+    const [webPickerDate, setWebPickerDate] = useState('');
+    const [webPickerTime, setWebPickerTime] = useState('');
+    const nativePickerFlowRef = useRef<'idle' | 'start-date' | 'start-time' | 'end-date' | 'end-time'>('idle');
+    const nativePickerHandledRef = useRef(false);
     const [repeatMenuVisible, setRepeatMenuVisible] = useState<boolean>(false);
     const [customRepeatVisible, setCustomRepeatVisible] = useState<boolean>(false);
     const [repeatEndVisible, setRepeatEndVisible] = useState<boolean>(false);
@@ -503,15 +336,6 @@ const StudySakhaScheduleSection = forwardRef<StudySakhaScheduleRef, StudySakhaSc
     const [draftCustomNumText, setDraftCustomNumText] = useState<string>('1');
     const [draftCustomUnit, setDraftCustomUnit] = useState<CustomRepeatUnit>('week');
     const [draftCustomWeekdays, setDraftCustomWeekdays] = useState<number[]>([baseDate.getDay()]);
-
-    // Draft state for Repeat End Wheel Dialog
-    const startYear = useMemo(() => Math.min(2026, today.getFullYear()), [today]);
-    const [draftReYear, setDraftReYear] = useState<number>(2034);
-    const [draftReMonth, setDraftReMonth] = useState<number>(0);
-    const [draftReDay, setDraftReDay] = useState<number>(1);
-
-    // Date wheel base center (fixed when time sheet opens so wheel stays stable while scrolling)
-    const [timeWheelCenterDate, setTimeWheelCenterDate] = useState<Date>(baseDate);
 
     const applyInitialValues = useCallback((values: ScheduleInitialValues, fallbackDate: Date) => {
       const nextStartDate = parseInitialDate(values.startDate, fallbackDate);
@@ -548,7 +372,6 @@ const StudySakhaScheduleSection = forwardRef<StudySakhaScheduleRef, StudySakhaSc
         setCustomWeekdays([nextStartDate.getDay()]);
         setCustomSummary('Every 1 week');
       }
-      setTimeWheelCenterDate(nextStartDate);
     }, []);
 
     const synchronizedIdentityRef = useRef(syncKey ?? 'initial');
@@ -685,147 +508,132 @@ const StudySakhaScheduleSection = forwardRef<StudySakhaScheduleRef, StudySakhaSc
       [applyDurationFromStart, applyInitialValues, baseDate, buildPublicData, startDate, startMin, today]
     );
 
-    // ------------------------------------------------------------------------
-    // WHEEL DATA MEMOS (Start/End Time Sheet)
-    // ------------------------------------------------------------------------
-    const timeDateOptions = useMemo<WheelItem<Date>[]>(() => {
-      return createDateWheelOptions(timeWheelCenterDate);
-    }, [timeWheelCenterDate]);
+    const commitPickerValue = useCallback((target: 'start' | 'end', date: Date, minutes: number) => {
+      const dateValue = makeDate(date.getFullYear(), date.getMonth(), date.getDate());
+      if (allDay) {
+        if (target === 'start') {
+          setStartDate(dateValue);
+          if (endDate.getTime() < dateValue.getTime()) setEndDate(dateValue);
+        } else {
+          setEndDate(dateValue);
+          if (dateValue.getTime() < startDate.getTime()) setStartDate(dateValue);
+        }
+        return;
+      }
+      if (target === 'start') {
+        setStartDate(dateValue);
+        setStartMin(minutes);
+        applyDurationFromStart(dateValue, minutes, durationMin);
+        return;
+      }
+      const endMs = dateValue.getTime() + minutes * 60000;
+      const startMs = startDate.getTime() + startMin * 60000;
+      if (endMs <= startMs) return;
+      setEndDate(dateValue);
+      setEndMin(minutes);
+      setDurationMin(Math.round((endMs - startMs) / 60000));
+    }, [allDay, applyDurationFromStart, durationMin, endDate, startDate, startMin]);
 
-    const hourOptions = useMemo<WheelItem<number>[]>(
-      () =>
-        Array.from({ length: 12 }, (_, i) => {
-          const val = i + 1;
-          return { value: val, label: String(val).padStart(2, '0') };
-        }),
-      []
-    );
+    const handleOpenNativePicker = useCallback((target: 'start' | 'end') => {
+      if (nativePickerFlowRef.current !== 'idle') return;
+      Keyboard.dismiss();
+      const currentDate = target === 'start' ? startDate : endDate;
+      const currentMinutes = target === 'start' ? startMin : endMin;
+      const draftDate = new Date(currentDate.getTime());
+      let draftMinutes = currentMinutes;
+      nativePickerFlowRef.current = `${target}-date`;
+      nativePickerHandledRef.current = false;
 
-    const minuteOptions = useMemo<WheelItem<number>[]>(
-      () =>
-        Array.from({ length: 60 }, (_, i) => ({
-          value: i,
-          label: String(i).padStart(2, '0'),
-        })),
-      []
-    );
+      const finish = () => {
+        nativePickerFlowRef.current = 'idle';
+        nativePickerHandledRef.current = false;
+      };
+      const openTime = () => {
+        nativePickerFlowRef.current = `${target}-time`;
+        nativePickerHandledRef.current = false;
+        DateTimePickerAndroid.open({
+          value: new Date(draftDate.getFullYear(), draftDate.getMonth(), draftDate.getDate(), Math.floor(draftMinutes / 60), draftMinutes % 60),
+          mode: 'time',
+          design: 'material',
+          initialInputMode: 'default',
+          is24Hour: false,
+          positiveButton: { label: 'OK' },
+          negativeButton: { label: 'Cancel' },
+          onChange: (event: DateTimePickerEvent, date?: Date) => {
+            if (nativePickerHandledRef.current) return;
+            nativePickerHandledRef.current = true;
+            if (event.type === 'set' && date && Number.isFinite(date.getTime())) {
+              draftMinutes = date.getHours() * 60 + date.getMinutes();
+              commitPickerValue(target, draftDate, draftMinutes);
+            }
+            finish();
+          },
+        });
+      };
 
-    const periodOptions = useMemo<WheelItem<'AM' | 'PM'>[]>(
-      () => [
-        { value: 'AM', label: 'AM' },
-        { value: 'PM', label: 'PM' },
-      ],
-      []
-    );
-
-    // Active Start/End indices for the open Time Wheel Sheet
-    const activeTimeDate = timeSheetTarget === 'end' ? endDate : startDate;
-    const activeTimeMin = timeSheetTarget === 'end' ? endMin : startMin;
-    const activeTimeParts = minsToParts(activeTimeMin);
-
-    const activeDateIdx = useMemo(() => {
-      const idx = timeDateOptions.findIndex((x) => x.key === toKey(activeTimeDate));
-      return idx >= 0 ? idx : 45;
-    }, [timeDateOptions, activeTimeDate]);
+      try {
+        DateTimePickerAndroid.open({
+          value: draftDate,
+          mode: 'date',
+          design: 'default',
+          positiveButton: { label: 'OK' },
+          negativeButton: { label: 'Cancel' },
+          onChange: (event: DateTimePickerEvent, date?: Date) => {
+            if (nativePickerHandledRef.current) return;
+            nativePickerHandledRef.current = true;
+            if (event.type !== 'set' || !date || !Number.isFinite(date.getTime())) {
+              finish();
+              return;
+            }
+            draftDate.setFullYear(date.getFullYear(), date.getMonth(), date.getDate());
+            if (allDay) {
+              commitPickerValue(target, draftDate, draftMinutes);
+              finish();
+              return;
+            }
+            openTime();
+          },
+        });
+      } catch (error) {
+        finish();
+        console.error('[StudyPlanner] Unable to open native date/time picker.', error);
+      }
+    }, [allDay, commitPickerValue, endDate, endMin, startDate, startMin]);
 
     const handleOpenTimeSheet = (target: 'start' | 'end') => {
-      setTimeWheelCenterDate(target === 'start' ? startDate : endDate);
-      setTimeSheetTarget(target);
+      if (Platform.OS === 'android') {
+        handleOpenNativePicker(target);
+        return;
+      }
+      const date = target === 'start' ? startDate : endDate;
+      const minutes = target === 'start' ? startMin : endMin;
+      setWebPickerTarget(target);
+      setWebPickerStep('date');
+      setWebPickerDate(toKey(date));
+      setWebPickerTime(`${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`);
     };
-
-    const updateTimeFromWheel = useCallback(
-      (nextDate: Date, nextH12: number, nextMin: number, nextPeriod: 'AM' | 'PM') => {
-        if (!timeSheetTarget) return;
-
-        if (allDay) {
-          if (timeSheetTarget === 'start') {
-            setStartDate(nextDate);
-            if (endDate.getTime() < nextDate.getTime()) {
-              setEndDate(makeDate(nextDate.getFullYear(), nextDate.getMonth(), nextDate.getDate()));
-            }
-          } else {
-            setEndDate(nextDate);
-            if (nextDate.getTime() < startDate.getTime()) {
-              setStartDate(
-                makeDate(nextDate.getFullYear(), nextDate.getMonth(), nextDate.getDate())
-              );
-            }
-          }
-          return;
-        }
-
-        const totalMins = partsToMins(nextH12, nextMin, nextPeriod);
-
-        if (timeSheetTarget === 'start') {
-          setStartDate(nextDate);
-          setStartMin(totalMins);
-          // Preserve current duration when Start changes
-          applyDurationFromStart(nextDate, totalMins, durationMin);
-        } else {
-          setEndDate(nextDate);
-          setEndMin(totalMins);
-          const startMs = startDate.getTime() + startMin * 60000;
-          const endMs = nextDate.getTime() + totalMins * 60000;
-          const diffMins = Math.round((endMs - startMs) / 60000);
-          if (diffMins > 0) {
-            setDurationMin(diffMins);
-          }
-        }
-      },
-      [allDay, applyDurationFromStart, durationMin, endDate, startDate, startMin, timeSheetTarget]
-    );
 
     // ------------------------------------------------------------------------
     // WHEEL DATA MEMOS (Repeat End Dialog)
     // ------------------------------------------------------------------------
-    const reMonthOptions = useMemo<WheelItem<number>[]>(
-      () => MONTHS_FULL.map((m, idx) => ({ value: idx, label: m })),
-      []
-    );
-
-    const reYearOptions = useMemo<WheelItem<number>[]>(
-      () =>
-        Array.from({ length: 25 }, (_, i) => {
-          const yr = startYear + i;
-          return { value: yr, label: String(yr) };
-        }),
-      [startYear]
-    );
-
-    const reDayOptions = useMemo<WheelItem<number>[]>(() => {
-      const maxD = daysInMonth(draftReYear, draftReMonth);
-      return Array.from({ length: maxD }, (_, i) => ({
-        value: i + 1,
-        label: String(i + 1),
-      }));
-    }, [draftReYear, draftReMonth]);
-
     const handleOpenRepeatEnd = () => {
-      setDraftReYear(repeatEndDate.getFullYear());
-      setDraftReMonth(repeatEndDate.getMonth());
-      setDraftReDay(repeatEndDate.getDate());
+      if (Platform.OS === 'android') {
+        DateTimePickerAndroid.open({
+          value: repeatEndDate,
+          mode: 'date',
+          design: 'default',
+          positiveButton: { label: 'OK' },
+          negativeButton: { label: 'Cancel' },
+          onChange: (event, date) => {
+            if (event.type === 'set' && date && Number.isFinite(date.getTime())) {
+              setRepeatEndType('date');
+              setRepeatEndDate(makeDate(date.getFullYear(), date.getMonth(), date.getDate()));
+            }
+          },
+        });
+        return;
+      }
       setRepeatEndVisible(true);
-    };
-
-    const handleSelectReMonth = (_idx: number, item: WheelItem<number>) => {
-      const nextMonth = item.value;
-      const maxD = daysInMonth(draftReYear, nextMonth);
-      setDraftReMonth(nextMonth);
-      if (draftReDay > maxD) setDraftReDay(maxD);
-    };
-
-    const handleSelectReYear = (_idx: number, item: WheelItem<number>) => {
-      const nextYear = item.value;
-      const maxD = daysInMonth(nextYear, draftReMonth);
-      setDraftReYear(nextYear);
-      if (draftReDay > maxD) setDraftReDay(maxD);
-    };
-
-    const handleConfirmRepeatEnd = () => {
-      const maxD = daysInMonth(draftReYear, draftReMonth);
-      const safeD = Math.min(draftReDay, maxD);
-      setRepeatEndDate(makeDate(draftReYear, draftReMonth, safeD));
-      setRepeatEndVisible(false);
     };
 
     // ------------------------------------------------------------------------
@@ -1119,187 +927,58 @@ const StudySakhaScheduleSection = forwardRef<StudySakhaScheduleRef, StudySakhaSc
           </Pressable>
         </Modal>
 
-        {/* ================================================================ */}
-        {/* SUB-POPUP C: "REPEAT END" 3D WHEEL DIALOG (Exact Screenshot 3)   */}
-        {/* ================================================================ */}
-        <Modal
+        <WebDatePicker
           visible={repeatEndVisible}
-          transparent
-          animationType="fade"
-          onRequestClose={() => setRepeatEndVisible(false)}
-        >
-          <Pressable
-            style={styles.centeredDialogBackdrop}
-            onPress={() => setRepeatEndVisible(false)}
-          >
-            <Pressable style={styles.repeatEndDialogCard} onPress={() => {}}>
-              <Text style={styles.repeatEndTitle}>Repeat end</Text>
+          value={toKey(repeatEndDate)}
+          title="Repeat end"
+          palette={{ card: '#FFFFFF', field: '#F8FAFC', text: '#0F172A', muted: '#64748B', blue: '#0B8F87', border: '#CBD5E1' }}
+          parseDate={parsePickerDate}
+          formatDate={formatPickerDate}
+          onSave={(value) => {
+            setRepeatEndType('date');
+            setRepeatEndDate(parsePickerDate(value));
+            setRepeatEndVisible(false);
+          }}
+          onCancel={() => setRepeatEndVisible(false)}
+        />
 
-              {/* 3-Column Cylindrical Wheel Picker: Month | Day | Year */}
-              <View style={styles.wheelViewport}>
-                <View pointerEvents="none" style={styles.wheelHighlightBar} />
-
-                <View style={styles.wheelColumnsRow}>
-                  <DrumWheel
-                    items={reMonthOptions}
-                    selectedIndex={draftReMonth}
-                    onSelectIndex={handleSelectReMonth}
-                    flex={1.45}
-                  />
-                  <DrumWheel
-                    items={reDayOptions}
-                    selectedIndex={Math.max(0, Math.min(draftReDay - 1, reDayOptions.length - 1))}
-                    onSelectIndex={(_idx, item) => setDraftReDay(item.value)}
-                    flex={0.75}
-                  />
-                  <DrumWheel
-                    items={reYearOptions}
-                    selectedIndex={Math.max(0, draftReYear - startYear)}
-                    onSelectIndex={handleSelectReYear}
-                    flex={1}
-                  />
-                </View>
-
-                {/* Top & Bottom Soft Fade Masks */}
-                <View pointerEvents="none" style={styles.wheelFadeTop} />
-                <View pointerEvents="none" style={styles.wheelFadeBottom} />
-              </View>
-
-              {/* Bottom-Right Teal OK Button */}
-              <View style={styles.repeatEndFooter}>
-                <TouchableOpacity
-                  activeOpacity={0.7}
-                  onPress={() => {
-                    setRepeatEndType('never');
-                    setRepeatEndVisible(false);
-                  }}
-                  style={styles.repeatEndOkBtn}
-                >
-                  <Text style={styles.repeatEndOkText}>Never</Text>
-                </TouchableOpacity>
-                <TouchableOpacity
-                  activeOpacity={0.7}
-                  onPress={() => {
-                    setRepeatEndType('date');
-                    handleConfirmRepeatEnd();
-                  }}
-                  style={styles.repeatEndOkBtn}
-                >
-                  <Text style={styles.repeatEndOkText}>OK</Text>
-                </TouchableOpacity>
-              </View>
-            </Pressable>
-          </Pressable>
-        </Modal>
-
-        {/* ================================================================ */}
-        {/* SUB-POPUP D: START / END TIME BOTTOM WHEEL SHEET (Screenshot 5)  */}
-        {/* ================================================================ */}
-        <Modal
-          visible={timeSheetTarget !== null}
-          transparent
-          animationType="slide"
-          onRequestClose={() => setTimeSheetTarget(null)}
-        >
-          <Pressable
-            style={styles.bottomSheetBackdrop}
-            onPress={() => setTimeSheetTarget(null)}
-          >
-            <Pressable
-              style={[styles.timeWheelSheet, availableContentWidth ? { width: availableContentWidth } : null]}
-              onPress={() => {}}
-            >
-              {/* Header: Start time / End time + Done */}
-              <View style={styles.timeSheetHeader}>
-                <Text style={styles.timeSheetTitle}>
-                  {timeSheetTarget === 'end'
-                    ? allDay
-                      ? 'End date'
-                      : 'End time'
-                    : allDay
-                    ? 'Start date'
-                    : 'Start time'}
-                </Text>
-                <TouchableOpacity
-                  activeOpacity={0.7}
-                  onPress={() => setTimeSheetTarget(null)}
-                  style={styles.timeSheetDoneBtn}
-                >
-                  <Text style={styles.timeSheetDoneText}>Done</Text>
-                </TouchableOpacity>
-              </View>
-
-              {/* 4-Column (Date | Hour | Min | AM/PM) or 1-Column (All day) Wheel */}
-              <View style={styles.wheelViewport}>
-                <View pointerEvents="none" style={styles.wheelHighlightBar} />
-
-                <View style={styles.wheelColumnsRow}>
-                  <DrumWheel
-                    items={timeDateOptions}
-                    selectedIndex={activeDateIdx}
-                    onSelectIndex={(_idx, item) =>
-                      updateTimeFromWheel(
-                        item.value,
-                        activeTimeParts.h12,
-                        activeTimeParts.min,
-                        activeTimeParts.period
-                      )
-                    }
-                    flex={allDay ? 1 : 4}
-                  />
-
-                  {!allDay && (
-                    <>
-                      <DrumWheel
-                        items={hourOptions}
-                        selectedIndex={activeTimeParts.h12 - 1}
-                        onSelectIndex={(_idx, item) =>
-                          updateTimeFromWheel(
-                            activeTimeDate,
-                            item.value,
-                            activeTimeParts.min,
-                            activeTimeParts.period
-                          )
-                        }
-                        flex={0.75}
-                      />
-                      <DrumWheel
-                        items={minuteOptions}
-                        selectedIndex={activeTimeParts.min}
-                        onSelectIndex={(_idx, item) =>
-                          updateTimeFromWheel(
-                            activeTimeDate,
-                            activeTimeParts.h12,
-                            item.value,
-                            activeTimeParts.period
-                          )
-                        }
-                        flex={0.75}
-                      />
-                      <DrumWheel
-                        items={periodOptions}
-                        selectedIndex={activeTimeParts.period === 'AM' ? 0 : 1}
-                        onSelectIndex={(_idx, item) =>
-                          updateTimeFromWheel(
-                            activeTimeDate,
-                            activeTimeParts.h12,
-                            activeTimeParts.min,
-                            item.value
-                          )
-                        }
-                        flex={0.8}
-                      />
-                    </>
-                  )}
-                </View>
-
-                {/* Top & Bottom Soft Fade Masks */}
-                <View pointerEvents="none" style={styles.wheelFadeTop} />
-                <View pointerEvents="none" style={styles.wheelFadeBottom} />
-              </View>
-            </Pressable>
-          </Pressable>
-        </Modal>
+        {Platform.OS !== 'android' && webPickerTarget ? (
+          <>
+            <WebDatePicker
+              visible={webPickerStep === 'date'}
+              value={webPickerDate}
+              title={webPickerTarget === 'start' ? 'Start date' : 'End date'}
+              palette={{ card: '#FFFFFF', field: '#F8FAFC', text: '#0F172A', muted: '#64748B', blue: '#0B8F87', border: '#CBD5E1' }}
+              parseDate={parsePickerDate}
+              formatDate={formatPickerDate}
+              onSave={(value) => {
+                setWebPickerDate(value);
+                if (allDay) {
+                  commitPickerValue(webPickerTarget, parsePickerDate(value), 0);
+                  setWebPickerTarget(null);
+                } else {
+                  setWebPickerStep('time');
+                }
+              }}
+              onCancel={() => setWebPickerTarget(null)}
+            />
+            <WebTimePicker
+              visible={webPickerStep === 'time'}
+              title={webPickerTarget === 'start' ? 'Start time' : 'End time'}
+              mode="single"
+              startTime={webPickerTime}
+              endTime={webPickerTime}
+              palette={{ card: '#FFFFFF', field: '#F8FAFC', text: '#0F172A', muted: '#64748B', blue: '#0B8F87', border: '#CBD5E1' }}
+              parseTime={parsePickerTime}
+              formatTime={formatPickerTime}
+              onSave={(value) => {
+                commitPickerValue(webPickerTarget, parsePickerDate(webPickerDate), parsePickerMinutes(value));
+                setWebPickerTarget(null);
+              }}
+              onCancel={() => setWebPickerTarget(null)}
+            />
+          </>
+        ) : null}
       </View>
     );
   }
@@ -1657,146 +1336,4 @@ const styles = StyleSheet.create({
     color: '#0b726e',
   },
 
-  // Sub-Popup C: Repeat End 3D Wheel Dialog
-  repeatEndDialogCard: {
-    width: '100%',
-    maxWidth: 330,
-    backgroundColor: '#ffffff',
-    borderRadius: 26,
-    paddingHorizontal: 20,
-    paddingTop: 20,
-    paddingBottom: 14,
-    ...Platform.select({
-      ios: {
-        shadowColor: '#000',
-        shadowOffset: { width: 0, height: 10 },
-        shadowOpacity: 0.22,
-        shadowRadius: 20,
-      },
-      android: {
-        elevation: 14,
-      },
-    }),
-  },
-  repeatEndTitle: {
-    fontSize: 19,
-    fontWeight: '700',
-    color: '#0f172a',
-    marginBottom: 10,
-  },
-  repeatEndFooter: {
-    flexDirection: 'row',
-    justifyContent: 'flex-end',
-    gap: 8,
-    paddingTop: 10,
-    paddingRight: 4,
-  },
-  repeatEndOkBtn: {
-    paddingHorizontal: 16,
-    paddingVertical: 8,
-    borderRadius: 12,
-  },
-  repeatEndOkText: {
-    fontSize: 15,
-    fontWeight: '600',
-    color: '#0b726e',
-  },
-
-  // Sub-Popup D: Start / End Time Bottom Sheet
-  bottomSheetBackdrop: {
-    flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.4)',
-    justifyContent: 'flex-end',
-  },
-  timeWheelSheet: {
-    width: '100%',
-    maxWidth: '100%',
-    alignSelf: 'center',
-    backgroundColor: '#ffffff',
-    borderTopLeftRadius: 26,
-    borderTopRightRadius: 26,
-    paddingHorizontal: 16,
-    paddingTop: 16,
-    paddingBottom: Platform.OS === 'ios' ? 32 : 24,
-  },
-  timeSheetHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 4,
-    marginBottom: 8,
-  },
-  timeSheetTitle: {
-    fontSize: 17,
-    fontWeight: '500',
-    color: '#0f172a',
-  },
-  timeSheetDoneBtn: {
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 8,
-  },
-  timeSheetDoneText: {
-    fontSize: 14,
-    fontWeight: '600',
-    color: '#0b726e',
-  },
-
-  // Shared 3D Drum Wheel Styles
-  wheelViewport: {
-    height: WHEEL_VIEWPORT_H,
-    position: 'relative',
-    overflow: 'hidden',
-  },
-  wheelHighlightBar: {
-    position: 'absolute',
-    top: (WHEEL_VIEWPORT_H - WHEEL_ITEM_H) / 2,
-    left: 0,
-    right: 0,
-    height: WHEEL_ITEM_H,
-    backgroundColor: '#f3f4f6',
-    borderRadius: 12,
-  },
-  wheelColumnsRow: {
-    flex: 1,
-    flexDirection: 'row',
-    paddingHorizontal: 4,
-  },
-  wheelColumn: {
-    height: WHEEL_VIEWPORT_H,
-  },
-  wheelContentContainer: {
-    paddingVertical: WHEEL_PADDING_V,
-  },
-  wheelOptionRow: {
-    height: WHEEL_ITEM_H,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  wheelOptionText: {
-    fontSize: 18,
-    fontWeight: '400',
-    color: '#374151',
-    letterSpacing: -0.2,
-  },
-  wheelOptionTextSelected: {
-    fontWeight: '500',
-    color: '#111827',
-  },
-  wheelFadeTop: {
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
-    height: 36,
-    backgroundColor: 'rgba(255,255,255,0.68)',
-  },
-  wheelFadeBottom: {
-    position: 'absolute',
-    bottom: 0,
-    left: 0,
-    right: 0,
-    height: 36,
-    backgroundColor: 'rgba(255,255,255,0.68)',
-  },
 });

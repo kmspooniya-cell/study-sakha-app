@@ -1587,18 +1587,12 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
   });
   const [recoveryDraftError, setRecoveryDraftError] = useState('');
   const [recoveryBusy, setRecoveryBusy] = useState(false);
-  const [keyboardVisible, setKeyboardVisible] = useState(false);
 
   useEffect(() => {
-    if (!sheetMounted || Platform.OS === 'web') return undefined;
-    const show = Keyboard.addListener('keyboardDidShow', () => setKeyboardVisible(true));
-    const hide = Keyboard.addListener('keyboardDidHide', () => setKeyboardVisible(false));
-    return () => {
-      show.remove();
-      hide.remove();
-    };
-  }, [sheetMounted]);
-
+    if (selectPicker || datePickerTarget || timePickerTarget || coverPhotoModalOpen) {
+      Keyboard.dismiss();
+    }
+  }, [coverPhotoModalOpen, datePickerTarget, selectPicker, timePickerTarget]);
   // Toast state & animations
   const [toastMessage, setToastMessage] = useState('');
   const toastTimerRef = useRef(null);
@@ -1746,7 +1740,7 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
 
   const closeBottomSheet = useCallback(() => {
     setSheetOpen(false);
-    setKeyboardVisible(false);
+    Keyboard.dismiss();
     Animated.parallel([
       Animated.timing(sheetBackdropOpacity, {
         toValue: 0,
@@ -4311,7 +4305,7 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
       <Modal visible={sheetMounted} transparent animationType="none" onRequestClose={closeBottomSheet}>
         <KeyboardAvoidingView
           behavior={Platform.OS === 'ios' ? 'padding' : Platform.OS === 'android' ? 'height' : undefined}
-          style={{ flex: 1, justifyContent: 'flex-end', alignItems: 'center' }}
+          style={{ flex: 1, justifyContent: 'flex-end', alignItems: 'center', paddingBottom: insets.bottom }}
         >
           <Animated.View
             style={[
@@ -4326,10 +4320,8 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
             style={[
               styles.bottomSheetPanel,
               {
-                height: keyboardVisible ? undefined : Math.min(height * 0.9, height - insets.top - insets.bottom),
-                maxHeight: height - insets.top - insets.bottom,
-                flexShrink: 1,
-                paddingBottom: insets.bottom,
+                height: '90%',
+                maxHeight: '100%',
                 backgroundColor: theme.bgSurface,
                 borderTopColor: theme.borderDefault,
                 transform: [{ translateY: sheetTranslateY }],

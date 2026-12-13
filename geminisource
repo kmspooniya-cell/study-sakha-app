@@ -1,1661 +1,2744 @@
 ```react
 import React, {
-  forwardRef,
+  Component,
+  ErrorInfo,
+  ReactNode,
   useCallback,
   useEffect,
-  useImperativeHandle,
   useMemo,
   useRef,
   useState,
 } from 'react';
 import {
   Animated,
+  Easing,
+  KeyboardAvoidingView,
   Modal,
-  NativeScrollEvent,
-  NativeSyntheticEvent,
+  PanResponder,
   Platform,
   Pressable,
+  SafeAreaView,
   ScrollView,
+  StatusBar,
   StyleSheet,
   Text,
   TextInput,
   TouchableOpacity,
   View,
 } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
 
-// ============================================================================
-// 1. TYPES & PUBLIC INTERFACES
-// ============================================================================
+/* ============================================================================
+ * 1. TYPES & CONSTANTS (Study Sakha — New Task Screen)
+ * ========================================================================== */
 
-export type RepeatOptionId =
-  | 'Not set'
-  | 'Every day'
-  | 'Every week'
-  | 'Every 2 weeks'
-  | 'Every month'
-  | 'Every year'
-  | 'Custom';
+export type TabKey = 'Tasks' | 'Classes' | 'Exams' | 'Vacations' | 'Activities';
+export type ScheduleTarget = 'start' | 'end';
+export type ClockMode = 'hour' | 'minute';
+export type Period = 'AM' | 'PM';
+export type ToastType = 'success' | 'error';
 
-export type CustomRepeatUnit = 'day' | 'week' | 'month';
-
-export interface CustomRepeatConfig {
-  every: number;
-  unit: CustomRepeatUnit;
-  weekdays: number[]; // 0 (Sun) - 6 (Sat)
+export interface TimeValue {
+  hour: number;   // 1..12
+  minute: number; // 0..59
+  period: Period;
 }
 
-export interface ScheduleData {
+export interface SubjectOption {
+  name: string;
+  color: string;
+}
+
+export interface SavedTask {
+  id: number;
+  category: TabKey;
+  title: string;
+  subject: string;
+  type: string;
   allDay: boolean;
   startDate: Date;
-  startDateKey: string;
-  startMin: number;
-  startTimeFormatted: string;
+  startTime: TimeValue;
   endDate: Date;
-  endDateKey: string;
-  endMin: number;
-  endTimeFormatted: string;
-  durationMin: number;
-  repeat: RepeatOptionId;
-  repeatLabel: string;
-  customRepeat: CustomRepeatConfig;
-  repeatEndDate: Date;
-  repeatEndFormatted: string;
+  endTime: TimeValue;
+  scheduleSummary: string;
+  occurs: string;
+  repeatFrequency: string;
+  details: string;
 }
 
-export interface StudySakhaScheduleProps {
-  /** Initial date selected from your Study Sakha calendar */
-  initialDate?: Date;
-  /** Optional callback fired whenever any schedule value changes */
-  onChange?: (data: ScheduleData) => void;
+export interface NewTaskScreenProps {
+  /** Optional callback for Study Sakha parent screen to persist saved tasks */
+  onSaveTask?: (task: SavedTask) => void;
+  /** Initial free task count shown on the Save CTA button */
+  initialFreeTasksRemaining?: number;
 }
 
-export interface StudySakhaScheduleRef {
-  /** Returns current schedule data object */
-  getData: () => ScheduleData;
-  /** Updates Start & End date when user taps a date on calendar */
-  setDate: (dateObj: Date) => void;
-  /** Syncs End time when parent Duration (+/-) stepper changes */
-  setDuration: (mins: number) => void;
-  /** Resets the schedule section to default values for a date */
-  reset: (dateObj?: Date) => void;
-}
+const COLORS = {
+  white: '#FFFFFF',
+  textPrimary: '#1E1E1E',
+  textDark: '#212121',
+  textSecondary: '#374151',
+  textMuted: '#6B7280',
+  labelGray: '#5C6470',
+  placeholder: '#8E95A2',
+  inputBg: '#F3F4F6',
+  borderLight: '#E5E7EB',
+  borderSubtle: '#F3F4F6',
+  brandBlue: '#4888E5',
+  brandBlueDark: '#3675D2',
+  brandBlueTint: 'rgba(72, 136, 229, 0.10)',
+  brandBlueBorder: 'rgba(72, 136, 229, 0.30)',
+  crownCyan: '#00A3E0',
+  materialTeal: '#00897B',
+  materialTealTint: 'rgba(0, 137, 123, 0.12)',
+  dialBg: '#EEEEEE',
+  toggleOff: '#E2E8F0',
+  dotGray: '#8E96A4',
+  dottedLine: '#B8C0CC',
+  toastDark: '#1F2937',
+  toastError: '#DC2626',
+  backdrop: 'rgba(0, 0, 0, 0.55)',
+};
 
-interface WheelItem<T> {
-  value: T;
-  label: string;
-  key?: string;
-}
+const TABS: TabKey[] = ['Tasks', 'Classes', 'Exams', 'Vacations', 'Activities'];
 
-// ============================================================================
-// 2. CONSTANTS & DATE/TIME HELPERS
-// ============================================================================
+const TAB_TITLE_MAP: Record<TabKey, { heading: string; placeholder: string }> = {
+  Tasks: { heading: 'New Task', placeholder: 'Task Title' },
+  Classes: { heading: 'New Class', placeholder: 'Class Title' },
+  Exams: { heading: 'New Exam', placeholder: 'Exam Title' },
+  Vacations: { heading: 'New Vacation', placeholder: 'Vacation Name' },
+  Activities: { heading: 'New Activity', placeholder: 'Activity Title' },
+};
 
-const MONTHS_FULL = [
-  'January',
-  'February',
-  'March',
-  'April',
-  'May',
-  'June',
-  'July',
-  'August',
-  'September',
-  'October',
-  'November',
-  'December',
+const SUBJECT_OPTIONS: SubjectOption[] = [
+  { name: 'Mathematics', color: '#3B82F6' },
+  { name: 'Physics', color: '#8B5CF6' },
+  { name: 'Chemistry', color: '#10B981' },
+  { name: 'Computer Science', color: '#0EA5E9' },
+  { name: 'Biology', color: '#22C55E' },
+  { name: 'English Literature', color: '#F59E0B' },
+  { name: 'History', color: '#EF4444' },
+  { name: 'General Study', color: '#64748B' },
 ];
 
-const MONTHS_SHORT = [
-  'Jan',
-  'Feb',
-  'Mar',
-  'Apr',
-  'May',
-  'Jun',
-  'Jul',
-  'Aug',
-  'Sep',
-  'Oct',
-  'Nov',
-  'Dec',
+const TYPE_OPTIONS: string[] = [
+  'Assignment',
+  'Homework',
+  'Revision',
+  'Project',
+  'Lab Report',
+  'Reading',
+  'Mock Test',
 ];
 
-const DAYS_SHORT = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-const WEEKDAY_LETTERS = ['S', 'M', 'T', 'W', 'T', 'F', 'S'];
-
-const WHEEL_ITEM_H = 44;
-const WHEEL_VIEWPORT_H = 216;
-const WHEEL_PADDING_V = (WHEEL_VIEWPORT_H - WHEEL_ITEM_H) / 2; // 86
-
-const REPEAT_OPTIONS: Array<{ id: RepeatOptionId; label: string }> = [
-  { id: 'Not set', label: 'Not set' },
-  { id: 'Every day', label: 'Every day' },
-  { id: 'Every week', label: 'Every week' },
-  { id: 'Every 2 weeks', label: 'Every 2 weeks' },
-  { id: 'Every month', label: 'Every month' },
-  { id: 'Every year', label: 'Every year' },
-  { id: 'Custom', label: 'Custom' },
+const REPEAT_OPTIONS: string[] = [
+  'Not set',
+  'Daily',
+  'Weekly',
+  'Mon–Fri',
+  'Monthly',
 ];
 
-const CUSTOM_UNITS: Array<{ value: CustomRepeatUnit; label: string }> = [
-  { value: 'day', label: 'day(s)' },
-  { value: 'week', label: 'week(s)' },
-  { value: 'month', label: 'month(s)' },
+const SHORT_DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const SHORT_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const FULL_MONTHS = [
+  'January', 'February', 'March', 'April', 'May', 'June',
+  'July', 'August', 'September', 'October', 'November', 'December',
 ];
+const WEEKDAY_INITIALS = ['S', 'M', 'T', 'W', 'T', 'F', 'S'];
+const YEARS_LIST = Array.from({ length: 16 }, (_, i) => 2020 + i); // 2020..2035
 
-function makeDate(y: number, m: number, d: number): Date {
-  return new Date(y, m, d, 0, 0, 0, 0);
+// Analog Watch Dial Geometry (Exact match to prototype)
+const DIAL_SIZE = 248;
+const DIAL_RADIUS = DIAL_SIZE / 2; // 124
+const NUMBER_RADIUS = 94;
+const YEAR_ROW_HEIGHT = 52;
+
+/* ============================================================================
+ * 2. PURE HELPER UTILITIES
+ * ========================================================================== */
+
+const pad2 = (n: number): string => String(n).padStart(2, '0');
+
+const formatDateShort = (date: Date): string =>
+  `${SHORT_DAYS[date.getDay()]}, ${date.getDate()} ${SHORT_MONTHS[date.getMonth()]}`;
+
+/** Matches "Sun, 12/13" style */
+const formatDateNumeric = (date: Date): string =>
+  `${SHORT_DAYS[date.getDay()]}, ${date.getMonth() + 1}/${date.getDate()}`;
+
+/** Matches "9:00 AM" / "10:00 AM" style */
+const formatTime12h = (t: TimeValue): string =>
+  `${t.hour}:${pad2(t.minute)} ${t.period}`;
+
+const isSameCalendarDay = (d1: Date, d2: Date): boolean =>
+  d1.getFullYear() === d2.getFullYear() &&
+  d1.getMonth() === d2.getMonth() &&
+  d1.getDate() === d2.getDate();
+
+const stripTime = (date: Date): Date =>
+  new Date(date.getFullYear(), date.getMonth(), date.getDate());
+
+const timeToMinutes24 = (t: TimeValue): number => {
+  let h = t.hour % 12;
+  if (t.period === 'PM') h += 12;
+  return h * 60 + t.minute;
+};
+
+const minutes24ToTime = (totalMins: number): TimeValue => {
+  const wrapped = ((totalMins % 1440) + 1440) % 1440;
+  const h24 = Math.floor(wrapped / 60);
+  const minute = wrapped % 60;
+  const period: Period = h24 >= 12 ? 'PM' : 'AM';
+  const hour = h24 % 12 === 0 ? 12 : h24 % 12;
+  return { hour, minute, period };
+};
+
+/* ============================================================================
+ * 3. ERROR BOUNDARY (Prevents unexpected runtime crashes in production)
+ * ========================================================================== */
+
+interface ErrorBoundaryProps {
+  children: ReactNode;
 }
 
-function toKey(dt: Date): string {
-  return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(
-    dt.getDate()
-  ).padStart(2, '0')}`;
+interface ErrorBoundaryState {
+  hasError: boolean;
+  errorMessage: string;
 }
 
-function addDays(dt: Date, offset: number): Date {
-  return makeDate(dt.getFullYear(), dt.getMonth(), dt.getDate() + offset);
-}
+class ScreenErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundaryState> {
+  constructor(props: ErrorBoundaryProps) {
+    super(props);
+    this.state = { hasError: false, errorMessage: '' };
+  }
 
-function formatRowShortDate(dt: Date): string {
-  return `${DAYS_SHORT[dt.getDay()]}, ${dt.getMonth() + 1}/${dt.getDate()}`;
-}
+  static getDerivedStateFromError(error: Error): ErrorBoundaryState {
+    return { hasError: true, errorMessage: error?.message || 'Unexpected error' };
+  }
 
-function formatRepeatEndDate(dt: Date): string {
-  return `${dt.getMonth() + 1}/${dt.getDate()}/${dt.getFullYear()}`;
-}
+  componentDidCatch(error: Error, info: ErrorInfo): void {
+    // Hook into Study Sakha crash logger if available
+    console.error('[NewTaskScreen ErrorBoundary]', error, info.componentStack);
+  }
 
-function minsToParts(totalMins: number) {
-  const norm = ((totalMins % 1440) + 1440) % 1440;
-  const h24 = Math.floor(norm / 60);
-  const min = norm % 60;
-  const period: 'AM' | 'PM' = h24 >= 12 ? 'PM' : 'AM';
-  const h12 = h24 % 12 === 0 ? 12 : h24 % 12;
-  return {
-    h12,
-    min,
-    period,
-    str: `${h12}:${String(min).padStart(2, '0')} ${period}`,
+  handleReset = () => {
+    this.setState({ hasError: false, errorMessage: '' });
   };
-}
 
-function partsToMins(h12: number, min: number, period: 'AM' | 'PM'): number {
-  let h24 = h12 % 12;
-  if (period === 'PM') h24 += 12;
-  return h24 * 60 + min;
-}
-
-function daysInMonth(year: number, monthIdx: number): number {
-  return new Date(year, monthIdx + 1, 0).getDate();
-}
-
-// ============================================================================
-// 3. 3D DRUM WHEEL PICKER COMPONENT (60fps Animated Cylindrical Wheel)
-// ============================================================================
-
-interface DrumWheelProps<T> {
-  items: WheelItem<T>[];
-  selectedIndex: number;
-  onSelectIndex: (index: number, item: WheelItem<T>) => void;
-  flex?: number;
-}
-
-function DrumWheel<T>({ items, selectedIndex, onSelectIndex, flex = 1 }: DrumWheelProps<T>) {
-  const scrollRef = useRef<ScrollView | null>(null);
-  const scrollY = useRef(new Animated.Value(selectedIndex * WHEEL_ITEM_H)).current;
-  const lastCommittedIdx = useRef<number>(selectedIndex);
-  const isMountedRef = useRef<boolean>(false);
-
-  // Sync scroll position when selectedIndex or items list changes externally
-  useEffect(() => {
-    const safeIdx = Math.max(0, Math.min(selectedIndex, Math.max(0, items.length - 1)));
-    lastCommittedIdx.current = safeIdx;
-
-    const scrollToTarget = () => {
-      const targetY = safeIdx * WHEEL_ITEM_H;
-      scrollRef.current?.scrollTo({ y: targetY, animated: false });
-      scrollY.setValue(targetY);
-    };
-
-    if (!isMountedRef.current) {
-      isMountedRef.current = true;
-      const timer = setTimeout(scrollToTarget, 30);
-      return () => clearTimeout(timer);
-    } else {
-      scrollToTarget();
+  render() {
+    if (this.state.hasError) {
+      return (
+        <SafeAreaView style={styles.errorContainer}>
+          <Text style={styles.errorTitle}>Something went wrong</Text>
+          <Text style={styles.errorSubtext}>{this.state.errorMessage}</Text>
+          <TouchableOpacity style={styles.errorRetryBtn} onPress={this.handleReset}>
+            <Text style={styles.errorRetryText}>Reload Screen</Text>
+          </TouchableOpacity>
+        </SafeAreaView>
+      );
     }
-  }, [selectedIndex, items.length, scrollY]);
+    return this.props.children;
+  }
+}
 
-  const commitOffset = useCallback(
-    (offsetY: number) => {
-      if (!items.length) return;
-      const rawIdx = Math.round(offsetY / WHEEL_ITEM_H);
-      const clamped = Math.max(0, Math.min(rawIdx, items.length - 1));
-      if (clamped !== lastCommittedIdx.current) {
-        lastCommittedIdx.current = clamped;
-        onSelectIndex(clamped, items[clamped]);
-      }
-    },
-    [items, onSelectIndex]
-  );
+/* ============================================================================
+ * 4. ZERO-DEPENDENCY PURE REACT NATIVE ICONS
+ *    (Guarantees 100% compatibility without react-native-svg or icon packs)
+ * ========================================================================== */
 
-  const handleMomentumEnd = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
-    commitOffset(e.nativeEvent.contentOffset.y);
-  };
-
-  const handleScrollEndDrag = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
-    const velocityY = e.nativeEvent.velocity?.y ?? 0;
-    if (Math.abs(velocityY) < 0.05) {
-      commitOffset(e.nativeEvent.contentOffset.y);
-    }
-  };
-
-  const handleTapItem = (idx: number) => {
-    scrollRef.current?.scrollTo({ y: idx * WHEEL_ITEM_H, animated: true });
-    if (idx !== lastCommittedIdx.current && items[idx]) {
-      lastCommittedIdx.current = idx;
-      onSelectIndex(idx, items[idx]);
-    }
-  };
+const ChevronIcon: React.FC<{
+  direction?: 'down' | 'right' | 'left';
+  rotated?: boolean;
+  color?: string;
+  size?: number;
+}> = ({ direction = 'down', rotated = false, color = '#4B5563', size = 9 }) => {
+  let deg = 45; // down
+  if (direction === 'right') deg = -45;
+  if (direction === 'left') deg = 135;
+  if (rotated) deg += direction === 'down' ? 180 : 90;
 
   return (
-    <View style={[styles.wheelColumn, { flex }]}>
-      <Animated.ScrollView
-        ref={scrollRef as any}
-        nestedScrollEnabled
-        showsVerticalScrollIndicator={false}
-        snapToInterval={WHEEL_ITEM_H}
-        decelerationRate="fast"
-        bounces={false}
-        contentContainerStyle={styles.wheelContentContainer}
-        scrollEventThrottle={16}
-        onScroll={Animated.event([{ nativeEvent: { contentOffset: { y: scrollY } } }], {
-          useNativeDriver: true,
-        })}
-        onMomentumScrollEnd={handleMomentumEnd}
-        onScrollEndDrag={handleScrollEndDrag}
-      >
-        {items.map((item, idx) => {
-          const centerY = idx * WHEEL_ITEM_H;
-          const inputRange = [
-            centerY - WHEEL_ITEM_H * 2,
-            centerY - WHEEL_ITEM_H,
-            centerY,
-            centerY + WHEEL_ITEM_H,
-            centerY + WHEEL_ITEM_H * 2,
-          ];
-
-          const opacity = scrollY.interpolate({
-            inputRange,
-            outputRange: [0.22, 0.58, 1, 0.58, 0.22],
-            extrapolate: 'clamp',
-          });
-
-          const scale = scrollY.interpolate({
-            inputRange,
-            outputRange: [0.76, 0.9, 1.05, 0.9, 0.76],
-            extrapolate: 'clamp',
-          });
-
-          const rotateX = scrollY.interpolate({
-            inputRange,
-            outputRange: ['42deg', '18deg', '0deg', '-18deg', '-42deg'],
-            extrapolate: 'clamp',
-          });
-
-          const isSelected = idx === selectedIndex;
-
-          return (
-            <Pressable
-              key={`${item.key ?? item.label}-${idx}`}
-              onPress={() => handleTapItem(idx)}
-              style={styles.wheelOptionRow}
-            >
-              <Animated.Text
-                numberOfLines={1}
-                style={[
-                  styles.wheelOptionText,
-                  isSelected && styles.wheelOptionTextSelected,
-                  {
-                    opacity,
-                    transform: [{ perspective: 500 }, { rotateX }, { scale }],
-                  },
-                ]}
-              >
-                {item.label}
-              </Animated.Text>
-            </Pressable>
-          );
-        })}
-      </Animated.ScrollView>
-    </View>
-  );
-}
-
-// ============================================================================
-// 4. CUSTOM GREEN TOGGLE SWITCH (Exact Screenshot 2 Visuals)
-// ============================================================================
-
-interface AllDayToggleProps {
-  value: boolean;
-  onToggle: () => void;
-}
-
-const AllDayToggle: React.FC<AllDayToggleProps> = ({ value, onToggle }) => {
-  const anim = useRef(new Animated.Value(value ? 1 : 0)).current;
-
-  useEffect(() => {
-    Animated.timing(anim, {
-      toValue: value ? 1 : 0,
-      duration: 180,
-      useNativeDriver: false,
-    }).start();
-  }, [value, anim]);
-
-  const bgColor = anim.interpolate({
-    inputRange: [0, 1],
-    outputRange: ['#e2e8f0', '#19c452'],
-  });
-
-  const thumbTranslateX = anim.interpolate({
-    inputRange: [0, 1],
-    outputRange: [0, 20],
-  });
-
-  return (
-    <Pressable
-      onPress={onToggle}
-      accessibilityRole="switch"
-      accessibilityState={{ checked: value }}
-      accessibilityLabel="Toggle All day"
-    >
-      <Animated.View style={[styles.toggleTrack, { backgroundColor: bgColor }]}>
-        <Animated.View
-          style={[styles.toggleThumb, { transform: [{ translateX: thumbTranslateX }] }]}
-        />
-      </Animated.View>
-    </Pressable>
+    <View
+      style={{
+        width: size,
+        height: size,
+        borderRightWidth: 2,
+        borderBottomWidth: 2,
+        borderColor: color,
+        transform: [{ rotate: `${deg}deg` }],
+      }}
+    />
   );
 };
 
-// ============================================================================
-// 5. MAIN SCHEDULE SECTION COMPONENT
-// ============================================================================
+const SunIcon: React.FC<{ color?: string }> = ({ color = COLORS.placeholder }) => (
+  <View style={iconStyles.sunWrapper}>
+    <View style={[iconStyles.sunCore, { borderColor: color }]} />
+    {[0, 45, 90, 135, 180, 225, 270, 315].map((angle) => (
+      <View
+        key={angle}
+        style={[
+          iconStyles.sunRayWrap,
+          { transform: [{ rotate: `${angle}deg` }] },
+        ]}
+      >
+        <View style={[iconStyles.sunRay, { backgroundColor: color }]} />
+      </View>
+    ))}
+  </View>
+);
 
-const StudySakhaScheduleSection = forwardRef<StudySakhaScheduleRef, StudySakhaScheduleProps>(
-  ({ initialDate, onChange }, ref) => {
-    const today = useMemo(() => {
-      const n = new Date();
-      return makeDate(n.getFullYear(), n.getMonth(), n.getDate());
-    }, []);
-    const todayKey = useMemo(() => toKey(today), [today]);
+const RepeatIcon: React.FC<{ color?: string }> = ({ color = COLORS.placeholder }) => (
+  <View style={iconStyles.repeatWrap}>
+    <Text style={[iconStyles.glyphText, { color, fontSize: 18 }]}>⇄</Text>
+  </View>
+);
 
-    const baseDate = useMemo(() => {
-      if (!initialDate) return today;
-      return makeDate(
-        initialDate.getFullYear(),
-        initialDate.getMonth(),
-        initialDate.getDate()
-      );
-    }, [initialDate, today]);
+const CrownIcon: React.FC<{ color?: string }> = ({ color = COLORS.crownCyan }) => (
+  <View style={iconStyles.crownWrap}>
+    <Text style={{ color, fontSize: 13, lineHeight: 15, fontWeight: '700' }}>♛</Text>
+  </View>
+);
 
-    // ------------------------------------------------------------------------
-    // CORE SCHEDULE STATE
-    // ------------------------------------------------------------------------
-    const [allDay, setAllDay] = useState<boolean>(false);
-    const [startDate, setStartDate] = useState<Date>(baseDate);
-    const [startMin, setStartMin] = useState<number>(9 * 60); // 9:00 AM
-    const [endDate, setEndDate] = useState<Date>(baseDate);
-    const [endMin, setEndMin] = useState<number>(10 * 60); // 10:00 AM
-    const [durationMin, setDurationMin] = useState<number>(60);
-    const [repeat, setRepeat] = useState<RepeatOptionId>('Not set');
-    const [customEveryNum, setCustomEveryNum] = useState<number>(1);
-    const [customEveryUnit, setCustomEveryUnit] = useState<CustomRepeatUnit>('week');
-    const [customWeekdays, setCustomWeekdays] = useState<number[]>([baseDate.getDay()]);
-    const [customSummary, setCustomSummary] = useState<string>('Every 1 week');
-    const [repeatEndDate, setRepeatEndDate] = useState<Date>(() => makeDate(2034, 0, 1));
+const ChecklistIcon: React.FC<{ color?: string }> = ({ color = '#4B5563' }) => (
+  <View style={iconStyles.checklistBox}>
+    <View style={[iconStyles.checklistTopClip, { borderColor: color }]} />
+    <View style={[iconStyles.checklistFrame, { borderColor: color }]}>
+      <View style={[iconStyles.checklistLine, { backgroundColor: color }]} />
+      <View style={[iconStyles.checklistLineShort, { backgroundColor: color }]} />
+    </View>
+  </View>
+);
 
-    // ------------------------------------------------------------------------
-    // SUB-POPUP VISIBILITY STATES
-    // ------------------------------------------------------------------------
-    const [timeSheetTarget, setTimeSheetTarget] = useState<'start' | 'end' | null>(null);
-    const [repeatMenuVisible, setRepeatMenuVisible] = useState<boolean>(false);
-    const [customRepeatVisible, setCustomRepeatVisible] = useState<boolean>(false);
-    const [repeatEndVisible, setRepeatEndVisible] = useState<boolean>(false);
+const KeyboardIcon: React.FC<{ color?: string }> = ({ color = '#555555' }) => (
+  <View style={[iconStyles.keyboardFrame, { borderColor: color }]}>
+    <View style={iconStyles.keyboardRow}>
+      <View style={[iconStyles.keyDot, { backgroundColor: color }]} />
+      <View style={[iconStyles.keyDot, { backgroundColor: color }]} />
+      <View style={[iconStyles.keyDot, { backgroundColor: color }]} />
+      <View style={[iconStyles.keyDot, { backgroundColor: color }]} />
+    </View>
+    <View style={iconStyles.keyboardRow}>
+      <View style={[iconStyles.keyDot, { backgroundColor: color }]} />
+      <View style={[iconStyles.keySpace, { backgroundColor: color }]} />
+      <View style={[iconStyles.keyDot, { backgroundColor: color }]} />
+    </View>
+  </View>
+);
 
-    // Draft state for Custom Repeat Modal
-    const [draftCustomNumText, setDraftCustomNumText] = useState<string>('1');
-    const [draftCustomUnit, setDraftCustomUnit] = useState<CustomRepeatUnit>('week');
-    const [draftCustomWeekdays, setDraftCustomWeekdays] = useState<number[]>([baseDate.getDay()]);
+const DialClockIcon: React.FC<{ color?: string }> = ({ color = '#555555' }) => (
+  <View style={[iconStyles.clockCircle, { borderColor: color }]}>
+    <View style={[iconStyles.clockMinHand, { backgroundColor: color }]} />
+    <View style={[iconStyles.clockHourHand, { backgroundColor: color }]} />
+  </View>
+);
 
-    // Draft state for Repeat End Wheel Dialog
-    const startYear = useMemo(() => Math.min(2026, today.getFullYear()), [today]);
-    const [draftReYear, setDraftReYear] = useState<number>(2034);
-    const [draftReMonth, setDraftReMonth] = useState<number>(0);
-    const [draftReDay, setDraftReDay] = useState<number>(1);
+const CloseIcon: React.FC<{ color?: string }> = ({ color = '#4B5563' }) => (
+  <View style={iconStyles.closeWrap}>
+    <View style={[iconStyles.closeBar, { backgroundColor: color, transform: [{ rotate: '45deg' }] }]} />
+    <View style={[iconStyles.closeBar, { backgroundColor: color, transform: [{ rotate: '-45deg' }] }]} />
+  </View>
+);
 
-    // Date wheel base center (fixed when time sheet opens so wheel stays stable while scrolling)
-    const [timeWheelCenterDate, setTimeWheelCenterDate] = useState<Date>(baseDate);
+/* ============================================================================
+ * 5. MAIN SCREEN COMPONENT (Study Sakha — New Task Filler)
+ * ========================================================================== */
 
-    // ------------------------------------------------------------------------
-    // PUBLIC PAYLOAD BUILDER & CHANGE NOTIFIER
-    // ------------------------------------------------------------------------
-    const buildPublicData = useCallback((): ScheduleData => {
-      const repeatLabel = repeat === 'Custom' ? customSummary : repeat;
-      return {
-        allDay,
-        startDate: new Date(startDate.getTime()),
-        startDateKey: toKey(startDate),
-        startMin,
-        startTimeFormatted: minsToParts(startMin).str,
-        endDate: new Date(endDate.getTime()),
-        endDateKey: toKey(endDate),
-        endMin,
-        endTimeFormatted: minsToParts(endMin).str,
-        durationMin,
-        repeat,
-        repeatLabel,
-        customRepeat: {
-          every: customEveryNum,
-          unit: customEveryUnit,
-          weekdays: [...customWeekdays],
-        },
-        repeatEndDate: new Date(repeatEndDate.getTime()),
-        repeatEndFormatted: formatRepeatEndDate(repeatEndDate),
-      };
-    }, [
-      allDay,
-      startDate,
-      startMin,
-      endDate,
-      endMin,
-      durationMin,
-      repeat,
-      customSummary,
-      customEveryNum,
-      customEveryUnit,
-      customWeekdays,
-      repeatEndDate,
-    ]);
+const NewTaskScreenContent: React.FC<NewTaskScreenProps> = ({
+  onSaveTask,
+  initialFreeTasksRemaining = 4,
+}) => {
+  /* --------------------------------------------------------------------------
+   * Form & Schedule State
+   * ------------------------------------------------------------------------ */
+  const [activeTab, setActiveTab] = useState<TabKey>('Tasks');
+  const [freeTasksRemaining, setFreeTasksRemaining] = useState<number>(initialFreeTasksRemaining);
+  const [taskTitle, setTaskTitle] = useState<string>('');
+  const [taskDetails, setTaskDetails] = useState<string>('');
 
-    const isFirstRender = useRef(true);
-    useEffect(() => {
-      if (isFirstRender.current) {
-        isFirstRender.current = false;
-        return;
+  const [selectedSubject, setSelectedSubject] = useState<string>('');
+  const [selectedType, setSelectedType] = useState<string>('');
+  const [subjectMenuOpen, setSubjectMenuOpen] = useState<boolean>(false);
+  const [typeMenuOpen, setTypeMenuOpen] = useState<boolean>(false);
+
+  const [allDay, setAllDay] = useState<boolean>(false);
+  const [startDate, setStartDate] = useState<Date>(() => new Date(2026, 11, 13)); // Sun, Dec 13, 2026
+  const [startTime, setStartTime] = useState<TimeValue>({ hour: 9, minute: 0, period: 'AM' });
+  const [endDate, setEndDate] = useState<Date>(() => new Date(2026, 11, 13));
+  const [endTime, setEndTime] = useState<TimeValue>({ hour: 10, minute: 0, period: 'AM' });
+
+  const [activeScheduleTarget, setActiveScheduleTarget] = useState<ScheduleTarget>('start');
+  const [repeatFrequency, setRepeatFrequency] = useState<string>('Not set');
+  const [repeatMenuOpen, setRepeatMenuOpen] = useState<boolean>(false);
+
+  const [savedTasks, setSavedTasks] = useState<SavedTask[]>([]);
+  const [savedDrawerVisible, setSavedDrawerVisible] = useState<boolean>(false);
+
+  /* --------------------------------------------------------------------------
+   * Modal 1: Material Android Calendar Date Picker State
+   * ------------------------------------------------------------------------ */
+  const [datePickerVisible, setDatePickerVisible] = useState<boolean>(false);
+  const [calTempDate, setCalTempDate] = useState<Date>(() => new Date(2026, 11, 13));
+  const [calViewYear, setCalViewYear] = useState<number>(2026);
+  const [calViewMonth, setCalViewMonth] = useState<number>(11); // 0-indexed (11 = December)
+  const [calYearPickerOpen, setCalYearPickerOpen] = useState<boolean>(false);
+  const yearScrollRef = useRef<ScrollView>(null);
+
+  /* --------------------------------------------------------------------------
+   * Modal 2: Material Analog Watch Time Picker State
+   * ------------------------------------------------------------------------ */
+  const [timePickerVisible, setTimePickerVisible] = useState<boolean>(false);
+  const [clockMode, setClockMode] = useState<ClockMode>('hour');
+  const [clockHour, setClockHour] = useState<number>(9);
+  const [clockMinute, setClockMinute] = useState<number>(0);
+  const [clockPeriod, setClockPeriod] = useState<Period>('AM');
+  const [clockKeyboardMode, setClockKeyboardMode] = useState<boolean>(false);
+  const [manualHourText, setManualHourText] = useState<string>('9');
+  const [manualMinuteText, setManualMinuteText] = useState<string>('00');
+
+  // Refs to avoid stale closures inside PanResponder & timers
+  const clockModeRef = useRef<ClockMode>(clockMode);
+  clockModeRef.current = clockMode;
+
+  const dialRef = useRef<View>(null);
+  const dialCenterRef = useRef<{ cx: number; cy: number } | null>(null);
+  const autoSwitchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const calendarToClockTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const taskTitleInputRef = useRef<TextInput>(null);
+
+  // Smooth zoom-in animation when switching Hour <-> Minute on the watch face
+  const dialAnimScale = useRef(new Animated.Value(1)).current;
+  const dialAnimOpacity = useRef(new Animated.Value(1)).current;
+
+  // All day switch knob slide animation
+  const toggleKnobAnim = useRef(new Animated.Value(0)).current;
+
+  /* --------------------------------------------------------------------------
+   * Custom In-App Toast State
+   * ------------------------------------------------------------------------ */
+  const [toast, setToast] = useState<{ visible: boolean; message: string; type: ToastType }>({
+    visible: false,
+    message: '',
+    type: 'success',
+  });
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const toastAnimOpacity = useRef(new Animated.Value(0)).current;
+  const toastAnimTranslateY = useRef(new Animated.Value(16)).current;
+
+  // Cleanup active timers on unmount
+  useEffect(() => {
+    return () => {
+      if (autoSwitchTimerRef.current) clearTimeout(autoSwitchTimerRef.current);
+      if (calendarToClockTimerRef.current) clearTimeout(calendarToClockTimerRef.current);
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    };
+  }, []);
+
+  // Animate All Day switch knob whenever `allDay` toggles
+  useEffect(() => {
+    Animated.timing(toggleKnobAnim, {
+      toValue: allDay ? 20 : 0,
+      duration: 180,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: true,
+    }).start();
+  }, [allDay, toggleKnobAnim]);
+
+  /* --------------------------------------------------------------------------
+   * Toast Helper
+   * ------------------------------------------------------------------------ */
+  const showToast = useCallback(
+    (message: string, type: ToastType = 'success') => {
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+      setToast({ visible: true, message, type });
+      toastAnimOpacity.setValue(0);
+      toastAnimTranslateY.setValue(16);
+
+      Animated.parallel([
+        Animated.timing(toastAnimOpacity, {
+          toValue: 1,
+          duration: 220,
+          useNativeDriver: true,
+        }),
+        Animated.timing(toastAnimTranslateY, {
+          toValue: 0,
+          duration: 220,
+          easing: Easing.out(Easing.cubic),
+          useNativeDriver: true,
+        }),
+      ]).start();
+
+      toastTimerRef.current = setTimeout(() => {
+        Animated.timing(toastAnimOpacity, {
+          toValue: 0,
+          duration: 180,
+          useNativeDriver: true,
+        }).start(() => {
+          setToast((prev) => ({ ...prev, visible: false }));
+        });
+      }, 2500);
+    },
+    [toastAnimOpacity, toastAnimTranslateY]
+  );
+
+  /* --------------------------------------------------------------------------
+   * Calendar Date Picker Actions
+   * ------------------------------------------------------------------------ */
+  const openDatePicker = useCallback(
+    (target: ScheduleTarget) => {
+      setSubjectMenuOpen(false);
+      setTypeMenuOpen(false);
+      setActiveScheduleTarget(target);
+
+      const base = target === 'start' ? startDate : endDate;
+      setCalTempDate(stripTime(base));
+      setCalViewYear(base.getFullYear());
+      setCalViewMonth(base.getMonth());
+      setCalYearPickerOpen(false);
+      setDatePickerVisible(true);
+    },
+    [startDate, endDate]
+  );
+
+  const closeDatePicker = useCallback(() => {
+    setDatePickerVisible(false);
+  }, []);
+
+  const handleOpenYearPicker = useCallback(() => {
+    setCalYearPickerOpen(true);
+    const selectedYearIdx = YEARS_LIST.indexOf(calTempDate.getFullYear());
+    if (selectedYearIdx >= 0) {
+      setTimeout(() => {
+        yearScrollRef.current?.scrollTo({
+          y: Math.max(0, selectedYearIdx * YEAR_ROW_HEIGHT - 110),
+          animated: false,
+        });
+      }, 40);
+    }
+  }, [calTempDate]);
+
+  const handlePrevMonth = useCallback(() => {
+    setCalViewMonth((prevMonth) => {
+      if (prevMonth === 0) {
+        setCalViewYear((y) => y - 1);
+        return 11;
       }
-      if (onChange) {
-        try {
-          onChange(buildPublicData());
-        } catch (err) {
-          console.error('StudySakhaSchedule onChange error:', err);
+      return prevMonth - 1;
+    });
+  }, []);
+
+  const handleNextMonth = useCallback(() => {
+    setCalViewMonth((prevMonth) => {
+      if (prevMonth === 11) {
+        setCalViewYear((y) => y + 1);
+        return 0;
+      }
+      return prevMonth + 1;
+    });
+  }, []);
+
+  /* --------------------------------------------------------------------------
+   * Analog Watch Time Picker Actions & PanResponder
+   * ------------------------------------------------------------------------ */
+  const playDialSwitchAnimation = useCallback(() => {
+    dialAnimScale.setValue(0.84);
+    dialAnimOpacity.setValue(0);
+    Animated.parallel([
+      Animated.timing(dialAnimScale, {
+        toValue: 1,
+        duration: 240,
+        easing: Easing.out(Easing.cubic),
+        useNativeDriver: true,
+      }),
+      Animated.timing(dialAnimOpacity, {
+        toValue: 1,
+        duration: 240,
+        useNativeDriver: true,
+      }),
+    ]).start();
+  }, [dialAnimOpacity, dialAnimScale]);
+
+  const switchClockMode = useCallback(
+    (newMode: ClockMode) => {
+      if (clockModeRef.current === newMode) return;
+      clockModeRef.current = newMode;
+      setClockMode(newMode);
+      playDialSwitchAnimation();
+    },
+    [playDialSwitchAnimation]
+  );
+
+  const openTimePicker = useCallback(
+    (target: ScheduleTarget) => {
+      if (autoSwitchTimerRef.current) clearTimeout(autoSwitchTimerRef.current);
+      setActiveScheduleTarget(target);
+
+      const baseTime = target === 'start' ? startTime : endTime;
+      setClockHour(baseTime.hour);
+      setClockMinute(baseTime.minute);
+      setClockPeriod(baseTime.period);
+      setManualHourText(String(baseTime.hour));
+      setManualMinuteText(pad2(baseTime.minute));
+
+      // Always open in Hour selection mode first
+      clockModeRef.current = 'hour';
+      setClockMode('hour');
+      setClockKeyboardMode(false);
+      dialAnimScale.setValue(1);
+      dialAnimOpacity.setValue(1);
+      setTimePickerVisible(true);
+    },
+    [startTime, endTime, dialAnimOpacity, dialAnimScale]
+  );
+
+  const closeTimePicker = useCallback(() => {
+    if (autoSwitchTimerRef.current) clearTimeout(autoSwitchTimerRef.current);
+    setTimePickerVisible(false);
+  }, []);
+
+  /** Confirm Calendar Date -> Automatically open Watch Time Picker (if !allDay) */
+  const handleCalendarOk = useCallback(() => {
+    try {
+      const pickedDate = stripTime(calTempDate);
+
+      if (activeScheduleTarget === 'start') {
+        setStartDate(pickedDate);
+        if (stripTime(endDate).getTime() < pickedDate.getTime()) {
+          setEndDate(pickedDate);
+        }
+      } else {
+        setEndDate(pickedDate);
+        if (pickedDate.getTime() < stripTime(startDate).getTime()) {
+          setStartDate(pickedDate);
         }
       }
-    }, [buildPublicData, onChange]);
 
-    // ------------------------------------------------------------------------
-    // DURATION <-> START/END SYNC HELPERS
-    // ------------------------------------------------------------------------
-    const applyDurationFromStart = useCallback(
-      (sDate: Date, sMin: number, newDurationMins: number) => {
-        const clamped = Math.max(5, Math.min(1440, newDurationMins));
-        const startMs = sDate.getTime() + sMin * 60000;
-        const endDtObj = new Date(startMs + clamped * 60000);
-        const nextEndDate = makeDate(
-          endDtObj.getFullYear(),
-          endDtObj.getMonth(),
-          endDtObj.getDate()
-        );
-        const nextEndMin = endDtObj.getHours() * 60 + endDtObj.getMinutes();
+      setDatePickerVisible(false);
 
-        setDurationMin(clamped);
-        setEndDate(nextEndDate);
-        setEndMin(nextEndMin);
-      },
-      []
-    );
+      if (!allDay) {
+        const target = activeScheduleTarget;
+        if (calendarToClockTimerRef.current) clearTimeout(calendarToClockTimerRef.current);
+        calendarToClockTimerRef.current = setTimeout(() => {
+          openTimePicker(target);
+        }, 130);
+      }
+    } catch (err) {
+      showToast('Could not update date', 'error');
+    }
+  }, [activeScheduleTarget, allDay, calTempDate, endDate, openTimePicker, showToast, startDate]);
 
-    // ------------------------------------------------------------------------
-    // IMPERATIVE REF API (Matches StudySakhaSchedule JS API)
-    // ------------------------------------------------------------------------
-    useImperativeHandle(
-      ref,
-      () => ({
-        getData: buildPublicData,
-        setDate: (dateObj: Date) => {
-          const dt = makeDate(dateObj.getFullYear(), dateObj.getMonth(), dateObj.getDate());
-          setStartDate(dt);
-          setEndDate(dt);
-          setCustomWeekdays([dt.getDay()]);
+  /** Converts a touch coordinate relative to dial center into Hour (1-12) or Minute (0-59) */
+  const updateTimeFromOffset = useCallback((dx: number, dy: number) => {
+    // 12 o'clock is 0 deg, clockwise 0..360
+    let deg = (Math.atan2(dy, dx) * 180) / Math.PI + 90;
+    if (deg < 0) deg += 360;
+
+    if (clockModeRef.current === 'hour') {
+      const sector = Math.round(deg / 30) % 12;
+      const nextHour = sector === 0 ? 12 : sector;
+      setClockHour(nextHour);
+      setManualHourText(String(nextHour));
+    } else {
+      const nextMinute = Math.round(deg / 6) % 60;
+      setClockMinute(nextMinute);
+      setManualMinuteText(pad2(nextMinute));
+    }
+  }, []);
+
+  /**
+   * PanResponder for smooth tap & drag on the analog clock face.
+   * Uses `measureInWindow` + `pageX/pageY` for rock-solid accuracy on both iOS & Android,
+   * and triggers AUTOMATIC Hour -> Minute transition on release!
+   */
+  const dialPanResponder = useMemo(
+    () =>
+      PanResponder.create({
+        onStartShouldSetPanResponder: () => true,
+        onMoveShouldSetPanResponder: () => true,
+        onPanResponderTerminationRequest: () => false,
+
+        onPanResponderGrant: (evt) => {
+          if (autoSwitchTimerRef.current) clearTimeout(autoSwitchTimerRef.current);
+          const { locationX, locationY, pageX, pageY } = evt.nativeEvent;
+
+          // Immediate responsive update using local touch coordinates
+          updateTimeFromOffset(locationX - DIAL_RADIUS, locationY - DIAL_RADIUS);
+
+          // Measure window coordinates so dragging outside the circle remains accurate
+          dialRef.current?.measureInWindow((x, y, width, height) => {
+            if (width > 0 && height > 0) {
+              const cx = x + width / 2;
+              const cy = y + height / 2;
+              dialCenterRef.current = { cx, cy };
+              updateTimeFromOffset(pageX - cx, pageY - cy);
+            }
+          });
         },
-        setDuration: (mins: number) => {
-          applyDurationFromStart(startDate, startMin, mins);
+
+        onPanResponderMove: (evt) => {
+          const { locationX, locationY, pageX, pageY } = evt.nativeEvent;
+          if (dialCenterRef.current) {
+            updateTimeFromOffset(
+              pageX - dialCenterRef.current.cx,
+              pageY - dialCenterRef.current.cy
+            );
+          } else {
+            updateTimeFromOffset(locationX - DIAL_RADIUS, locationY - DIAL_RADIUS);
+          }
         },
-        reset: (dateObj?: Date) => {
-          const dt = dateObj
-            ? makeDate(dateObj.getFullYear(), dateObj.getMonth(), dateObj.getDate())
-            : today;
-          setAllDay(false);
-          setStartDate(dt);
-          setEndDate(dt);
-          setStartMin(9 * 60);
-          setEndMin(10 * 60);
-          setDurationMin(60);
-          setRepeat('Not set');
-          setRepeatEndDate(makeDate(2034, 0, 1));
-          setCustomWeekdays([dt.getDay()]);
-          setCustomEveryNum(1);
-          setCustomEveryUnit('week');
-          setCustomSummary('Every 1 week');
+
+        onPanResponderRelease: (evt) => {
+          const { locationX, locationY, pageX, pageY } = evt.nativeEvent;
+          if (dialCenterRef.current) {
+            updateTimeFromOffset(
+              pageX - dialCenterRef.current.cx,
+              pageY - dialCenterRef.current.cy
+            );
+          } else {
+            updateTimeFromOffset(locationX - DIAL_RADIUS, locationY - DIAL_RADIUS);
+          }
+
+          // AUTOMATIC TRANSITION: Hour tapped/released -> switch to Minute selector!
+          if (clockModeRef.current === 'hour') {
+            autoSwitchTimerRef.current = setTimeout(() => {
+              switchClockMode('minute');
+            }, 190);
+          }
         },
       }),
-      [applyDurationFromStart, buildPublicData, startDate, startMin, today]
-    );
+    [switchClockMode, updateTimeFromOffset]
+  );
 
-    // ------------------------------------------------------------------------
-    // WHEEL DATA MEMOS (Start/End Time Sheet)
-    // ------------------------------------------------------------------------
-    const timeDateOptions = useMemo<WheelItem<Date>[]>(() => {
-      const arr: WheelItem<Date>[] = [];
-      for (let offset = -45; offset <= 45; offset++) {
-        const dt = addDays(timeWheelCenterDate, offset);
-        const key = toKey(dt);
-        const label =
-          key === todayKey
-            ? 'Today'
-            : `${DAYS_SHORT[dt.getDay()]}, ${MONTHS_SHORT[dt.getMonth()]} ${dt.getDate()}`;
-        arr.push({ value: dt, key, label });
+  const handleManualHourChange = useCallback((text: string) => {
+    const cleaned = text.replace(/[^0-9]/g, '');
+    setManualHourText(cleaned);
+    const val = parseInt(cleaned, 10);
+    if (!Number.isNaN(val)) {
+      const clamped = Math.min(12, Math.max(1, val));
+      setClockHour(clamped);
+    }
+  }, []);
+
+  const handleManualMinuteChange = useCallback((text: string) => {
+    const cleaned = text.replace(/[^0-9]/g, '');
+    setManualMinuteText(cleaned);
+    const val = parseInt(cleaned, 10);
+    if (!Number.isNaN(val)) {
+      const clamped = Math.min(59, Math.max(0, val));
+      setClockMinute(clamped);
+    }
+  }, []);
+
+  const handleTimeOk = useCallback(() => {
+    try {
+      const pickedTime: TimeValue = {
+        hour: clockHour,
+        minute: clockMinute,
+        period: clockPeriod,
+      };
+
+      if (activeScheduleTarget === 'start') {
+        setStartTime(pickedTime);
+        // If Start & End are on the same day and Start >= End, auto-set End to +1 hour
+        if (isSameCalendarDay(startDate, endDate)) {
+          const startMins = timeToMinutes24(pickedTime);
+          const endMins = timeToMinutes24(endTime);
+          if (endMins <= startMins) {
+            setEndTime(minutes24ToTime(startMins + 60));
+          }
+        }
+      } else {
+        setEndTime(pickedTime);
       }
-      return arr;
-    }, [timeWheelCenterDate, todayKey]);
 
-    const hourOptions = useMemo<WheelItem<number>[]>(
-      () =>
-        Array.from({ length: 12 }, (_, i) => {
-          const val = i + 1;
-          return { value: val, label: String(val).padStart(2, '0') };
-        }),
-      []
-    );
+      closeTimePicker();
+    } catch (err) {
+      showToast('Could not update time', 'error');
+    }
+  }, [
+    activeScheduleTarget,
+    clockHour,
+    clockMinute,
+    clockPeriod,
+    closeTimePicker,
+    endDate,
+    endTime,
+    showToast,
+    startDate,
+  ]);
 
-    const minuteOptions = useMemo<WheelItem<number>[]>(
-      () =>
-        Array.from({ length: 60 }, (_, i) => ({
-          value: i,
-          label: String(i).padStart(2, '0'),
-        })),
-      []
-    );
+  /* --------------------------------------------------------------------------
+   * Save Task Handler
+   * ------------------------------------------------------------------------ */
+  const handleSaveTask = useCallback(() => {
+    try {
+      const trimmedTitle = taskTitle.trim();
+      if (!trimmedTitle) {
+        taskTitleInputRef.current?.focus();
+        showToast('Please enter a Task Title', 'error');
+        return;
+      }
 
-    const periodOptions = useMemo<WheelItem<'AM' | 'PM'>[]>(
-      () => [
-        { value: 'AM', label: 'AM' },
-        { value: 'PM', label: 'PM' },
-      ],
-      []
-    );
+      let scheduleSummary = '';
+      if (allDay) {
+        scheduleSummary = isSameCalendarDay(startDate, endDate)
+          ? `All day • ${formatDateShort(startDate)}`
+          : `All day • ${formatDateShort(startDate)} → ${formatDateShort(endDate)}`;
+      } else {
+        const endPart = isSameCalendarDay(startDate, endDate)
+          ? formatTime12h(endTime)
+          : `${formatDateNumeric(endDate)} ${formatTime12h(endTime)}`;
+        scheduleSummary = `${formatDateNumeric(startDate)} ${formatTime12h(startTime)} – ${endPart}`;
+      }
 
-    // Active Start/End indices for the open Time Wheel Sheet
-    const activeTimeDate = timeSheetTarget === 'end' ? endDate : startDate;
-    const activeTimeMin = timeSheetTarget === 'end' ? endMin : startMin;
-    const activeTimeParts = minsToParts(activeTimeMin);
+      const newTask: SavedTask = {
+        id: Date.now(),
+        category: activeTab,
+        title: trimmedTitle,
+        subject: selectedSubject,
+        type: selectedType,
+        allDay,
+        startDate: new Date(startDate),
+        startTime: { ...startTime },
+        endDate: new Date(endDate),
+        endTime: { ...endTime },
+        scheduleSummary,
+        occurs: repeatFrequency === 'Not set' ? 'Once' : `Repeats ${repeatFrequency}`,
+        repeatFrequency,
+        details: taskDetails.trim(),
+      };
 
-    const activeDateIdx = useMemo(() => {
-      const idx = timeDateOptions.findIndex((x) => x.key === toKey(activeTimeDate));
-      return idx >= 0 ? idx : 45;
-    }, [timeDateOptions, activeTimeDate]);
+      setSavedTasks((prev) => [newTask, ...prev]);
+      setFreeTasksRemaining((prev) => (prev > 0 ? prev - 1 : 0));
 
-    const handleOpenTimeSheet = (target: 'start' | 'end') => {
-      setTimeWheelCenterDate(target === 'start' ? startDate : endDate);
-      setTimeSheetTarget(target);
-    };
+      // Notify parent Study Sakha app if handler provided
+      if (onSaveTask) {
+        onSaveTask(newTask);
+      }
 
-    const updateTimeFromWheel = useCallback(
-      (nextDate: Date, nextH12: number, nextMin: number, nextPeriod: 'AM' | 'PM') => {
-        if (!timeSheetTarget) return;
+      // Reset inputs for the next task (exact prototype behavior)
+      setTaskTitle('');
+      setTaskDetails('');
+      setSelectedSubject('');
+      setSelectedType('');
+      setSubjectMenuOpen(false);
+      setTypeMenuOpen(false);
 
-        if (allDay) {
-          if (timeSheetTarget === 'start') {
-            setStartDate(nextDate);
-            if (endDate.getTime() < nextDate.getTime()) {
-              setEndDate(makeDate(nextDate.getFullYear(), nextDate.getMonth(), nextDate.getDate()));
-            }
-          } else {
-            setEndDate(nextDate);
-            if (nextDate.getTime() < startDate.getTime()) {
-              setStartDate(
-                makeDate(nextDate.getFullYear(), nextDate.getMonth(), nextDate.getDate())
-              );
-            }
-          }
-          return;
-        }
+      const singularTab = activeTab.endsWith('s') ? activeTab.slice(0, -1) : activeTab;
+      showToast(`${singularTab || 'Task'} saved successfully!`);
+    } catch (err) {
+      showToast('Failed to save task', 'error');
+    }
+  }, [
+    activeTab,
+    allDay,
+    endDate,
+    endTime,
+    onSaveTask,
+    repeatFrequency,
+    selectedSubject,
+    selectedType,
+    showToast,
+    startDate,
+    startTime,
+    taskDetails,
+    taskTitle,
+  ]);
 
-        const totalMins = partsToMins(nextH12, nextMin, nextPeriod);
+  /* --------------------------------------------------------------------------
+   * Derived Display Strings & Calendar Grid Cells
+   * ------------------------------------------------------------------------ */
+  const startDisplayText = useMemo(() => {
+    const dStr = formatDateNumeric(startDate);
+    return allDay ? dStr : `${dStr} ${formatTime12h(startTime)}`;
+  }, [allDay, startDate, startTime]);
 
-        if (timeSheetTarget === 'start') {
-          setStartDate(nextDate);
-          setStartMin(totalMins);
-          // Preserve current duration when Start changes
-          applyDurationFromStart(nextDate, totalMins, durationMin);
-        } else {
-          setEndDate(nextDate);
-          setEndMin(totalMins);
-          const startMs = startDate.getTime() + startMin * 60000;
-          const endMs = nextDate.getTime() + totalMins * 60000;
-          const diffMins = Math.round((endMs - startMs) / 60000);
-          if (diffMins > 0) {
-            setDurationMin(diffMins);
-          }
-        }
-      },
-      [allDay, applyDurationFromStart, durationMin, endDate, startDate, startMin, timeSheetTarget]
-    );
+  const endDisplayText = useMemo(() => {
+    const dStr = formatDateNumeric(endDate);
+    if (allDay) return dStr;
+    if (isSameCalendarDay(startDate, endDate)) {
+      return formatTime12h(endTime);
+    }
+    return `${dStr} ${formatTime12h(endTime)}`;
+  }, [allDay, endDate, endTime, startDate]);
 
-    // ------------------------------------------------------------------------
-    // WHEEL DATA MEMOS (Repeat End Dialog)
-    // ------------------------------------------------------------------------
-    const reMonthOptions = useMemo<WheelItem<number>[]>(
-      () => MONTHS_FULL.map((m, idx) => ({ value: idx, label: m })),
-      []
-    );
+  const saveButtonLabel = useMemo(() => {
+    if (freeTasksRemaining > 0) {
+      return `Save (${freeTasksRemaining} free task${freeTasksRemaining === 1 ? '' : 's'} remaining)`;
+    }
+    return 'Save Task';
+  }, [freeTasksRemaining]);
 
-    const reYearOptions = useMemo<WheelItem<number>[]>(
-      () =>
-        Array.from({ length: 25 }, (_, i) => {
-          const yr = startYear + i;
-          return { value: yr, label: String(yr) };
-        }),
-      [startYear]
-    );
+  const calendarCells = useMemo(() => {
+    const firstDayOfWeek = new Date(calViewYear, calViewMonth, 1).getDay();
+    const daysInMonth = new Date(calViewYear, calViewMonth + 1, 0).getDate();
+    const cells: Array<number | null> = [];
+    for (let i = 0; i < firstDayOfWeek; i++) cells.push(null);
+    for (let d = 1; d <= daysInMonth; d++) cells.push(d);
+    return cells;
+  }, [calViewMonth, calViewYear]);
 
-    const reDayOptions = useMemo<WheelItem<number>[]>(() => {
-      const maxD = daysInMonth(draftReYear, draftReMonth);
-      return Array.from({ length: maxD }, (_, i) => ({
-        value: i + 1,
-        label: String(i + 1),
-      }));
-    }, [draftReYear, draftReMonth]);
+  // Analog Watch Hand Angle & Dial Numbers
+  const isHourMode = clockMode === 'hour';
+  const handAngleDeg = isHourMode ? (clockHour % 12) * 30 : clockMinute * 6;
+  const showMinutePrecisionDot = !isHourMode && clockMinute % 5 !== 0;
 
-    const handleOpenRepeatEnd = () => {
-      setDraftReYear(repeatEndDate.getFullYear());
-      setDraftReMonth(repeatEndDate.getMonth());
-      setDraftReDay(repeatEndDate.getDate());
-      setRepeatEndVisible(true);
-    };
+  const dialItems = useMemo(
+    () =>
+      isHourMode
+        ? [12, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
+        : [0, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55],
+    [isHourMode]
+  );
 
-    const handleSelectReMonth = (_idx: number, item: WheelItem<number>) => {
-      const nextMonth = item.value;
-      const maxD = daysInMonth(draftReYear, nextMonth);
-      setDraftReMonth(nextMonth);
-      if (draftReDay > maxD) setDraftReDay(maxD);
-    };
+  /* ==========================================================================
+   * 6. RENDER UI
+   * ======================================================================== */
+  return (
+    <SafeAreaView style={styles.safeArea}>
+      <StatusBar barStyle="dark-content" backgroundColor={COLORS.white} />
 
-    const handleSelectReYear = (_idx: number, item: WheelItem<number>) => {
-      const nextYear = item.value;
-      const maxD = daysInMonth(nextYear, draftReMonth);
-      setDraftReYear(nextYear);
-      if (draftReDay > maxD) setDraftReDay(maxD);
-    };
+      <KeyboardAvoidingView
+        style={styles.flex1}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      >
+        {/* ======================== TOP APP HEADER ======================== */}
+        <View style={styles.header}>
+          <View style={styles.headerSpacer} />
 
-    const handleConfirmRepeatEnd = () => {
-      const maxD = daysInMonth(draftReYear, draftReMonth);
-      const safeD = Math.min(draftReDay, maxD);
-      setRepeatEndDate(makeDate(draftReYear, draftReMonth, safeD));
-      setRepeatEndVisible(false);
-    };
+          <Text style={styles.pageTitle}>{TAB_TITLE_MAP[activeTab].heading}</Text>
 
-    // ------------------------------------------------------------------------
-    // CUSTOM REPEAT HANDLERS
-    // ------------------------------------------------------------------------
-    const handleOpenCustomRepeat = () => {
-      setDraftCustomNumText(String(customEveryNum));
-      setDraftCustomUnit(customEveryUnit);
-      setDraftCustomWeekdays([...customWeekdays]);
-      setCustomRepeatVisible(true);
-    };
-
-    const toggleDraftWeekday = (dayIdx: number) => {
-      setDraftCustomWeekdays((prev) => {
-        if (prev.includes(dayIdx)) {
-          return prev.length > 1 ? prev.filter((x) => x !== dayIdx) : prev;
-        }
-        return [...prev, dayIdx];
-      });
-    };
-
-    const handleConfirmCustomRepeat = () => {
-      const parsed = parseInt(draftCustomNumText, 10);
-      const n = Number.isNaN(parsed) ? 1 : Math.max(1, Math.min(30, parsed));
-      setCustomEveryNum(n);
-      setCustomEveryUnit(draftCustomUnit);
-      setCustomWeekdays(draftCustomWeekdays);
-      setRepeat('Custom');
-      setCustomSummary(n === 1 ? `Custom (Every ${draftCustomUnit})` : `Every ${n} ${draftCustomUnit}s`);
-      setCustomRepeatVisible(false);
-    };
-
-    // ------------------------------------------------------------------------
-    // FORMATTED DISPLAY VALUES
-    // ------------------------------------------------------------------------
-    const startDateStr = formatRowShortDate(startDate);
-    const endDateStr = formatRowShortDate(endDate);
-    const sameDay = toKey(startDate) === toKey(endDate);
-
-    const displayStartVal = allDay
-      ? startDateStr
-      : `${startDateStr} ${minsToParts(startMin).str}`;
-
-    const displayEndVal = allDay
-      ? endDateStr
-      : sameDay
-      ? minsToParts(endMin).str
-      : `${endDateStr} ${minsToParts(endMin).str}`;
-
-    const isRepeating = repeat !== 'Not set';
-    const repeatDisplayLabel = repeat === 'Custom' ? customSummary : repeat;
-
-    // ------------------------------------------------------------------------
-    // RENDER
-    // ------------------------------------------------------------------------
-    return (
-      <View style={styles.wrapper}>
-        {/* ================================================================ */}
-        {/* MAIN SCHEDULE CARD (Exact Screenshot 2 Layout)                   */}
-        {/* ================================================================ */}
-        <View style={styles.card}>
-          {/* ROW 1: All day + Green Toggle Switch */}
-          <View style={styles.allDayRow}>
-            <View style={styles.rowLeftGroup}>
-              <Ionicons name="sunny-outline" size={20} color="#94a3b8" />
-              <Text style={styles.rowLabel}>All day</Text>
-            </View>
-            <AllDayToggle value={allDay} onToggle={() => setAllDay((prev) => !prev)} />
-          </View>
-
-          {/* ROW 2 & 3: Start & End with Vertical Dotted Connector */}
-          <View style={styles.startEndBlock}>
-            {/* Left Connector Column (Top Dot + Dotted Line + Bottom Dot) */}
-            <View style={styles.connectorColumn}>
-              <View style={styles.connectorDot} />
-              <View style={styles.connectorDotsStack}>
-                <View style={styles.miniDot} />
-                <View style={styles.miniDot} />
-                <View style={styles.miniDot} />
-                <View style={styles.miniDot} />
-                <View style={styles.miniDot} />
+          <TouchableOpacity
+            style={styles.savedBtn}
+            activeOpacity={0.75}
+            onPress={() => {
+              setSubjectMenuOpen(false);
+              setTypeMenuOpen(false);
+              setSavedDrawerVisible(true);
+            }}
+            accessibilityLabel="View Saved Tasks"
+          >
+            <ChecklistIcon color="#4B5563" />
+            {savedTasks.length > 0 && (
+              <View style={styles.savedBadge}>
+                <Text style={styles.savedBadgeText}>{savedTasks.length}</Text>
               </View>
-              <View style={styles.connectorDot} />
-            </View>
-
-            {/* Right Clickable Start & End Rows */}
-            <View style={styles.startEndRows}>
-              <TouchableOpacity
-                activeOpacity={0.65}
-                onPress={() => handleOpenTimeSheet('start')}
-                style={styles.dateTimeRow}
-              >
-                <Text style={styles.rowLabel}>Start</Text>
-                <Text style={styles.rowValue}>{displayStartVal}</Text>
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                activeOpacity={0.65}
-                onPress={() => handleOpenTimeSheet('end')}
-                style={styles.dateTimeRow}
-              >
-                <Text style={styles.rowLabel}>End</Text>
-                <Text style={styles.rowValue}>{displayEndVal}</Text>
-              </TouchableOpacity>
-            </View>
-          </View>
-
-          {/* ROW 4 & 5: Repeat + Repeat end */}
-          <View style={styles.repeatBlock}>
-            <TouchableOpacity
-              activeOpacity={0.65}
-              onPress={() => setRepeatMenuVisible(true)}
-              style={styles.repeatRow}
-            >
-              <View style={styles.rowLeftGroup}>
-                <Ionicons name="repeat-outline" size={20} color="#94a3b8" />
-                <View>
-                  <Text style={styles.rowLabel}>Repeat</Text>
-                  {isRepeating && (
-                    <Text style={styles.repeatSubLabel}>{repeatDisplayLabel}</Text>
-                  )}
-                </View>
-              </View>
-
-              <View style={styles.rowRightChevron}>
-                <Text style={styles.repeatValueText}>{repeatDisplayLabel}</Text>
-                <Ionicons name="chevron-forward" size={16} color="#94a3b8" />
-              </View>
-            </TouchableOpacity>
-
-            {/* Repeat end (Visible automatically when Repeat != Not set) */}
-            {isRepeating && (
-              <TouchableOpacity
-                activeOpacity={0.65}
-                onPress={handleOpenRepeatEnd}
-                style={styles.repeatEndRow}
-              >
-                <Text style={styles.rowLabel}>Repeat end</Text>
-                <View style={styles.rowRightChevron}>
-                  <Text style={styles.repeatValueText}>
-                    {formatRepeatEndDate(repeatEndDate)}
-                  </Text>
-                  <Ionicons name="chevron-forward" size={16} color="#94a3b8" />
-                </View>
-              </TouchableOpacity>
             )}
-          </View>
+          </TouchableOpacity>
         </View>
 
-        {/* ================================================================ */}
-        {/* SUB-POPUP A: REPEAT FLOATING DROPDOWN MENU (Exact Screenshot 4)  */}
-        {/* ================================================================ */}
-        <Modal
-          visible={repeatMenuVisible}
-          transparent
-          animationType="fade"
-          onRequestClose={() => setRepeatMenuVisible(false)}
-        >
-          <Pressable
-            style={styles.repeatMenuBackdrop}
-            onPress={() => setRepeatMenuVisible(false)}
+        {/* ================= CATEGORY SEGMENTED PILL TABS ================= */}
+        <View style={styles.tabsOuter}>
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.tabsContainer}
           >
-            <Pressable style={styles.repeatMenuCard} onPress={() => {}}>
-              {REPEAT_OPTIONS.map((opt) => {
-                const selected = repeat === opt.id;
-                return (
+            {TABS.map((tab) => {
+              const isSelected = activeTab === tab;
+              return (
+                <TouchableOpacity
+                  key={tab}
+                  activeOpacity={0.8}
+                  onPress={() => setActiveTab(tab)}
+                  style={[styles.tabPill, isSelected && styles.tabPillActive]}
+                >
+                  <Text
+                    style={[
+                      styles.tabPillText,
+                      isSelected ? styles.tabPillTextActive : styles.tabPillTextInactive,
+                    ]}
+                  >
+                    {tab}
+                  </Text>
+                  {tab === 'Activities' && <CrownIcon />}
+                </TouchableOpacity>
+              );
+            })}
+          </ScrollView>
+        </View>
+
+        {/* ==================== MAIN SCROLLABLE FORM ===================== */}
+        <ScrollView
+          style={styles.flex1}
+          contentContainerStyle={styles.formScrollContent}
+          keyboardShouldPersistTaps="handled"
+          showsVerticalScrollIndicator={false}
+        >
+          {/* Task Title Input */}
+          <TextInput
+            ref={taskTitleInputRef}
+            value={taskTitle}
+            onChangeText={setTaskTitle}
+            placeholder={TAB_TITLE_MAP[activeTab].placeholder}
+            placeholderTextColor={COLORS.placeholder}
+            style={styles.titleInput}
+            returnKeyType="done"
+          />
+
+          {/* SUBJECT Dropdown */}
+          <View style={styles.fieldGroup}>
+            <Text style={styles.sectionLabel}>SUBJECT</Text>
+            <TouchableOpacity
+              activeOpacity={0.8}
+              style={styles.dropdownTrigger}
+              onPress={() => {
+                setTypeMenuOpen(false);
+                setSubjectMenuOpen((prev) => !prev);
+              }}
+            >
+              <Text
+                style={[
+                  styles.dropdownTriggerText,
+                  selectedSubject ? styles.dropdownValueSelected : styles.dropdownPlaceholder,
+                ]}
+              >
+                {selectedSubject || 'Select subject'}
+              </Text>
+              <ChevronIcon direction="down" rotated={subjectMenuOpen} />
+            </TouchableOpacity>
+
+            {subjectMenuOpen && (
+              <View style={styles.dropdownMenu}>
+                {SUBJECT_OPTIONS.map((subj) => (
                   <TouchableOpacity
-                    key={opt.id}
-                    activeOpacity={0.65}
-                    style={styles.repeatMenuItem}
+                    key={subj.name}
+                    activeOpacity={0.7}
+                    style={styles.dropdownItem}
                     onPress={() => {
-                      setRepeatMenuVisible(false);
-                      if (opt.id === 'Custom') {
-                        handleOpenCustomRepeat();
-                      } else {
-                        setRepeat(opt.id);
-                      }
+                      setSelectedSubject(subj.name);
+                      setSubjectMenuOpen(false);
                     }}
                   >
-                    <View style={styles.repeatCheckSlot}>
-                      {selected && (
-                        <Ionicons name="checkmark" size={20} color="#94a3b8" />
-                      )}
-                    </View>
-                    <Text style={styles.repeatMenuText}>{opt.label}</Text>
+                    <View style={[styles.subjectDot, { backgroundColor: subj.color }]} />
+                    <Text style={styles.dropdownItemText}>{subj.name}</Text>
                   </TouchableOpacity>
-                );
-              })}
-            </Pressable>
-          </Pressable>
-        </Modal>
+                ))}
+              </View>
+            )}
+          </View>
 
-        {/* ================================================================ */}
-        {/* SUB-POPUP B: CUSTOM REPEAT MINI DIALOG                           */}
-        {/* ================================================================ */}
-        <Modal
-          visible={customRepeatVisible}
-          transparent
-          animationType="fade"
-          onRequestClose={() => setCustomRepeatVisible(false)}
-        >
-          <Pressable
-            style={styles.centeredDialogBackdrop}
-            onPress={() => setCustomRepeatVisible(false)}
-          >
-            <Pressable style={styles.customRepeatCard} onPress={() => {}}>
-              <Text style={styles.dialogTitle}>Custom repeat</Text>
+          {/* TYPE (OPTIONAL) Dropdown */}
+          <View style={styles.fieldGroup}>
+            <Text style={styles.sectionLabel}>TYPE (OPTIONAL)</Text>
+            <TouchableOpacity
+              activeOpacity={0.8}
+              style={styles.dropdownTrigger}
+              onPress={() => {
+                setSubjectMenuOpen(false);
+                setTypeMenuOpen((prev) => !prev);
+              }}
+            >
+              <Text
+                style={[
+                  styles.dropdownTriggerText,
+                  selectedType ? styles.dropdownValueSelected : styles.dropdownPlaceholder,
+                ]}
+              >
+                {selectedType || 'Task type'}
+              </Text>
+              <ChevronIcon direction="down" rotated={typeMenuOpen} />
+            </TouchableOpacity>
 
-              {/* Every [N] [day(s) | week(s) | month(s)] */}
-              <View style={styles.customEveryRow}>
-                <Text style={styles.customEveryLabel}>Every</Text>
-                <TextInput
-                  value={draftCustomNumText}
-                  onChangeText={(txt) => setDraftCustomNumText(txt.replace(/[^0-9]/g, ''))}
-                  keyboardType="number-pad"
-                  maxLength={2}
-                  style={styles.customNumInput}
-                />
-                <View style={styles.unitPillsWrap}>
-                  {CUSTOM_UNITS.map((u) => {
-                    const active = draftCustomUnit === u.value;
-                    return (
-                      <TouchableOpacity
-                        key={u.value}
-                        activeOpacity={0.75}
-                        onPress={() => setDraftCustomUnit(u.value)}
-                        style={[styles.unitPill, active && styles.unitPillActive]}
-                      >
-                        <Text
-                          style={[
-                            styles.unitPillText,
-                            active && styles.unitPillTextActive,
-                          ]}
-                        >
-                          {u.label}
-                        </Text>
-                      </TouchableOpacity>
-                    );
-                  })}
+            {typeMenuOpen && (
+              <View style={styles.dropdownMenu}>
+                {TYPE_OPTIONS.map((typeItem) => (
+                  <TouchableOpacity
+                    key={typeItem}
+                    activeOpacity={0.7}
+                    style={styles.dropdownItem}
+                    onPress={() => {
+                      setSelectedType(typeItem);
+                      setTypeMenuOpen(false);
+                    }}
+                  >
+                    <Text style={styles.dropdownItemText}>{typeItem}</Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+            )}
+          </View>
+
+          {/* SCHEDULE CARD: All day, Start -> End, Repeat */}
+          <View style={styles.scheduleOuterCard}>
+            <View style={styles.scheduleInnerCard}>
+              {/* All Day Toggle Row */}
+              <View style={styles.allDayRow}>
+                <View style={styles.rowIconLabel}>
+                  <SunIcon />
+                  <Text style={styles.scheduleLabel}>All day</Text>
+                </View>
+
+                <Pressable
+                  onPress={() => setAllDay((prev) => !prev)}
+                  accessibilityRole="switch"
+                  accessibilityState={{ checked: allDay }}
+                  style={[
+                    styles.toggleTrack,
+                    { backgroundColor: allDay ? COLORS.materialTeal : COLORS.toggleOff },
+                  ]}
+                >
+                  <Animated.View
+                    style={[
+                      styles.toggleKnob,
+                      { transform: [{ translateX: toggleKnobAnim }] },
+                    ]}
+                  />
+                </Pressable>
+              </View>
+
+              <View style={styles.cardDivider} />
+
+              {/* Start & End Rows with Vertical Dotted Connector */}
+              <View style={styles.startEndWrapper}>
+                <View style={styles.verticalConnector}>
+                  <View style={styles.connectorDot} />
+                  <View style={styles.dottedTrack}>
+                    {[0, 1, 2, 3, 4].map((dotIdx) => (
+                      <View key={dotIdx} style={styles.tinyDot} />
+                    ))}
+                  </View>
+                  <View style={styles.connectorDot} />
+                </View>
+
+                <View style={styles.startEndRowsCol}>
+                  {/* Start Row */}
+                  <TouchableOpacity
+                    activeOpacity={0.7}
+                    style={styles.scheduleTapRow}
+                    onPress={() => openDatePicker('start')}
+                  >
+                    <Text style={styles.scheduleLabel}>Start</Text>
+                    <Text style={styles.scheduleValue}>{startDisplayText}</Text>
+                  </TouchableOpacity>
+
+                  {/* End Row */}
+                  <TouchableOpacity
+                    activeOpacity={0.7}
+                    style={styles.scheduleTapRow}
+                    onPress={() => openDatePicker('end')}
+                  >
+                    <Text style={styles.scheduleLabel}>End</Text>
+                    <Text style={styles.scheduleValue}>{endDisplayText}</Text>
+                  </TouchableOpacity>
                 </View>
               </View>
 
-              {/* Repeat on Weekdays (Shown when unit === 'week') */}
-              {draftCustomUnit === 'week' && (
-                <View style={styles.weekdaysSection}>
-                  <Text style={styles.weekdaysHeading}>Repeat on</Text>
-                  <View style={styles.weekdaysGrid}>
-                    {WEEKDAY_LETTERS.map((ltr, idx) => {
-                      const active = draftCustomWeekdays.includes(idx);
+              <View style={styles.cardDivider} />
+
+              {/* Repeat Row */}
+              <View>
+                <TouchableOpacity
+                  activeOpacity={0.75}
+                  style={styles.repeatRow}
+                  onPress={() => setRepeatMenuOpen((prev) => !prev)}
+                >
+                  <View style={styles.rowIconLabel}>
+                    <RepeatIcon />
+                    <Text style={styles.scheduleLabel}>Repeat</Text>
+                  </View>
+
+                  <View style={styles.repeatRight}>
+                    <Text
+                      style={[
+                        styles.repeatValue,
+                        repeatFrequency !== 'Not set' && styles.repeatValueActive,
+                      ]}
+                    >
+                      {repeatFrequency}
+                    </Text>
+                    <ChevronIcon
+                      direction="right"
+                      rotated={repeatMenuOpen}
+                      color={COLORS.placeholder}
+                      size={8}
+                    />
+                  </View>
+                </TouchableOpacity>
+
+                {repeatMenuOpen && (
+                  <View style={styles.repeatPillsWrap}>
+                    {REPEAT_OPTIONS.map((freq) => {
+                      const active = freq === repeatFrequency;
                       return (
                         <TouchableOpacity
-                          key={`${ltr}-${idx}`}
-                          activeOpacity={0.75}
-                          onPress={() => toggleDraftWeekday(idx)}
+                          key={freq}
+                          activeOpacity={0.8}
+                          onPress={() => setRepeatFrequency(freq)}
                           style={[
-                            styles.weekdayBtn,
-                            active && styles.weekdayBtnActive,
+                            styles.freqPill,
+                            active ? styles.freqPillActive : styles.freqPillInactive,
                           ]}
                         >
                           <Text
                             style={[
-                              styles.weekdayBtnText,
-                              active && styles.weekdayBtnTextActive,
+                              styles.freqPillText,
+                              active ? styles.freqPillTextActive : styles.freqPillTextInactive,
                             ]}
                           >
-                            {ltr}
+                            {freq}
                           </Text>
                         </TouchableOpacity>
                       );
                     })}
                   </View>
-                </View>
-              )}
-
-              {/* Actions */}
-              <View style={styles.customDialogActions}>
-                <TouchableOpacity
-                  onPress={() => setCustomRepeatVisible(false)}
-                  style={styles.dialogActionBtn}
-                >
-                  <Text style={styles.dialogCancelText}>Cancel</Text>
-                </TouchableOpacity>
-                <TouchableOpacity
-                  onPress={handleConfirmCustomRepeat}
-                  style={styles.dialogActionBtn}
-                >
-                  <Text style={styles.dialogOkText}>OK</Text>
-                </TouchableOpacity>
+                )}
               </View>
-            </Pressable>
-          </Pressable>
-        </Modal>
+            </View>
+          </View>
 
-        {/* ================================================================ */}
-        {/* SUB-POPUP C: "REPEAT END" 3D WHEEL DIALOG (Exact Screenshot 3)   */}
-        {/* ================================================================ */}
-        <Modal
-          visible={repeatEndVisible}
-          transparent
-          animationType="fade"
-          onRequestClose={() => setRepeatEndVisible(false)}
-        >
-          <Pressable
-            style={styles.centeredDialogBackdrop}
-            onPress={() => setRepeatEndVisible(false)}
+          {/* DETAILS (Notes Textarea) */}
+          <View style={styles.fieldGroup}>
+            <Text style={styles.sectionLabel}>DETAILS</Text>
+            <TextInput
+              value={taskDetails}
+              onChangeText={setTaskDetails}
+              placeholder="Add notes..."
+              placeholderTextColor={COLORS.placeholder}
+              multiline
+              numberOfLines={4}
+              textAlignVertical="top"
+              style={styles.notesInput}
+            />
+          </View>
+        </ScrollView>
+
+        {/* ===================== STICKY SAVE BUTTON ====================== */}
+        <View style={styles.footerSaveWrap}>
+          <TouchableOpacity
+            activeOpacity={0.88}
+            style={styles.saveBtn}
+            onPress={handleSaveTask}
           >
-            <Pressable style={styles.repeatEndDialogCard} onPress={() => {}}>
-              <Text style={styles.repeatEndTitle}>Repeat end</Text>
+            <Text style={styles.saveBtnText}>{saveButtonLabel}</Text>
+          </TouchableOpacity>
+        </View>
+      </KeyboardAvoidingView>
 
-              {/* 3-Column Cylindrical Wheel Picker: Month | Day | Year */}
-              <View style={styles.wheelViewport}>
-                <View pointerEvents="none" style={styles.wheelHighlightBar} />
+      {/* ===================================================================
+       * MODAL 1: MATERIAL DESIGN ANDROID DATE PICKER
+       * ================================================================= */}
+      <Modal
+        visible={datePickerVisible}
+        transparent
+        animationType="fade"
+        onRequestClose={closeDatePicker}
+      >
+        <Pressable style={styles.modalBackdrop} onPress={closeDatePicker}>
+          <Pressable style={styles.materialDialog} onPress={() => {}}>
+            {/* Teal Header */}
+            <View style={styles.materialHeader}>
+              <View style={styles.calHeaderTopRow}>
+                <TouchableOpacity activeOpacity={0.75} onPress={handleOpenYearPicker}>
+                  <Text style={styles.calYearText}>{calTempDate.getFullYear()}</Text>
+                </TouchableOpacity>
+                <View style={styles.calTargetPill}>
+                  <Text style={styles.calTargetPillText}>
+                    {activeScheduleTarget === 'start' ? 'START DATE' : 'END DATE'}
+                  </Text>
+                </View>
+              </View>
 
-                <View style={styles.wheelColumnsRow}>
-                  <DrumWheel
-                    items={reMonthOptions}
-                    selectedIndex={draftReMonth}
-                    onSelectIndex={handleSelectReMonth}
-                    flex={1.45}
-                  />
-                  <DrumWheel
-                    items={reDayOptions}
-                    selectedIndex={Math.max(0, Math.min(draftReDay - 1, reDayOptions.length - 1))}
-                    onSelectIndex={(_idx, item) => setDraftReDay(item.value)}
-                    flex={0.75}
-                  />
-                  <DrumWheel
-                    items={reYearOptions}
-                    selectedIndex={Math.max(0, draftReYear - startYear)}
-                    onSelectIndex={handleSelectReYear}
-                    flex={1}
-                  />
+              <TouchableOpacity
+                activeOpacity={0.8}
+                onPress={() => {
+                  if (calYearPickerOpen) setCalYearPickerOpen(false);
+                }}
+              >
+                <Text style={styles.calDateHeading}>{formatDateShort(calTempDate)}</Text>
+              </TouchableOpacity>
+            </View>
+
+            {/* Month Grid View OR Year List View */}
+            {!calYearPickerOpen ? (
+              <View style={styles.calBody}>
+                {/* Month Navigation */}
+                <View style={styles.calMonthNav}>
+                  <TouchableOpacity
+                    style={styles.calNavArrowBtn}
+                    onPress={handlePrevMonth}
+                    accessibilityLabel="Previous Month"
+                  >
+                    <ChevronIcon direction="left" color="#333333" size={10} />
+                  </TouchableOpacity>
+
+                  <Text style={styles.calMonthTitle}>
+                    {FULL_MONTHS[calViewMonth]} {calViewYear}
+                  </Text>
+
+                  <TouchableOpacity
+                    style={styles.calNavArrowBtn}
+                    onPress={handleNextMonth}
+                    accessibilityLabel="Next Month"
+                  >
+                    <ChevronIcon direction="right" color="#333333" size={10} />
+                  </TouchableOpacity>
                 </View>
 
-                {/* Top & Bottom Soft Fade Masks */}
-                <View pointerEvents="none" style={styles.wheelFadeTop} />
-                <View pointerEvents="none" style={styles.wheelFadeBottom} />
-              </View>
+                {/* Weekday Header */}
+                <View style={styles.calWeekdaysRow}>
+                  {WEEKDAY_INITIALS.map((dayInitial, idx) => (
+                    <Text key={`${dayInitial}-${idx}`} style={styles.calWeekdayLabel}>
+                      {dayInitial}
+                    </Text>
+                  ))}
+                </View>
 
-              {/* Bottom-Right Teal OK Button */}
-              <View style={styles.repeatEndFooter}>
-                <TouchableOpacity
-                  activeOpacity={0.7}
-                  onPress={handleConfirmRepeatEnd}
-                  style={styles.repeatEndOkBtn}
-                >
-                  <Text style={styles.repeatEndOkText}>OK</Text>
-                </TouchableOpacity>
-              </View>
-            </Pressable>
-          </Pressable>
-        </Modal>
-
-        {/* ================================================================ */}
-        {/* SUB-POPUP D: START / END TIME BOTTOM WHEEL SHEET (Screenshot 5)  */}
-        {/* ================================================================ */}
-        <Modal
-          visible={timeSheetTarget !== null}
-          transparent
-          animationType="slide"
-          onRequestClose={() => setTimeSheetTarget(null)}
-        >
-          <Pressable
-            style={styles.bottomSheetBackdrop}
-            onPress={() => setTimeSheetTarget(null)}
-          >
-            <Pressable style={styles.timeWheelSheet} onPress={() => {}}>
-              {/* Header: Start time / End time + Done */}
-              <View style={styles.timeSheetHeader}>
-                <Text style={styles.timeSheetTitle}>
-                  {timeSheetTarget === 'end'
-                    ? allDay
-                      ? 'End date'
-                      : 'End time'
-                    : allDay
-                    ? 'Start date'
-                    : 'Start time'}
-                </Text>
-                <TouchableOpacity
-                  activeOpacity={0.7}
-                  onPress={() => setTimeSheetTarget(null)}
-                  style={styles.timeSheetDoneBtn}
-                >
-                  <Text style={styles.timeSheetDoneText}>Done</Text>
-                </TouchableOpacity>
-              </View>
-
-              {/* 4-Column (Date | Hour | Min | AM/PM) or 1-Column (All day) Wheel */}
-              <View style={styles.wheelViewport}>
-                <View pointerEvents="none" style={styles.wheelHighlightBar} />
-
-                <View style={styles.wheelColumnsRow}>
-                  <DrumWheel
-                    items={timeDateOptions}
-                    selectedIndex={activeDateIdx}
-                    onSelectIndex={(_idx, item) =>
-                      updateTimeFromWheel(
-                        item.value,
-                        activeTimeParts.h12,
-                        activeTimeParts.min,
-                        activeTimeParts.period
-                      )
+                {/* Days Grid (7 columns) */}
+                <View style={styles.calDaysGrid}>
+                  {calendarCells.map((day, idx) => {
+                    if (day === null) {
+                      return <View key={`empty-${idx}`} style={styles.calDayCell} />;
                     }
-                    flex={allDay ? 1 : 2.1}
-                  />
+                    const isSelected =
+                      calViewYear === calTempDate.getFullYear() &&
+                      calViewMonth === calTempDate.getMonth() &&
+                      day === calTempDate.getDate();
 
-                  {!allDay && (
-                    <>
-                      <DrumWheel
-                        items={hourOptions}
-                        selectedIndex={activeTimeParts.h12 - 1}
-                        onSelectIndex={(_idx, item) =>
-                          updateTimeFromWheel(
-                            activeTimeDate,
-                            item.value,
-                            activeTimeParts.min,
-                            activeTimeParts.period
-                          )
-                        }
-                        flex={0.75}
-                      />
-                      <DrumWheel
-                        items={minuteOptions}
-                        selectedIndex={activeTimeParts.min}
-                        onSelectIndex={(_idx, item) =>
-                          updateTimeFromWheel(
-                            activeTimeDate,
-                            activeTimeParts.h12,
-                            item.value,
-                            activeTimeParts.period
-                          )
-                        }
-                        flex={0.75}
-                      />
-                      <DrumWheel
-                        items={periodOptions}
-                        selectedIndex={activeTimeParts.period === 'AM' ? 0 : 1}
-                        onSelectIndex={(_idx, item) =>
-                          updateTimeFromWheel(
-                            activeTimeDate,
-                            activeTimeParts.h12,
-                            activeTimeParts.min,
-                            item.value
-                          )
-                        }
-                        flex={0.8}
-                      />
-                    </>
-                  )}
+                    return (
+                      <View key={`day-${day}`} style={styles.calDayCell}>
+                        <TouchableOpacity
+                          activeOpacity={0.75}
+                          style={[
+                            styles.calDayBtn,
+                            isSelected && styles.calDayBtnSelected,
+                          ]}
+                          onPress={() =>
+                            setCalTempDate(new Date(calViewYear, calViewMonth, day))
+                          }
+                        >
+                          <Text
+                            style={[
+                              styles.calDayText,
+                              isSelected && styles.calDayTextSelected,
+                            ]}
+                          >
+                            {day}
+                          </Text>
+                        </TouchableOpacity>
+                      </View>
+                    );
+                  })}
                 </View>
-
-                {/* Top & Bottom Soft Fade Masks */}
-                <View pointerEvents="none" style={styles.wheelFadeTop} />
-                <View pointerEvents="none" style={styles.wheelFadeBottom} />
               </View>
-            </Pressable>
+            ) : (
+              <ScrollView
+                ref={yearScrollRef}
+                style={styles.calYearScroll}
+                showsVerticalScrollIndicator={false}
+              >
+                {YEARS_LIST.map((yr) => {
+                  const isSelected = yr === calTempDate.getFullYear();
+                  return (
+                    <TouchableOpacity
+                      key={yr}
+                      activeOpacity={0.7}
+                      style={styles.calYearRow}
+                      onPress={() => {
+                        const maxDay = new Date(yr, calTempDate.getMonth() + 1, 0).getDate();
+                        const safeDay = Math.min(calTempDate.getDate(), maxDay);
+                        setCalTempDate(new Date(yr, calTempDate.getMonth(), safeDay));
+                        setCalViewYear(yr);
+                        setCalViewMonth(calTempDate.getMonth());
+                        setCalYearPickerOpen(false);
+                      }}
+                    >
+                      <Text
+                        style={[
+                          styles.calYearItemText,
+                          isSelected && styles.calYearItemTextSelected,
+                        ]}
+                      >
+                        {yr}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </ScrollView>
+            )}
+
+            {/* Calendar Footer Buttons */}
+            <View style={styles.materialFooterRight}>
+              <TouchableOpacity style={styles.materialActionBtn} onPress={closeDatePicker}>
+                <Text style={styles.materialActionText}>CANCEL</Text>
+              </TouchableOpacity>
+              <TouchableOpacity style={styles.materialActionBtn} onPress={handleCalendarOk}>
+                <Text style={styles.materialActionText}>OK</Text>
+              </TouchableOpacity>
+            </View>
           </Pressable>
-        </Modal>
-      </View>
-    );
-  }
+        </Pressable>
+      </Modal>
+
+      {/* ===================================================================
+       * MODAL 2: MATERIAL ANALOG WATCH TIME PICKER (AUTO HOUR -> MINUTE)
+       * ================================================================= */}
+      <Modal
+        visible={timePickerVisible}
+        transparent
+        animationType="fade"
+        onRequestClose={closeTimePicker}
+      >
+        <Pressable style={styles.modalBackdrop} onPress={closeTimePicker}>
+          <Pressable style={styles.materialDialog} onPress={() => {}}>
+            {/* Teal Digital Clock Header */}
+            <View style={styles.clockHeader}>
+              <View style={styles.digitalTimeRow}>
+                <TouchableOpacity
+                  activeOpacity={0.8}
+                  onPress={() => {
+                    if (autoSwitchTimerRef.current) clearTimeout(autoSwitchTimerRef.current);
+                    switchClockMode('hour');
+                  }}
+                >
+                  <Text
+                    style={[
+                      styles.digitalDigits,
+                      clockMode === 'hour' ? styles.digitalActive : styles.digitalInactive,
+                    ]}
+                  >
+                    {pad2(clockHour)}
+                  </Text>
+                </TouchableOpacity>
+
+                <Text style={styles.digitalColon}>:</Text>
+
+                <TouchableOpacity
+                  activeOpacity={0.8}
+                  onPress={() => {
+                    if (autoSwitchTimerRef.current) clearTimeout(autoSwitchTimerRef.current);
+                    switchClockMode('minute');
+                  }}
+                >
+                  <Text
+                    style={[
+                      styles.digitalDigits,
+                      clockMode === 'minute' ? styles.digitalActive : styles.digitalInactive,
+                    ]}
+                  >
+                    {pad2(clockMinute)}
+                  </Text>
+                </TouchableOpacity>
+              </View>
+
+              {/* AM / PM Vertical Switch */}
+              <View style={styles.ampmCol}>
+                <TouchableOpacity
+                  activeOpacity={0.8}
+                  onPress={() => setClockPeriod('AM')}
+                >
+                  <Text
+                    style={[
+                      styles.ampmText,
+                      clockPeriod === 'AM' ? styles.digitalActive : styles.digitalInactive,
+                    ]}
+                  >
+                    AM
+                  </Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  activeOpacity={0.8}
+                  onPress={() => setClockPeriod('PM')}
+                >
+                  <Text
+                    style={[
+                      styles.ampmText,
+                      clockPeriod === 'PM' ? styles.digitalActive : styles.digitalInactive,
+                    ]}
+                  >
+                    PM
+                  </Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+
+            {/* Subtle Mode Hint Pill */}
+            {!clockKeyboardMode && (
+              <View style={styles.clockHintWrap}>
+                <View style={styles.clockHintPill}>
+                  <Text style={styles.clockHintText}>
+                    {activeScheduleTarget === 'start' ? 'Start Time' : 'End Time'} •{' '}
+                    {isHourMode ? 'Tap hour (minutes open auto)' : 'Select minutes'}
+                  </Text>
+                </View>
+              </View>
+            )}
+
+            {/* Analog Watch Face OR Manual Keyboard Input */}
+            {!clockKeyboardMode ? (
+              <View style={styles.clockDialWrapper}>
+                <View
+                  ref={dialRef}
+                  style={styles.clockDial}
+                  collapsable={false}
+                  {...dialPanResponder.panHandlers}
+                >
+                  {/* Center Pin Dot */}
+                  <View pointerEvents="none" style={styles.clockCenterPin} />
+
+                  {/* Full-size rotating container so rotation pivots cleanly at dial center on all RN versions */}
+                  <View
+                    pointerEvents="none"
+                    style={[
+                      styles.clockHandRotator,
+                      { transform: [{ rotate: `${handAngleDeg}deg` }] },
+                    ]}
+                  >
+                    <View style={styles.clockHandLine} />
+                    <View style={styles.clockHandTip}>
+                      {showMinutePrecisionDot && (
+                        <View style={styles.clockPrecisionDot} />
+                      )}
+                    </View>
+                  </View>
+
+                  {/* Circular Numbers Layer (Animated on Hour <-> Minute transition) */}
+                  <Animated.View
+                    pointerEvents="none"
+                    style={[
+                      styles.clockNumbersLayer,
+                      {
+                        opacity: dialAnimOpacity,
+                        transform: [{ scale: dialAnimScale }],
+                      },
+                    ]}
+                  >
+                    {dialItems.map((val, idx) => {
+                      const rad = ((idx * 30 - 90) * Math.PI) / 180;
+                      const x = DIAL_RADIUS + NUMBER_RADIUS * Math.cos(rad) - 20;
+                      const y = DIAL_RADIUS + NUMBER_RADIUS * Math.sin(rad) - 20;
+                      const isSelected = isHourMode
+                        ? val === clockHour
+                        : val === clockMinute;
+                      const label = isHourMode ? String(val) : pad2(val);
+
+                      return (
+                        <View
+                          key={`${clockMode}-${val}`}
+                          style={[styles.dialNumberBox, { left: x, top: y }]}
+                        >
+                          <Text
+                            style={[
+                              styles.dialNumberText,
+                              isSelected && styles.dialNumberTextSelected,
+                            ]}
+                          >
+                            {label}
+                          </Text>
+                        </View>
+                      );
+                    })}
+                  </Animated.View>
+                </View>
+              </View>
+            ) : (
+              <View style={styles.keyboardTimeWrap}>
+                <Text style={styles.keyboardTimeHeading}>ENTER TIME MANUALLY</Text>
+                <View style={styles.keyboardInputsRow}>
+                  <View style={styles.keyboardInputCol}>
+                    <TextInput
+                      value={manualHourText}
+                      onChangeText={handleManualHourChange}
+                      keyboardType="number-pad"
+                      maxLength={2}
+                      style={styles.manualTimeInput}
+                    />
+                    <Text style={styles.manualInputCaption}>Hour (1-12)</Text>
+                  </View>
+
+                  <Text style={styles.manualTimeColon}>:</Text>
+
+                  <View style={styles.keyboardInputCol}>
+                    <TextInput
+                      value={manualMinuteText}
+                      onChangeText={handleManualMinuteChange}
+                      keyboardType="number-pad"
+                      maxLength={2}
+                      style={styles.manualTimeInput}
+                    />
+                    <Text style={styles.manualInputCaption}>Minute (0-59)</Text>
+                  </View>
+                </View>
+              </View>
+            )}
+
+            {/* Time Picker Footer */}
+            <View style={styles.timeFooterRow}>
+              <TouchableOpacity
+                style={styles.inputModeToggleBtn}
+                onPress={() => {
+                  setClockKeyboardMode((prev) => {
+                    const next = !prev;
+                    if (next) {
+                      setManualHourText(String(clockHour));
+                      setManualMinuteText(pad2(clockMinute));
+                    }
+                    return next;
+                  });
+                }}
+                accessibilityLabel="Switch between Watch Dial and Keyboard"
+              >
+                {clockKeyboardMode ? <DialClockIcon /> : <KeyboardIcon />}
+              </TouchableOpacity>
+
+              <View style={styles.materialFooterActions}>
+                <TouchableOpacity style={styles.materialActionBtn} onPress={closeTimePicker}>
+                  <Text style={styles.materialActionText}>CANCEL</Text>
+                </TouchableOpacity>
+                <TouchableOpacity style={styles.materialActionBtn} onPress={handleTimeOk}>
+                  <Text style={styles.materialActionText}>OK</Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+          </Pressable>
+        </Pressable>
+      </Modal>
+
+      {/* ===================================================================
+       * MODAL 3: SAVED TASKS DRAWER
+       * ================================================================= */}
+      <Modal
+        visible={savedDrawerVisible}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setSavedDrawerVisible(false)}
+      >
+        <Pressable
+          style={styles.drawerBackdrop}
+          onPress={() => setSavedDrawerVisible(false)}
+        >
+          <Pressable style={styles.drawerSheet} onPress={() => {}}>
+            <View style={styles.drawerHeader}>
+              <View>
+                <Text style={styles.drawerTitle}>Saved Tasks</Text>
+                <Text style={styles.drawerSubtitle}>
+                  Tasks created in this Study Sakha session
+                </Text>
+              </View>
+
+              <TouchableOpacity
+                style={styles.drawerCloseBtn}
+                onPress={() => setSavedDrawerVisible(false)}
+                accessibilityLabel="Close Saved Tasks"
+              >
+                <CloseIcon />
+              </TouchableOpacity>
+            </View>
+
+            <ScrollView
+              style={styles.drawerListScroll}
+              contentContainerStyle={styles.drawerListContent}
+              showsVerticalScrollIndicator={false}
+            >
+              {savedTasks.length === 0 ? (
+                <View style={styles.emptySavedWrap}>
+                  <Text style={styles.emptySavedTitle}>No tasks saved yet.</Text>
+                  <Text style={styles.emptySavedSub}>
+                    Fill the form and tap Save to test!
+                  </Text>
+                </View>
+              ) : (
+                savedTasks.map((task) => (
+                  <View key={task.id} style={styles.savedTaskCard}>
+                    <View style={styles.savedTaskTopRow}>
+                      <Text style={styles.savedTaskTitle}>{task.title}</Text>
+                      <View style={styles.savedCategoryPill}>
+                        <Text style={styles.savedCategoryText}>{task.category}</Text>
+                      </View>
+                    </View>
+
+                    <View style={styles.savedMetaRow}>
+                      {!!task.subject && (
+                        <View style={styles.savedMetaChip}>
+                          <Text style={styles.savedMetaChipText}>{task.subject}</Text>
+                        </View>
+                      )}
+                      {!!task.type && (
+                        <View style={styles.savedMetaChip}>
+                          <Text style={styles.savedMetaChipText}>{task.type}</Text>
+                        </View>
+                      )}
+                      <View style={styles.savedMetaChip}>
+                        <Text style={styles.savedMetaChipText}>{task.occurs}</Text>
+                      </View>
+                    </View>
+
+                    <Text style={styles.savedScheduleText}>📅 {task.scheduleSummary}</Text>
+
+                    {!!task.details && (
+                      <Text style={styles.savedDetailsText}>{task.details}</Text>
+                    )}
+                  </View>
+                ))
+              )}
+            </ScrollView>
+          </Pressable>
+        </Pressable>
+      </Modal>
+
+      {/* ===================================================================
+       * CUSTOM IN-APP TOAST NOTIFICATION (No Alert.alert)
+       * ================================================================= */}
+      {toast.visible && (
+        <Animated.View
+          pointerEvents="none"
+          style={[
+            styles.toastBox,
+            {
+              backgroundColor:
+                toast.type === 'error' ? COLORS.toastError : COLORS.toastDark,
+              opacity: toastAnimOpacity,
+              transform: [{ translateY: toastAnimTranslateY }],
+            },
+          ]}
+        >
+          <Text style={styles.toastIcon}>
+            {toast.type === 'error' ? '⚠️' : '✓'}
+          </Text>
+          <Text style={styles.toastMessage}>{toast.message}</Text>
+        </Animated.View>
+      )}
+    </SafeAreaView>
+  );
+};
+
+/* ============================================================================
+ * 7. EXPORTED SCREEN WRAPPED WITH ERROR BOUNDARY
+ * ========================================================================== */
+
+export const NewTaskScreen: React.FC<NewTaskScreenProps> = (props) => (
+  <ScreenErrorBoundary>
+    <NewTaskScreenContent {...props} />
+  </ScreenErrorBoundary>
 );
 
-StudySakhaScheduleSection.displayName = 'StudySakhaScheduleSection';
+export default NewTaskScreen;
 
-export default StudySakhaScheduleSection;
+/* ============================================================================
+ * 8. STYLESHEETS
+ * ========================================================================== */
 
-// ============================================================================
-// 6. STYLESHEET
-// ============================================================================
+const iconStyles = StyleSheet.create({
+  sunWrapper: {
+    width: 20,
+    height: 20,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  sunCore: {
+    width: 9,
+    height: 9,
+    borderRadius: 4.5,
+    borderWidth: 1.6,
+  },
+  sunRayWrap: {
+    position: 'absolute',
+    width: 20,
+    height: 20,
+    alignItems: 'center',
+  },
+  sunRay: {
+    width: 1.6,
+    height: 3.2,
+    borderRadius: 1,
+    marginTop: 0.5,
+  },
+  repeatWrap: {
+    width: 20,
+    height: 20,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  glyphText: {
+    fontWeight: '600',
+    includeFontPadding: false,
+  },
+  crownWrap: {
+    marginLeft: 4,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  checklistBox: {
+    width: 18,
+    height: 20,
+    alignItems: 'center',
+    justifyContent: 'flex-end',
+  },
+  checklistTopClip: {
+    width: 8,
+    height: 4,
+    borderWidth: 1.6,
+    borderRadius: 2,
+    marginBottom: -2,
+    backgroundColor: COLORS.inputBg,
+    zIndex: 1,
+  },
+  checklistFrame: {
+    width: 16,
+    height: 17,
+    borderWidth: 1.6,
+    borderRadius: 3,
+    paddingHorizontal: 3,
+    justifyContent: 'center',
+    gap: 3,
+  },
+  checklistLine: {
+    height: 1.6,
+    width: '100%',
+    borderRadius: 1,
+  },
+  checklistLineShort: {
+    height: 1.6,
+    width: '70%',
+    borderRadius: 1,
+  },
+  keyboardFrame: {
+    width: 22,
+    height: 15,
+    borderWidth: 1.6,
+    borderRadius: 3,
+    justifyContent: 'space-evenly',
+    paddingHorizontal: 2,
+  },
+  keyboardRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  keyDot: {
+    width: 2.5,
+    height: 2.5,
+    borderRadius: 1,
+  },
+  keySpace: {
+    width: 8,
+    height: 2.5,
+    borderRadius: 1,
+  },
+  clockCircle: {
+    width: 20,
+    height: 20,
+    borderRadius: 10,
+    borderWidth: 1.8,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  clockMinHand: {
+    position: 'absolute',
+    width: 1.8,
+    height: 5.5,
+    top: 3,
+    borderRadius: 1,
+  },
+  clockHourHand: {
+    position: 'absolute',
+    width: 4.5,
+    height: 1.8,
+    right: 4,
+    borderRadius: 1,
+  },
+  closeWrap: {
+    width: 14,
+    height: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  closeBar: {
+    position: 'absolute',
+    width: 14,
+    height: 2,
+    borderRadius: 1,
+  },
+});
 
 const styles = StyleSheet.create({
-  wrapper: {
-    width: '100%',
+  safeArea: {
+    flex: 1,
+    backgroundColor: COLORS.white,
+  },
+  flex1: {
+    flex: 1,
   },
 
-  // Main Card
-  card: {
-    borderRadius: 22,
-    borderWidth: 1,
-    borderColor: '#e2e8f0',
-    backgroundColor: '#ffffff',
-    paddingHorizontal: 16,
-    paddingVertical: 4,
-    ...Platform.select({
-      ios: {
-        shadowColor: '#0f172a',
-        shadowOffset: { width: 0, height: 1 },
-        shadowOpacity: 0.04,
-        shadowRadius: 4,
-      },
-      android: {
-        elevation: 1,
-      },
-    }),
-  },
-
-  // Row 1: All day
-  allDayRow: {
-    paddingVertical: 14,
+  /* Header */
+  header: {
+    paddingHorizontal: 20,
+    paddingTop: Platform.OS === 'android' ? 16 : 10,
+    paddingBottom: 12,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    borderBottomWidth: 1,
-    borderBottomColor: '#f1f5f9',
   },
-  rowLeftGroup: {
+  headerSpacer: {
+    width: 36,
+  },
+  pageTitle: {
+    fontSize: 22,
+    fontWeight: '600',
+    color: COLORS.textPrimary,
+    letterSpacing: -0.3,
+    textAlign: 'center',
+  },
+  savedBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: COLORS.inputBg,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  savedBadge: {
+    position: 'absolute',
+    top: -4,
+    right: -4,
+    minWidth: 18,
+    height: 18,
+    paddingHorizontal: 4,
+    borderRadius: 9,
+    backgroundColor: COLORS.brandBlue,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  savedBadgeText: {
+    color: COLORS.white,
+    fontSize: 10,
+    fontWeight: '700',
+  },
+
+  /* Category Tabs */
+  tabsOuter: {
+    paddingHorizontal: 16,
+    paddingBottom: 14,
+  },
+  tabsContainer: {
+    backgroundColor: COLORS.inputBg,
+    borderRadius: 999,
+    padding: 6,
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  tabPill: {
+    paddingHorizontal: 13,
+    paddingVertical: 8,
+    borderRadius: 999,
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  tabPillActive: {
+    backgroundColor: COLORS.white,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.08,
+    shadowRadius: 3,
+    elevation: 2,
+  },
+  tabPillText: {
+    fontSize: 13.5,
+    fontWeight: '500',
+  },
+  tabPillTextActive: {
+    color: COLORS.textPrimary,
+  },
+  tabPillTextInactive: {
+    color: COLORS.textMuted,
+  },
+
+  /* Form Scroll Content */
+  formScrollContent: {
+    paddingHorizontal: 20,
+    paddingBottom: 24,
+    gap: 18,
+  },
+  titleInput: {
+    backgroundColor: COLORS.inputBg,
+    color: COLORS.textPrimary,
+    fontSize: 16,
+    paddingHorizontal: 20,
+    paddingVertical: 15,
+    borderRadius: 16,
+  },
+  fieldGroup: {
+    gap: 8,
+  },
+  sectionLabel: {
+    fontSize: 12,
+    fontWeight: '600',
+    letterSpacing: 0.8,
+    color: COLORS.labelGray,
+  },
+
+  /* Dropdowns */
+  dropdownTrigger: {
+    backgroundColor: COLORS.inputBg,
+    paddingHorizontal: 20,
+    paddingVertical: 15,
+    borderRadius: 16,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  dropdownTriggerText: {
+    fontSize: 15,
+  },
+  dropdownPlaceholder: {
+    color: COLORS.placeholder,
+  },
+  dropdownValueSelected: {
+    color: COLORS.textPrimary,
+    fontWeight: '500',
+  },
+  dropdownMenu: {
+    marginTop: 4,
+    backgroundColor: COLORS.white,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: COLORS.borderSubtle,
+    paddingVertical: 6,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.09,
+    shadowRadius: 12,
+    elevation: 5,
+  },
+  dropdownItem: {
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  subjectDot: {
+    width: 10,
+    height: 10,
+    borderRadius: 5,
+  },
+  dropdownItemText: {
+    fontSize: 14.5,
+    color: COLORS.textPrimary,
+  },
+
+  /* Schedule Card (All day, Start, End, Repeat) */
+  scheduleOuterCard: {
+    borderRadius: 22,
+    borderWidth: 1,
+    borderColor: COLORS.borderLight,
+    padding: 14,
+    backgroundColor: COLORS.white,
+  },
+  scheduleInnerCard: {
+    borderRadius: 18,
+    borderWidth: 1,
+    borderColor: COLORS.borderSubtle,
+    backgroundColor: COLORS.white,
+    paddingHorizontal: 16,
+    paddingVertical: 4,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.04,
+    shadowRadius: 10,
+    elevation: 2,
+  },
+  allDayRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingVertical: 13,
+  },
+  rowIconLabel: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 14,
   },
-  rowLabel: {
-    fontSize: 15,
+  scheduleLabel: {
+    fontSize: 15.5,
     fontWeight: '500',
-    color: '#0f172a',
+    color: COLORS.textPrimary,
   },
-  rowValue: {
-    fontSize: 15,
-    fontWeight: '400',
-    color: '#475569',
-    fontVariant: ['tabular-nums'],
-  },
-
-  // Custom Toggle Switch
   toggleTrack: {
-    width: 50,
-    height: 30,
-    borderRadius: 15,
-    padding: 3,
+    width: 48,
+    height: 28,
+    borderRadius: 14,
+    padding: 2,
     justifyContent: 'center',
   },
-  toggleThumb: {
+  toggleKnob: {
     width: 24,
     height: 24,
     borderRadius: 12,
-    backgroundColor: '#ffffff',
-    ...Platform.select({
-      ios: {
-        shadowColor: '#000',
-        shadowOffset: { width: 0, height: 1 },
-        shadowOpacity: 0.18,
-        shadowRadius: 2,
-      },
-      android: {
-        elevation: 2,
-      },
-    }),
+    backgroundColor: COLORS.white,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.15,
+    shadowRadius: 2,
+    elevation: 2,
   },
-
-  // Row 2 & 3: Start & End
-  startEndBlock: {
-    paddingVertical: 6,
-    borderBottomWidth: 1,
-    borderBottomColor: '#f1f5f9',
+  cardDivider: {
+    height: 1,
+    backgroundColor: COLORS.borderSubtle,
+  },
+  startEndWrapper: {
     flexDirection: 'row',
     alignItems: 'stretch',
+    paddingVertical: 6,
+    gap: 12,
   },
-  connectorColumn: {
+  verticalConnector: {
     width: 20,
-    marginRight: 14,
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingVertical: 17,
+    paddingVertical: 18,
   },
   connectorDot: {
-    width: 7,
-    height: 7,
-    borderRadius: 3.5,
-    backgroundColor: '#94a3b8',
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: COLORS.dotGray,
   },
-  connectorDotsStack: {
+  dottedTrack: {
     flex: 1,
     justifyContent: 'space-evenly',
     alignItems: 'center',
-    marginVertical: 3,
-  },
-  miniDot: {
-    width: 2,
-    height: 2,
-    borderRadius: 1,
-    backgroundColor: '#b4b9c2',
-  },
-  startEndRows: {
-    flex: 1,
-  },
-  dateTimeRow: {
-    paddingVertical: 11,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-
-  // Row 4 & 5: Repeat & Repeat End
-  repeatBlock: {
     paddingVertical: 4,
   },
+  tinyDot: {
+    width: 2.5,
+    height: 2.5,
+    borderRadius: 1.25,
+    backgroundColor: COLORS.dottedLine,
+  },
+  startEndRowsCol: {
+    flex: 1,
+  },
+  scheduleTapRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingVertical: 12,
+  },
+  scheduleValue: {
+    fontSize: 15,
+    color: COLORS.textSecondary,
+  },
   repeatRow: {
-    paddingVertical: 12,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    paddingVertical: 13,
   },
-  repeatSubLabel: {
-    fontSize: 13,
-    color: '#94a3b8',
-    marginTop: 2,
-  },
-  rowRightChevron: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-  },
-  repeatValueText: {
-    fontSize: 14,
-    fontWeight: '400',
-    color: '#64748b',
-    fontVariant: ['tabular-nums'],
-  },
-  repeatEndRow: {
-    paddingVertical: 12,
-    paddingLeft: 34,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-
-  // Sub-Popup A: Repeat Floating Menu
-  repeatMenuBackdrop: {
-    flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.16)',
-    justifyContent: 'center',
-    alignItems: 'flex-end',
-    paddingHorizontal: 22,
-  },
-  repeatMenuCard: {
-    width: 245,
-    backgroundColor: '#ffffff',
-    borderRadius: 22,
-    paddingVertical: 6,
-    borderWidth: 1,
-    borderColor: '#f1f5f9',
-    ...Platform.select({
-      ios: {
-        shadowColor: '#0f172a',
-        shadowOffset: { width: 0, height: 12 },
-        shadowOpacity: 0.2,
-        shadowRadius: 24,
-      },
-      android: {
-        elevation: 12,
-      },
-    }),
-  },
-  repeatMenuItem: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: 18,
-    paddingVertical: 14,
-    gap: 12,
-  },
-  repeatCheckSlot: {
-    width: 20,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  repeatMenuText: {
-    fontSize: 16,
-    fontWeight: '400',
-    color: '#0f172a',
-  },
-
-  // Shared Centered Dialog Backdrop
-  centeredDialogBackdrop: {
-    flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.4)',
-    justifyContent: 'center',
-    alignItems: 'center',
-    padding: 20,
-  },
-
-  // Sub-Popup B: Custom Repeat Dialog
-  customRepeatCard: {
-    width: '100%',
-    maxWidth: 330,
-    backgroundColor: '#ffffff',
-    borderRadius: 24,
-    padding: 20,
-    gap: 16,
-    ...Platform.select({
-      ios: {
-        shadowColor: '#000',
-        shadowOffset: { width: 0, height: 10 },
-        shadowOpacity: 0.22,
-        shadowRadius: 20,
-      },
-      android: {
-        elevation: 14,
-      },
-    }),
-  },
-  dialogTitle: {
-    fontSize: 17,
-    fontWeight: '700',
-    color: '#0f172a',
-  },
-  customEveryRow: {
+  repeatRight: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
   },
-  customEveryLabel: {
-    fontSize: 14,
-    fontWeight: '500',
-    color: '#475569',
+  repeatValue: {
+    fontSize: 15,
+    color: COLORS.labelGray,
   },
-  customNumInput: {
-    width: 50,
-    height: 38,
-    borderRadius: 12,
-    backgroundColor: '#f1f5f9',
-    textAlign: 'center',
-    fontSize: 14,
-    fontWeight: '700',
-    color: '#0f172a',
+  repeatValueActive: {
+    color: COLORS.materialTeal,
+    fontWeight: '600',
   },
-  unitPillsWrap: {
-    flex: 1,
+  repeatPillsWrap: {
     flexDirection: 'row',
-    backgroundColor: '#f1f5f9',
-    borderRadius: 12,
-    padding: 3,
-    gap: 2,
+    flexWrap: 'wrap',
+    gap: 8,
+    paddingBottom: 12,
+    paddingTop: 2,
   },
-  unitPill: {
-    flex: 1,
-    paddingVertical: 7,
-    borderRadius: 9,
+  freqPill: {
+    paddingHorizontal: 14,
+    paddingVertical: 6,
+    borderRadius: 999,
+    borderWidth: 1,
+  },
+  freqPillActive: {
+    backgroundColor: COLORS.brandBlueTint,
+    borderColor: COLORS.brandBlueBorder,
+  },
+  freqPillInactive: {
+    backgroundColor: COLORS.inputBg,
+    borderColor: 'transparent',
+  },
+  freqPillText: {
+    fontSize: 12,
+    fontWeight: '500',
+  },
+  freqPillTextActive: {
+    color: COLORS.brandBlue,
+  },
+  freqPillTextInactive: {
+    color: '#4B5563',
+  },
+
+  /* Details Textarea */
+  notesInput: {
+    backgroundColor: COLORS.inputBg,
+    color: COLORS.textPrimary,
+    fontSize: 15,
+    paddingHorizontal: 20,
+    paddingVertical: 16,
+    borderRadius: 18,
+    minHeight: 112,
+  },
+
+  /* Bottom Save CTA */
+  footerSaveWrap: {
+    paddingHorizontal: 20,
+    paddingTop: 10,
+    paddingBottom: Platform.OS === 'ios' ? 14 : 20,
+    backgroundColor: COLORS.white,
+  },
+  saveBtn: {
+    backgroundColor: COLORS.brandBlue,
+    paddingVertical: 16,
+    borderRadius: 16,
     alignItems: 'center',
     justifyContent: 'center',
+    shadowColor: COLORS.brandBlue,
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.28,
+    shadowRadius: 10,
+    elevation: 4,
   },
-  unitPillActive: {
-    backgroundColor: '#ffffff',
-    ...Platform.select({
-      ios: {
-        shadowColor: '#000',
-        shadowOffset: { width: 0, height: 1 },
-        shadowOpacity: 0.08,
-        shadowRadius: 2,
-      },
-      android: {
-        elevation: 1,
-      },
-    }),
+  saveBtnText: {
+    color: COLORS.white,
+    fontSize: 16.5,
+    fontWeight: '600',
   },
-  unitPillText: {
+
+  /* =========================================================================
+   * MATERIAL DIALOGS (Date Picker & Analog Watch Time Picker)
+   * ======================================================================= */
+  modalBackdrop: {
+    flex: 1,
+    backgroundColor: COLORS.backdrop,
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 20,
+  },
+  materialDialog: {
+    width: '100%',
+    maxWidth: 330,
+    backgroundColor: COLORS.white,
+    borderRadius: 4,
+    overflow: 'hidden',
+    elevation: 16,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 10 },
+    shadowOpacity: 0.25,
+    shadowRadius: 20,
+  },
+  materialHeader: {
+    backgroundColor: COLORS.materialTeal,
+    paddingHorizontal: 24,
+    paddingVertical: 20,
+  },
+  calHeaderTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  calYearText: {
+    fontSize: 16,
+    fontWeight: '500',
+    color: 'rgba(255,255,255,0.82)',
+  },
+  calTargetPill: {
+    backgroundColor: 'rgba(255,255,255,0.16)',
+    paddingHorizontal: 10,
+    paddingVertical: 3,
+    borderRadius: 999,
+  },
+  calTargetPillText: {
+    color: COLORS.white,
     fontSize: 11,
     fontWeight: '600',
-    color: '#64748b',
+    letterSpacing: 0.7,
   },
-  unitPillTextActive: {
-    color: '#0f172a',
+  calDateHeading: {
+    fontSize: 32,
+    fontWeight: '500',
+    color: COLORS.white,
+    marginTop: 4,
   },
-  weekdaysSection: {
-    gap: 8,
+  calBody: {
+    paddingHorizontal: 14,
+    paddingTop: 14,
+    paddingBottom: 6,
   },
-  weekdaysHeading: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: '#64748b',
-  },
-  weekdaysGrid: {
+  calMonthNav: {
     flexDirection: 'row',
+    alignItems: 'center',
     justifyContent: 'space-between',
-    gap: 6,
+    marginBottom: 14,
   },
-  weekdayBtn: {
-    flex: 1,
+  calNavArrowBtn: {
+    width: 36,
     height: 36,
     borderRadius: 18,
-    backgroundColor: '#f1f5f9',
     alignItems: 'center',
     justifyContent: 'center',
   },
-  weekdayBtnActive: {
-    backgroundColor: '#1b1d21',
-  },
-  weekdayBtnText: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: '#64748b',
-  },
-  weekdayBtnTextActive: {
-    color: '#ffffff',
-  },
-  customDialogActions: {
-    flexDirection: 'row',
-    justifyContent: 'flex-end',
-    gap: 16,
-    paddingTop: 4,
-  },
-  dialogActionBtn: {
-    paddingHorizontal: 8,
-    paddingVertical: 6,
-  },
-  dialogCancelText: {
-    fontSize: 14,
-    fontWeight: '600',
-    color: '#64748b',
-  },
-  dialogOkText: {
-    fontSize: 14,
-    fontWeight: '700',
-    color: '#0b726e',
-  },
-
-  // Sub-Popup C: Repeat End 3D Wheel Dialog
-  repeatEndDialogCard: {
-    width: '100%',
-    maxWidth: 330,
-    backgroundColor: '#ffffff',
-    borderRadius: 26,
-    paddingHorizontal: 20,
-    paddingTop: 20,
-    paddingBottom: 14,
-    ...Platform.select({
-      ios: {
-        shadowColor: '#000',
-        shadowOffset: { width: 0, height: 10 },
-        shadowOpacity: 0.22,
-        shadowRadius: 20,
-      },
-      android: {
-        elevation: 14,
-      },
-    }),
-  },
-  repeatEndTitle: {
-    fontSize: 19,
-    fontWeight: '700',
-    color: '#0f172a',
-    marginBottom: 10,
-  },
-  repeatEndFooter: {
-    alignItems: 'flex-end',
-    paddingTop: 10,
-    paddingRight: 4,
-  },
-  repeatEndOkBtn: {
-    paddingHorizontal: 16,
-    paddingVertical: 8,
-    borderRadius: 12,
-  },
-  repeatEndOkText: {
+  calMonthTitle: {
     fontSize: 15,
     fontWeight: '600',
-    color: '#0b726e',
+    color: COLORS.textDark,
   },
-
-  // Sub-Popup D: Start / End Time Bottom Sheet
-  bottomSheetBackdrop: {
-    flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.4)',
-    justifyContent: 'flex-end',
-  },
-  timeWheelSheet: {
-    width: '100%',
-    backgroundColor: '#ffffff',
-    borderTopLeftRadius: 26,
-    borderTopRightRadius: 26,
-    paddingHorizontal: 16,
-    paddingTop: 16,
-    paddingBottom: Platform.OS === 'ios' ? 32 : 24,
-  },
-  timeSheetHeader: {
+  calWeekdaysRow: {
     flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 4,
     marginBottom: 8,
   },
-  timeSheetTitle: {
-    fontSize: 17,
+  calWeekdayLabel: {
+    width: '14.285%',
+    textAlign: 'center',
+    fontSize: 12,
     fontWeight: '500',
-    color: '#0f172a',
+    color: '#757575',
   },
-  timeSheetDoneBtn: {
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 8,
-  },
-  timeSheetDoneText: {
-    fontSize: 14,
-    fontWeight: '600',
-    color: '#0b726e',
-  },
-
-  // Shared 3D Drum Wheel Styles
-  wheelViewport: {
-    height: WHEEL_VIEWPORT_H,
-    position: 'relative',
-    overflow: 'hidden',
-  },
-  wheelHighlightBar: {
-    position: 'absolute',
-    top: (WHEEL_VIEWPORT_H - WHEEL_ITEM_H) / 2,
-    left: 0,
-    right: 0,
-    height: WHEEL_ITEM_H,
-    backgroundColor: '#f3f4f6',
-    borderRadius: 12,
-  },
-  wheelColumnsRow: {
-    flex: 1,
+  calDaysGrid: {
     flexDirection: 'row',
-    paddingHorizontal: 4,
+    flexWrap: 'wrap',
+    minHeight: 240,
   },
-  wheelColumn: {
-    height: WHEEL_VIEWPORT_H,
+  calDayCell: {
+    width: '14.285%',
+    height: 40,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginVertical: 1,
   },
-  wheelContentContainer: {
-    paddingVertical: WHEEL_PADDING_V,
-  },
-  wheelOptionRow: {
-    height: WHEEL_ITEM_H,
+  calDayBtn: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  wheelOptionText: {
-    fontSize: 18,
+  calDayBtnSelected: {
+    backgroundColor: COLORS.materialTeal,
+  },
+  calDayText: {
+    fontSize: 13.5,
+    color: COLORS.textDark,
+  },
+  calDayTextSelected: {
+    color: COLORS.white,
+    fontWeight: '600',
+  },
+  calYearScroll: {
+    height: 296,
+  },
+  calYearRow: {
+    height: YEAR_ROW_HEIGHT,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: '#F3F4F6',
+  },
+  calYearItemText: {
+    fontSize: 16,
+    color: '#333333',
+  },
+  calYearItemTextSelected: {
+    fontSize: 24,
+    fontWeight: '700',
+    color: COLORS.materialTeal,
+  },
+  materialFooterRight: {
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    gap: 8,
+  },
+  materialFooterActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  materialActionBtn: {
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 4,
+  },
+  materialActionText: {
+    fontSize: 14,
+    fontWeight: '600',
+    letterSpacing: 0.7,
+    color: COLORS.materialTeal,
+  },
+
+  /* Analog Watch Time Picker */
+  clockHeader: {
+    backgroundColor: COLORS.materialTeal,
+    paddingHorizontal: 24,
+    paddingVertical: 20,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 14,
+  },
+  digitalTimeRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  digitalDigits: {
+    fontSize: 52,
     fontWeight: '400',
-    color: '#374151',
-    letterSpacing: -0.2,
+    includeFontPadding: false,
   },
-  wheelOptionTextSelected: {
-    fontWeight: '500',
-    color: '#111827',
+  digitalColon: {
+    fontSize: 50,
+    color: 'rgba(255,255,255,0.75)',
+    marginHorizontal: 2,
+    includeFontPadding: false,
   },
-  wheelFadeTop: {
+  digitalActive: {
+    color: COLORS.white,
+  },
+  digitalInactive: {
+    color: 'rgba(255,255,255,0.58)',
+  },
+  ampmCol: {
+    gap: 4,
+    marginLeft: 4,
+  },
+  ampmText: {
+    fontSize: 16,
+    fontWeight: '600',
+  },
+  clockHintWrap: {
+    alignItems: 'center',
+    paddingTop: 12,
+    paddingHorizontal: 12,
+  },
+  clockHintPill: {
+    backgroundColor: COLORS.materialTealTint,
+    paddingHorizontal: 12,
+    paddingVertical: 4,
+    borderRadius: 999,
+  },
+  clockHintText: {
+    fontSize: 11.5,
+    fontWeight: '600',
+    color: COLORS.materialTeal,
+  },
+  clockDialWrapper: {
+    paddingVertical: 20,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  clockDial: {
+    width: DIAL_SIZE,
+    height: DIAL_SIZE,
+    borderRadius: DIAL_RADIUS,
+    backgroundColor: COLORS.dialBg,
+    position: 'relative',
+  },
+  clockCenterPin: {
+    position: 'absolute',
+    width: 10,
+    height: 10,
+    borderRadius: 5,
+    backgroundColor: COLORS.materialTeal,
+    left: DIAL_RADIUS - 5,
+    top: DIAL_RADIUS - 5,
+    zIndex: 20,
+  },
+  clockHandRotator: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    width: DIAL_SIZE,
+    height: DIAL_SIZE,
+    zIndex: 10,
+  },
+  clockHandLine: {
+    position: 'absolute',
+    top: DIAL_RADIUS - NUMBER_RADIUS, // 30
+    left: DIAL_RADIUS - 1,            // 123
+    width: 2,
+    height: NUMBER_RADIUS,            // 94
+    backgroundColor: COLORS.materialTeal,
+  },
+  clockHandTip: {
+    position: 'absolute',
+    top: DIAL_RADIUS - NUMBER_RADIUS - 20, // 10
+    left: DIAL_RADIUS - 20,                // 104
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: COLORS.materialTeal,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  clockPrecisionDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+    backgroundColor: COLORS.white,
+  },
+  clockNumbersLayer: {
     position: 'absolute',
     top: 0,
     left: 0,
     right: 0,
-    height: 36,
-    backgroundColor: 'rgba(255,255,255,0.68)',
-  },
-  wheelFadeBottom: {
-    position: 'absolute',
     bottom: 0,
-    left: 0,
-    right: 0,
-    height: 36,
-    backgroundColor: 'rgba(255,255,255,0.68)',
+    zIndex: 20,
+  },
+  dialNumberBox: {
+    position: 'absolute',
+    width: 40,
+    height: 40,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  dialNumberText: {
+    fontSize: 15,
+    fontWeight: '500',
+    color: COLORS.textDark,
+  },
+  dialNumberTextSelected: {
+    color: COLORS.white,
+  },
+
+  /* Keyboard Manual Time Entry */
+  keyboardTimeWrap: {
+    paddingVertical: 30,
+    paddingHorizontal: 24,
+  },
+  keyboardTimeHeading: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: COLORS.textMuted,
+    letterSpacing: 0.7,
+    marginBottom: 16,
+  },
+  keyboardInputsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 12,
+  },
+  keyboardInputCol: {
+    alignItems: 'center',
+  },
+  manualTimeInput: {
+    width: 80,
+    height: 64,
+    backgroundColor: '#F2F2F2',
+    borderBottomWidth: 2,
+    borderBottomColor: COLORS.materialTeal,
+    borderTopLeftRadius: 6,
+    borderTopRightRadius: 6,
+    textAlign: 'center',
+    fontSize: 28,
+    fontWeight: '500',
+    color: COLORS.textDark,
+  },
+  manualInputCaption: {
+    fontSize: 11,
+    color: COLORS.textMuted,
+    marginTop: 6,
+  },
+  manualTimeColon: {
+    fontSize: 30,
+    fontWeight: '700',
+    color: '#4B5563',
+    paddingBottom: 20,
+  },
+  timeFooterRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+  },
+  inputModeToggleBtn: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+
+  /* Saved Tasks Drawer */
+  drawerBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.5)',
+    justifyContent: 'flex-end',
+  },
+  drawerSheet: {
+    backgroundColor: COLORS.white,
+    borderTopLeftRadius: 26,
+    borderTopRightRadius: 26,
+    maxHeight: '80%',
+    overflow: 'hidden',
+  },
+  drawerHeader: {
+    paddingHorizontal: 20,
+    paddingVertical: 16,
+    borderBottomWidth: 1,
+    borderBottomColor: COLORS.borderSubtle,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  drawerTitle: {
+    fontSize: 18,
+    fontWeight: '600',
+    color: COLORS.textPrimary,
+  },
+  drawerSubtitle: {
+    fontSize: 12,
+    color: COLORS.textMuted,
+    marginTop: 2,
+  },
+  drawerCloseBtn: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    backgroundColor: COLORS.inputBg,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  drawerListScroll: {
+    maxHeight: 460,
+  },
+  drawerListContent: {
+    padding: 20,
+    gap: 12,
+  },
+  emptySavedWrap: {
+    paddingVertical: 44,
+    alignItems: 'center',
+  },
+  emptySavedTitle: {
+    fontSize: 14,
+    fontWeight: '500',
+    color: '#9CA3AF',
+  },
+  emptySavedSub: {
+    fontSize: 12,
+    color: '#9CA3AF',
+    marginTop: 4,
+  },
+  savedTaskCard: {
+    padding: 16,
+    borderRadius: 16,
+    backgroundColor: '#F8F9FB',
+    borderWidth: 1,
+    borderColor: COLORS.borderSubtle,
+    gap: 8,
+  },
+  savedTaskTopRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  savedTaskTitle: {
+    flex: 1,
+    fontSize: 15,
+    fontWeight: '600',
+    color: COLORS.textPrimary,
+  },
+  savedCategoryPill: {
+    paddingHorizontal: 10,
+    paddingVertical: 3,
+    borderRadius: 999,
+    backgroundColor: COLORS.brandBlueTint,
+  },
+  savedCategoryText: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: COLORS.brandBlue,
+  },
+  savedMetaRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+  },
+  savedMetaChip: {
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 6,
+    backgroundColor: COLORS.white,
+    borderWidth: 1,
+    borderColor: COLORS.borderLight,
+  },
+  savedMetaChipText: {
+    fontSize: 11.5,
+    color: COLORS.textMuted,
+  },
+  savedScheduleText: {
+    fontSize: 12.5,
+    fontWeight: '600',
+    color: COLORS.materialTeal,
+  },
+  savedDetailsText: {
+    fontSize: 12.5,
+    color: '#4B5563',
+    lineHeight: 18,
+  },
+
+  /* Toast */
+  toastBox: {
+    position: 'absolute',
+    bottom: 92,
+    alignSelf: 'center',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 20,
+    paddingVertical: 12,
+    borderRadius: 999,
+    elevation: 10,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.22,
+    shadowRadius: 8,
+  },
+  toastIcon: {
+    color: COLORS.white,
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  toastMessage: {
+    color: COLORS.white,
+    fontSize: 13.5,
+    fontWeight: '500',
+  },
+
+  /* Error Boundary Fallback */
+  errorContainer: {
+    flex: 1,
+    backgroundColor: COLORS.white,
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 24,
+    gap: 10,
+  },
+  errorTitle: {
+    fontSize: 18,
+    fontWeight: '600',
+    color: COLORS.textPrimary,
+  },
+  errorSubtext: {
+    fontSize: 13,
+    color: COLORS.textMuted,
+    textAlign: 'center',
+  },
+  errorRetryBtn: {
+    marginTop: 8,
+    backgroundColor: COLORS.brandBlue,
+    paddingHorizontal: 20,
+    paddingVertical: 10,
+    borderRadius: 10,
+  },
+  errorRetryText: {
+    color: COLORS.white,
+    fontWeight: '600',
   },
 });
 ```
