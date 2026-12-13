@@ -14,6 +14,7 @@ import {
   Platform,
   Keyboard,
   KeyboardAvoidingView,
+  UIManager,
   useWindowDimensions,
 } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -1453,6 +1454,46 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
     [state.plannerScheduleItems]
   );
   const plannerMigrationChecked = useRef(false);
+  const plannerFormScrollRef = useRef<ScrollView>(null);
+  const plannerScrollOffsetRef = useRef(0);
+  const plannerKeyboardTopRef = useRef<number | null>(null);
+  const plannerFocusedInputRef = useRef<number | null>(null);
+
+  const scrollFocusedPlannerInputIntoView = useCallback(() => {
+    const inputHandle = plannerFocusedInputRef.current;
+    const keyboardTop = plannerKeyboardTopRef.current;
+    if (inputHandle == null || keyboardTop == null) return;
+
+    UIManager.measureInWindow(inputHandle, (_x, y, _width, inputHeight) => {
+      const bottom = y + inputHeight;
+      const clearance = 16;
+      if (bottom > keyboardTop - clearance) {
+        plannerFormScrollRef.current?.scrollTo({
+          y: plannerScrollOffsetRef.current + bottom - keyboardTop + clearance,
+          animated: true,
+        });
+      }
+    });
+  }, []);
+
+  const handlePlannerInputFocus = useCallback((event: any) => {
+    plannerFocusedInputRef.current = event?.nativeEvent?.target ?? null;
+    requestAnimationFrame(scrollFocusedPlannerInputIntoView);
+  }, [scrollFocusedPlannerInputIntoView]);
+
+  useEffect(() => {
+    const showSubscription = Keyboard.addListener('keyboardDidShow', (event) => {
+      plannerKeyboardTopRef.current = event.endCoordinates?.screenY ?? null;
+      requestAnimationFrame(scrollFocusedPlannerInputIntoView);
+    });
+    const hideSubscription = Keyboard.addListener('keyboardDidHide', () => {
+      plannerKeyboardTopRef.current = null;
+    });
+    return () => {
+      showSubscription.remove();
+      hideSubscription.remove();
+    };
+  }, [scrollFocusedPlannerInputIntoView]);
 
   // Bottom sheet state
   const [sheetOpen, setSheetOpen] = useState(false);
@@ -2825,9 +2866,15 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
 
           {/* Scrollable Form Fields */}
           <ScrollView
+            ref={plannerFormScrollRef}
             style={{ flex: 1 }}
             keyboardShouldPersistTaps="handled"
             automaticallyAdjustKeyboardInsets
+            onFocus={handlePlannerInputFocus}
+            onScroll={(event) => {
+              plannerScrollOffsetRef.current = event.nativeEvent.contentOffset.y;
+            }}
+            scrollEventThrottle={16}
             contentContainerStyle={{ paddingHorizontal: isSm ? 24 : 20, paddingVertical: 16, gap: 16 }}
           >
             <Text style={{ textAlign: 'center', fontSize: isSm ? 24 : 20, fontWeight: '800', color: theme.textPrimary }}>
@@ -3228,9 +3275,9 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
                 </View>
               </>
             )}
-          </ScrollView>
-
-          <View style={[styles.sheetFooter, { borderTopColor: theme.borderSubtle, backgroundColor: theme.bgSurface, flexDirection: 'row', gap: 10 }]}>
+            {/* Final action section: it belongs to the form content and must
+                scroll with the fields instead of covering them. */}
+            <View style={{ flexDirection: 'row', gap: 10, paddingTop: 8, paddingBottom: 16 }}>
             <TouchableOpacity
               activeOpacity={0.9}
               onPress={handleFormSubmit}
@@ -3252,7 +3299,8 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
             >
               <Text style={{ fontSize: 14, fontWeight: '700', color: theme.blueSoftText }}>Cancel</Text>
             </TouchableOpacity>
-          </View>
+            </View>
+          </ScrollView>
         </>
       );
     }

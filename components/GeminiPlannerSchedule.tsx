@@ -568,6 +568,10 @@ const StudySakhaScheduleSection = forwardRef<StudySakhaScheduleRef, StudySakhaSc
             is24Hour: false,
             positiveButton: { label: 'OK' },
             negativeButton: { label: 'Cancel' },
+            onError: (error: unknown) => {
+              finish();
+              console.error('[StudyPlanner] Native time picker error.', error);
+            },
             onChange: (event: DateTimePickerEvent, date?: Date) => {
               if (nativePickerHandledRef.current) return;
               nativePickerHandledRef.current = true;
@@ -591,6 +595,10 @@ const StudySakhaScheduleSection = forwardRef<StudySakhaScheduleRef, StudySakhaSc
           design: 'default',
           positiveButton: { label: 'OK' },
           negativeButton: { label: 'Cancel' },
+          onError: (error: unknown) => {
+            finish();
+            console.error('[StudyPlanner] Native date picker error.', error);
+          },
           onChange: (event: DateTimePickerEvent, date?: Date) => {
             if (nativePickerHandledRef.current) return;
             nativePickerHandledRef.current = true;
