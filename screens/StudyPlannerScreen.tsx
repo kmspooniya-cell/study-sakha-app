@@ -1458,6 +1458,7 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
   const plannerScrollOffsetRef = useRef(0);
   const plannerKeyboardTopRef = useRef<number | null>(null);
   const plannerFocusedInputRef = useRef<number | null>(null);
+  const [plannerKeyboardVisible, setPlannerKeyboardVisible] = useState(false);
 
   const scrollFocusedPlannerInputIntoView = useCallback(() => {
     const inputHandle = plannerFocusedInputRef.current;
@@ -1478,15 +1479,21 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
 
   const handlePlannerInputFocus = useCallback((event: any) => {
     plannerFocusedInputRef.current = event?.nativeEvent?.target ?? null;
+    if (plannerFocusedInputRef.current != null) {
+      plannerFormScrollRef.current?.getScrollResponder?.()
+        ?.scrollResponderScrollNativeHandleToKeyboard?.(plannerFocusedInputRef.current, true);
+    }
     requestAnimationFrame(scrollFocusedPlannerInputIntoView);
   }, [scrollFocusedPlannerInputIntoView]);
 
   useEffect(() => {
     const showSubscription = Keyboard.addListener('keyboardDidShow', (event) => {
+      setPlannerKeyboardVisible(true);
       plannerKeyboardTopRef.current = event.endCoordinates?.screenY ?? null;
       requestAnimationFrame(scrollFocusedPlannerInputIntoView);
     });
     const hideSubscription = Keyboard.addListener('keyboardDidHide', () => {
+      setPlannerKeyboardVisible(false);
       plannerKeyboardTopRef.current = null;
     });
     return () => {
@@ -2870,7 +2877,7 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
             style={{ flex: 1 }}
             keyboardShouldPersistTaps="handled"
             automaticallyAdjustKeyboardInsets
-            onFocus={handlePlannerInputFocus}
+            onFocusCapture={handlePlannerInputFocus}
             onScroll={(event) => {
               plannerScrollOffsetRef.current = event.nativeEvent.contentOffset.y;
             }}
@@ -4352,10 +4359,10 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
       {/* =================================================================== */}
       <Modal visible={sheetMounted} transparent animationType="none" onRequestClose={closeBottomSheet}>
         <KeyboardAvoidingView
-          // Android's resize window mode already reduces this modal window to
-          // the keyboard boundary. Applying KAV height plus the bottom inset
-          // here double-adjusts the sheet and creates a visible gap above Gboard.
-          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+          // RN Modal uses a separate Android Dialog window. Keep one explicit
+          // height adjustment for that window; the sheet itself then fills the
+          // resized space without an extra inset or independently moving footer.
+          behavior={Platform.OS === 'ios' ? 'padding' : Platform.OS === 'android' ? 'height' : undefined}
           style={{ flex: 1, justifyContent: 'flex-end', alignItems: 'center' }}
         >
           <Animated.View
@@ -4371,7 +4378,7 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
             style={[
               styles.bottomSheetPanel,
               {
-                height: '90%',
+                height: plannerKeyboardVisible ? '100%' : '90%',
                 maxHeight: '100%',
                 backgroundColor: theme.bgSurface,
                 borderTopColor: theme.borderDefault,
