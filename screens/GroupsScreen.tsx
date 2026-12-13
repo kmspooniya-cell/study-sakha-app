@@ -80,12 +80,21 @@ import {
   ChevronRight,
   UserPlus,
   Trash2,
+  Palette,
 } from 'lucide-react-native';
 import { useFocusEffect, useNavigation, useRoute } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Shell } from '../components/Shell';
 import { GroupChatHeader } from '../components/groups/GroupChatHeader';
 import { ChannelBar, ChannelSelectorSheet } from '../components/groups/ChannelSelectorSheet';
+import { ChatWallpaperCanvas } from '../components/groups/ChatWallpaperCanvas';
+import { ChatWallpaperStudioSheet } from '../components/groups/ChatWallpaperStudioSheet';
+import {
+  DEFAULT_CHAT_WALLPAPER_SETTINGS,
+  loadChatWallpaperSettings,
+  saveChatWallpaperSettings,
+  type ChatWallpaperSettings,
+} from '../components/groups/chatWallpaper';
 import { GroupMessageList } from '../components/groups/GroupMessageList';
 import { MessageActionSheet } from '../components/groups/MessageActionSheet';
 import { GroupChatComposer } from '../components/groups/GroupChatComposer';
@@ -1564,6 +1573,11 @@ export default function StudySakhaGroupsRN() {
   const [threadMessage, setThreadMessage] = useState<ChatMessageItem | null>(null);
   const [editingMessageId, setEditingMessageId] = useState<string | null>(null);
   const [isSendingMessage, setIsSendingMessage] = useState(false);
+  const [wallpaperSettings, setWallpaperSettings] = useState<ChatWallpaperSettings>(
+    DEFAULT_CHAT_WALLPAPER_SETTINGS
+  );
+  const [wallpaperStudioVisible, setWallpaperStudioVisible] = useState(false);
+  const [webViewportHeight, setWebViewportHeight] = useState<number | null>(null);
 
   // Goals State
   const [goalTimeframe, setGoalTimeframe] = useState('Daily');
@@ -1889,6 +1903,51 @@ export default function StudySakhaGroupsRN() {
   }, [roomUser?.id]);
 
   useEffect(() => {
+    let active = true;
+    void loadChatWallpaperSettings().then((saved) => {
+      if (active) setWallpaperSettings(saved);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const handleChangeWallpaperSettings = useCallback((next: ChatWallpaperSettings) => {
+    setWallpaperSettings(next);
+    void saveChatWallpaperSettings(next);
+  }, []);
+
+  const handleResetWallpaperSettings = useCallback(() => {
+    setWallpaperSettings(DEFAULT_CHAT_WALLPAPER_SETTINGS);
+    void saveChatWallpaperSettings(DEFAULT_CHAT_WALLPAPER_SETTINGS);
+  }, []);
+
+  useEffect(() => {
+    if (Platform.OS !== 'web' || typeof window === 'undefined') return undefined;
+    const vv = window.visualViewport;
+    if (!vv) return undefined;
+    const syncViewport = () => {
+      if (window.innerWidth < 1024) {
+        setWebViewportHeight(Math.round(vv.height));
+        if (window.scrollY !== 0 || window.scrollX !== 0) {
+          window.scrollTo(0, 0);
+        }
+      } else {
+        setWebViewportHeight(null);
+      }
+    };
+    syncViewport();
+    vv.addEventListener('resize', syncViewport);
+    vv.addEventListener('scroll', syncViewport);
+    window.addEventListener('resize', syncViewport);
+    return () => {
+      vv.removeEventListener('resize', syncViewport);
+      vv.removeEventListener('scroll', syncViewport);
+      window.removeEventListener('resize', syncViewport);
+    };
+  }, []);
+
+  useEffect(() => {
     if (Platform.OS === 'web') return undefined;
     const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
     const hideEvent = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
@@ -2148,6 +2207,12 @@ export default function StudySakhaGroupsRN() {
   useEffect(() => {
     if (!keyboardVisible || !chatNearBottomRef.current) return;
     requestAnimationFrame(() => chatListRef.current?.scrollToEnd({ animated: false }));
+    const timer = setTimeout(() => {
+      if (chatNearBottomRef.current) {
+        chatListRef.current?.scrollToEnd({ animated: false });
+      }
+    }, 80);
+    return () => clearTimeout(timer);
   }, [keyboardVisible]);
 
   useEffect(() => {
@@ -2191,6 +2256,10 @@ export default function StudySakhaGroupsRN() {
       const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
         if (keyboardVisibleRef.current) {
           Keyboard.dismiss();
+          return true;
+        }
+        if (wallpaperStudioVisible) {
+          setWallpaperStudioVisible(false);
           return true;
         }
         if (actionSheetMessage) {
@@ -2245,6 +2314,7 @@ export default function StudySakhaGroupsRN() {
       selectionSheet,
       showGroupMenu,
       threadMessage,
+      wallpaperStudioVisible,
     ])
   );
 
@@ -3199,6 +3269,137 @@ export default function StudySakhaGroupsRN() {
     }
   }, []);
 
+  const handleSendVoiceNote = useCallback(
+    async (audioUri: string, durationSec: number) => {
+      if (!selectedGroupId || !activeChannel || isSendingMessage) return;
+      const mins = Math.floor(durationSec / 60);
+      const secs = durationSec % 60;
+      const durationLabel = `${mins}:${secs < 10 ? '0' : ''}${secs}`;
+      const voiceText = `🎙️ Voice note (${durationLabel})`;
+      const voiceAttachment: ChatAttachment = {
+        name: `Voice_Note_${durationLabel.replace(':', 'm')}s.m4a`,
+        size: `${durationSec}s audio`,
+        uri: audioUri,
+        mimeType: 'audio/m4a',
+        kind: 'document',
+      };
+
+      chatForceLatestScrollRef.current = true;
+      const senderName = roomUser?.name || 'Aspirant';
+      const senderInitials = initialsForName(senderName);
+      const senderRole = 'Member';
+      const tempId = `temp-voice-${Date.now()}`;
+      const nowIso = new Date().toISOString();
+
+      const optimisticMsg: ChatMessageItem = {
+        id: tempId,
+        createdAt: nowIso,
+        sender: `${senderName} (You)`,
+        initials: senderInitials,
+        role: senderRole,
+        time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+        status: 'sending',
+        text: voiceText,
+        attachment: voiceAttachment,
+        reactions: [],
+        replies: 0,
+      };
+
+      setMessagesByChannel((prev) => ({
+        ...prev,
+        [activeChannel]: [...(prev[activeChannel] || []), optimisticMsg],
+      }));
+      setIsSendingMessage(true);
+
+      try {
+        if (supabaseConfigured && roomUser?.id && selectedGroupId) {
+          const record = await sendStudyGroupMessage({
+            groupId: selectedGroupId,
+            channelId: activeChannel,
+            message: voiceText,
+            senderName,
+            senderInitials,
+            senderRole,
+            replyToId: threadMessage?.id ?? null,
+            attachment: { name: voiceAttachment.name, size: voiceAttachment.size },
+          });
+          setThreadMessage(null);
+          const createdAt = new Date(record.created_at);
+          const confirmedMsg: ChatMessageItem = {
+            id: record.id,
+            createdAt: record.created_at,
+            sender: `${record.sender_name} (You)`,
+            initials: record.sender_initials,
+            role: record.sender_role as ChatMessageItem['role'],
+            time: isNaN(createdAt.getTime())
+              ? 'Just now'
+              : createdAt.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+            status: 'sent',
+            text: record.message,
+            attachment: voiceAttachment,
+            reactions: [],
+            replies: 0,
+          };
+          setMessagesByChannel((prev) => {
+            const channelList = (prev[activeChannel] || []).filter((m) => m.id !== tempId);
+            if (channelList.some((m) => m.id === confirmedMsg.id)) {
+              return { ...prev, [activeChannel]: channelList };
+            }
+            return { ...prev, [activeChannel]: mergeMessages(channelList, [confirmedMsg]) };
+          });
+        } else {
+          throw new Error('Connect Supabase before sending a voice note.');
+        }
+      } catch (error) {
+        showToast(error instanceof Error ? error.message : 'Could not send voice note.');
+        setMessagesByChannel((prev) => ({
+          ...prev,
+          [activeChannel]: (prev[activeChannel] || []).map((m) =>
+            m.id === tempId ? { ...m, status: 'failed' } : m
+          ),
+        }));
+      } finally {
+        setIsSendingMessage(false);
+      }
+    },
+    [
+      activeChannel,
+      isSendingMessage,
+      mergeMessages,
+      roomUser,
+      selectedGroupId,
+      showToast,
+      threadMessage,
+    ]
+  );
+
+  const handleCreateQuizInChat = useCallback(() => {
+    cameFromChatRef.current = true;
+    setLearnModule('quiz');
+    setDetailTab('learn');
+    showToast('Opened Quiz Battle in Learn Together.');
+  }, [showToast]);
+
+  const handleStudyInviteInChat = useCallback(() => {
+    const roomName = activeRoom?.name ?? 'Silent Focus Hall';
+    setChatInput((prev) => {
+      const prefix = prev.trim() ? `${prev.trim()} ` : '';
+      return `${prefix}📚 [STUDY INVITE] Studying ${roomSubject} in ${roomName} — join Live Study!`;
+    });
+  }, [activeRoom?.name, roomSubject]);
+
+  const handleGoalUpdateInChat = useCallback(() => {
+    const done = dailyPledge.filter((item) => item.done).length;
+    const total = dailyPledge.length;
+    const summary = total > 0
+      ? `Completed ${done}/${total} daily commitments today`
+      : `Checking in on ${selectedGroup?.subject ?? roomSubject} goals`;
+    setChatInput((prev) => {
+      const prefix = prev.trim() ? `${prev.trim()} ` : '';
+      return `${prefix}🎯 [GOAL UPDATE] ${summary}!`;
+    });
+  }, [dailyPledge, roomSubject, selectedGroup]);
+
   const handleCopyMessage = useCallback((msg: ChatMessageItem) => {
     void Clipboard.setStringAsync(msg.text)
       .then(() => showToast('Message copied.'))
@@ -3760,121 +3961,151 @@ export default function StudySakhaGroupsRN() {
     };
 
     const totalChatUnread = Object.values(unreadByChannel).reduce((sum, count) => sum + count, 0);
+    const currentChan = CHAT_CHANNELS.find((c) => c.id === activeChannel) || CHAT_CHANNELS[0];
+    const channelMsgs = messagesByChannel[activeChannel] || [];
+    const totalUnreadOther = Object.entries(unreadByChannel)
+      .filter(([id]) => id !== activeChannel)
+      .reduce((sum, [, count]) => sum + count, 0);
 
     return (
       <View style={{ width: '100%', maxWidth: 1120, alignSelf: 'center', flex: 1 }}>
-        <GroupChatHeader
-          groupName={selectedGroup.name}
-          shortName={selectedGroup.shortName}
-          accentHex={selectedGroup.accentHex}
-          membersCount={selectedGroup.membersCount}
-          memberLimit={selectedGroup.memberLimit}
-          liveMemberCount={liveMemberCount}
-          joined={selectedGroup.joined}
-          joining={joiningGroupId === selectedGroup.id}
-          showSearchButton={detailTab === 'chat'}
-          searchOpen={chatSearchOpen}
-          searchQuery={chatSearchQuery}
-          onBack={() => {
-            if (detailTab !== 'chat' && cameFromChatRef.current) {
-              cameFromChatRef.current = false;
-              setDetailTab('chat');
-              return;
-            }
-            setChatSearchOpen(false);
-            setChatSearchQuery('');
-            setActiveScreen('main');
+        {/* FIXED TOP CHROME — NEVER MOVES WHEN KEYBOARD OPENS */}
+        <View
+          style={{
+            paddingTop: insets.top,
+            backgroundColor: theme.surface,
+            zIndex: 20,
           }}
-          onJoin={() => {
-            if (!selectedGroup.joined) void handleInitiateJoin(selectedGroup);
-          }}
-          onOpenMenu={() => setShowGroupMenu(true)}
-          onToggleSearch={() => {
-            setChatSearchOpen((prev) => {
-              if (prev) setChatSearchQuery('');
-              return !prev;
-            });
-          }}
-          onChangeSearchQuery={setChatSearchQuery}
-        />
-
-        <Modal visible={showGroupMenu} transparent animationType="fade" onRequestClose={() => setShowGroupMenu(false)}>
-          <Pressable style={styles.menuBackdrop} onPress={() => setShowGroupMenu(false)}>
-            <View style={[styles.groupMenu, { backgroundColor: theme.surfaceElevated, borderColor: theme.border }]}>
-              <Pressable style={styles.groupMenuItem} onPress={() => { setShowGroupMenu(false); setShowInviteModal(true); }}>
-                <Share2 size={17} color={theme.primary} />
-                <Text style={{ color: theme.textPrimary, fontSize: 14, fontWeight: '600' }}>Share Group</Text>
-              </Pressable>
-              <Pressable style={styles.groupMenuItem} onPress={() => { setShowGroupMenu(false); setSettingsTab('general'); setShowSettingsModal(true); }}>
-                <Settings size={17} color={theme.textSecondary} />
-                <Text style={{ color: theme.textPrimary, fontSize: 14, fontWeight: '600' }}>Group Settings</Text>
-              </Pressable>
-            </View>
-          </Pressable>
-        </Modal>
-
-        <ScrollView
-          ref={detailTabScrollRef}
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          style={{ flexGrow: 0, backgroundColor: theme.surface, borderBottomWidth: 1, borderBottomColor: theme.borderSubtle }}
-          contentContainerStyle={{ gap: 2, paddingHorizontal: 8, minWidth: isTablet ? '100%' : undefined }}
         >
-          {tabs.map((t) => {
-            const active = detailTab === t.id;
-            const badgeCount = t.id === 'chat' ? (totalChatUnread > 0 ? totalChatUnread : undefined) : t.badge;
-            return (
-              <Pressable
-                key={t.id}
-                onLayout={(event) => {
-                  detailTabOffsetsRef.current[t.id] = event.nativeEvent.layout.x;
-                }}
-                onPress={() => {
-                  if (detailTab === 'chat' && t.id !== 'chat') {
-                    cameFromChatRef.current = true;
-                  } else if (t.id === 'chat') {
-                    cameFromChatRef.current = false;
-                    setUnreadByChannel((prev) => ({ ...prev, [activeChannel]: 0 }));
-                  }
-                  if (t.id !== 'chat' && chatSearchOpen) {
-                    setChatSearchOpen(false);
-                    setChatSearchQuery('');
-                  }
-                  setDetailTab(t.id);
-                  requestAnimationFrame(() => {
-                    const tabX = detailTabOffsetsRef.current[t.id];
-                    if (tabX !== undefined) {
-                      detailTabScrollRef.current?.scrollTo({ x: Math.max(0, tabX - 24), animated: true });
+          <GroupChatHeader
+            groupName={selectedGroup.name}
+            shortName={selectedGroup.shortName}
+            accentHex={selectedGroup.accentHex}
+            membersCount={selectedGroup.membersCount}
+            memberLimit={selectedGroup.memberLimit}
+            liveMemberCount={liveMemberCount}
+            joined={selectedGroup.joined}
+            joining={joiningGroupId === selectedGroup.id}
+            showSearchButton={detailTab === 'chat'}
+            searchOpen={chatSearchOpen}
+            searchQuery={chatSearchQuery}
+            onBack={() => {
+              if (detailTab !== 'chat' && cameFromChatRef.current) {
+                cameFromChatRef.current = false;
+                setDetailTab('chat');
+                return;
+              }
+              setChatSearchOpen(false);
+              setChatSearchQuery('');
+              setActiveScreen('main');
+            }}
+            onJoin={() => {
+              if (!selectedGroup.joined) void handleInitiateJoin(selectedGroup);
+            }}
+            onOpenMenu={() => setShowGroupMenu(true)}
+            onToggleSearch={() => {
+              setChatSearchOpen((prev) => {
+                if (prev) setChatSearchQuery('');
+                return !prev;
+              });
+            }}
+            onChangeSearchQuery={setChatSearchQuery}
+          />
+
+          <Modal visible={showGroupMenu} transparent animationType="fade" onRequestClose={() => setShowGroupMenu(false)}>
+            <Pressable style={styles.menuBackdrop} onPress={() => setShowGroupMenu(false)}>
+              <View style={[styles.groupMenu, { backgroundColor: theme.surfaceElevated, borderColor: theme.border }]}>
+                <Pressable style={styles.groupMenuItem} onPress={() => { setShowGroupMenu(false); setShowInviteModal(true); }}>
+                  <Share2 size={17} color={theme.primary} />
+                  <Text style={{ color: theme.textPrimary, fontSize: 14, fontWeight: '600' }}>Share Group</Text>
+                </Pressable>
+                {detailTab === 'chat' && (
+                  <Pressable style={styles.groupMenuItem} onPress={() => { setShowGroupMenu(false); setWallpaperStudioVisible(true); }}>
+                    <Palette size={17} color={theme.primary} />
+                    <Text style={{ color: theme.textPrimary, fontSize: 14, fontWeight: '600' }}>Chat Wallpaper Studio</Text>
+                  </Pressable>
+                )}
+                <Pressable style={styles.groupMenuItem} onPress={() => { setShowGroupMenu(false); setSettingsTab('general'); setShowSettingsModal(true); }}>
+                  <Settings size={17} color={theme.textSecondary} />
+                  <Text style={{ color: theme.textPrimary, fontSize: 14, fontWeight: '600' }}>Group Settings</Text>
+                </Pressable>
+              </View>
+            </Pressable>
+          </Modal>
+
+          <ScrollView
+            ref={detailTabScrollRef}
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            style={{ flexGrow: 0, backgroundColor: theme.surface, borderBottomWidth: 1, borderBottomColor: theme.borderSubtle }}
+            contentContainerStyle={{ gap: 2, paddingHorizontal: 8, minWidth: isTablet ? '100%' : undefined }}
+          >
+            {tabs.map((t) => {
+              const active = detailTab === t.id;
+              const badgeCount = t.id === 'chat' ? (totalChatUnread > 0 ? totalChatUnread : undefined) : t.badge;
+              return (
+                <Pressable
+                  key={t.id}
+                  onLayout={(event) => {
+                    detailTabOffsetsRef.current[t.id] = event.nativeEvent.layout.x;
+                  }}
+                  onPress={() => {
+                    if (detailTab === 'chat' && t.id !== 'chat') {
+                      cameFromChatRef.current = true;
+                    } else if (t.id === 'chat') {
+                      cameFromChatRef.current = false;
+                      setUnreadByChannel((prev) => ({ ...prev, [activeChannel]: 0 }));
                     }
-                  });
-                }}
-                accessibilityRole="tab"
-                accessibilityState={{ selected: active }}
-                style={[
-                  styles.detailTabBtn,
-                  {
-                    minHeight: 42,
-                    borderRadius: 0,
-                    borderBottomWidth: 2.5,
-                    borderBottomColor: active ? theme.primary : 'transparent',
-                    paddingHorizontal: isTablet ? 14 : 10,
-                    backgroundColor: 'transparent',
-                  },
-                ]}
-              >
-                <t.icon size={16} strokeWidth={1.9} color={active ? theme.primary : theme.textSecondary} />
-                <Text style={{ fontSize: 12.5, fontWeight: active ? '700' : '600', color: active ? theme.primary : theme.textSecondary }}>
-                  {t.label}
-                </Text>
-                {badgeCount ? (
-                  <View style={[styles.tabCountBadge, { backgroundColor: t.id === 'chat' ? theme.primarySoft : theme.successSoft }]}>
-                    <Text style={{ fontSize: 10, fontWeight: '700', color: t.id === 'chat' ? theme.primary : theme.successText }}>{badgeCount}</Text>
-                  </View>
-                ) : null}
-              </Pressable>
-            );
-          })}
-        </ScrollView>
+                    if (t.id !== 'chat' && chatSearchOpen) {
+                      setChatSearchOpen(false);
+                      setChatSearchQuery('');
+                    }
+                    setDetailTab(t.id);
+                    requestAnimationFrame(() => {
+                      const tabX = detailTabOffsetsRef.current[t.id];
+                      if (tabX !== undefined) {
+                        detailTabScrollRef.current?.scrollTo({ x: Math.max(0, tabX - 24), animated: true });
+                      }
+                    });
+                  }}
+                  accessibilityRole="tab"
+                  accessibilityState={{ selected: active }}
+                  style={[
+                    styles.detailTabBtn,
+                    {
+                      minHeight: 42,
+                      borderRadius: 0,
+                      borderBottomWidth: 2.5,
+                      borderBottomColor: active ? theme.primary : 'transparent',
+                      paddingHorizontal: isTablet ? 14 : 10,
+                      backgroundColor: 'transparent',
+                    },
+                  ]}
+                >
+                  <t.icon size={16} strokeWidth={1.9} color={active ? theme.primary : theme.textSecondary} />
+                  <Text style={{ fontSize: 12.5, fontWeight: active ? '700' : '600', color: active ? theme.primary : theme.textSecondary }}>
+                    {t.label}
+                  </Text>
+                  {badgeCount ? (
+                    <View style={[styles.tabCountBadge, { backgroundColor: t.id === 'chat' ? theme.primarySoft : theme.successSoft }]}>
+                      <Text style={{ fontSize: 10, fontWeight: '700', color: t.id === 'chat' ? theme.primary : theme.successText }}>{badgeCount}</Text>
+                    </View>
+                  ) : null}
+                </Pressable>
+              );
+            })}
+          </ScrollView>
+
+          {detailTab === 'chat' ? (
+            <ChannelBar
+              currentChannel={currentChan}
+              unreadTotal={totalUnreadOther}
+              messageCount={channelMsgs.length}
+              onOpenSelector={() => setChannelSelectorVisible(true)}
+              onOpenWallpaperStudio={() => setWallpaperStudioVisible(true)}
+            />
+          ) : null}
+        </View>
 
         {detailTab === 'chat' ? (
           <View style={{ flex: 1, minHeight: 0, overflow: 'hidden' }}>
@@ -4139,70 +4370,79 @@ export default function StudySakhaGroupsRN() {
   const renderChatTab = () => {
     const channelMsgs = messagesByChannel[activeChannel] || [];
     const currentChan = CHAT_CHANNELS.find((c) => c.id === activeChannel) || CHAT_CHANNELS[0];
-    const totalUnreadOther = Object.entries(unreadByChannel)
-      .filter(([id]) => id !== activeChannel)
-      .reduce((sum, [, count]) => sum + count, 0);
 
     return (
       <KeyboardAvoidingView
-        behavior={Platform.OS === 'ios' ? 'padding' : Platform.OS === 'android' ? 'height' : undefined}
-        style={{ flex: 1, minHeight: 0, backgroundColor: theme.canvas }}
+        behavior={Platform.OS === 'web' ? undefined : 'padding'}
+        keyboardVerticalOffset={0}
+        style={{ flex: 1, minHeight: 0 }}
       >
-        <ChannelBar
-          currentChannel={currentChan}
-          unreadTotal={totalUnreadOther}
-          messageCount={channelMsgs.length}
-          onOpenSelector={() => setChannelSelectorVisible(true)}
-        />
+        <View
+          testID="chat-canvas-wrapper"
+          style={{ flex: 1, minHeight: 0, position: 'relative', overflow: 'hidden' }}
+        >
+          <ChatWallpaperCanvas
+            settings={wallpaperSettings}
+            isDark={scheme === 'dark'}
+          />
 
-        <GroupMessageList
-          listRef={chatListRef}
-          channelId={activeChannel}
-          messages={channelMsgs}
-          isLoading={Boolean(chatLoadingByChannel[activeChannel])}
-          isLoadingOlder={chatLoadingOlder}
-          hasMoreOlder={Boolean(chatHasMoreByChannel[activeChannel])}
-          loadError={chatErrorByChannel[activeChannel] ?? null}
-          isOffline={!supabaseConfigured}
-          searchQuery={chatSearchQuery}
-          firstUnreadId={firstUnreadIdByChannel[activeChannel] ?? null}
-          onRetryLoad={() => setChatRetryNonce((n) => n + 1)}
-          onLoadOlder={() => { void handleLoadOlderMessages(); }}
-          onScroll={handleChatScroll}
-          onContentSizeChange={handleChatContentSizeChange}
-          onLongPressMessage={setActionSheetMessage}
-          onVotePoll={(msgId, optionId) => handlePollVote(activeChannel, msgId, optionId)}
-          onToggleReaction={(msgId, reactionIdx) => toggleMessageReaction(activeChannel, msgId, reactionIdx)}
-          onPreviewAttachment={(msg) => showToast(`Previewing ${msg.attachment?.name ?? 'attachment'}`)}
-          onSaveAttachment={handleSaveAttachmentToResources}
-          onDownloadAttachment={() => showToast('Download started.')}
-          onRetryFailedMessage={(failedMsg) => {
-            void handleSendMessage(failedMsg.text, failedMsg.id);
-          }}
-        />
+          <GroupMessageList
+            listRef={chatListRef}
+            channelId={activeChannel}
+            messages={channelMsgs}
+            isLoading={Boolean(chatLoadingByChannel[activeChannel])}
+            isLoadingOlder={chatLoadingOlder}
+            hasMoreOlder={Boolean(chatHasMoreByChannel[activeChannel])}
+            loadError={chatErrorByChannel[activeChannel] ?? null}
+            isOffline={!supabaseConfigured}
+            searchQuery={chatSearchQuery}
+            firstUnreadId={firstUnreadIdByChannel[activeChannel] ?? null}
+            onRetryLoad={() => setChatRetryNonce((n) => n + 1)}
+            onLoadOlder={() => { void handleLoadOlderMessages(); }}
+            onScroll={handleChatScroll}
+            onContentSizeChange={handleChatContentSizeChange}
+            onLongPressMessage={setActionSheetMessage}
+            onVotePoll={(msgId, optionId) => handlePollVote(activeChannel, msgId, optionId)}
+            onToggleReaction={(msgId, reactionIdx) => toggleMessageReaction(activeChannel, msgId, reactionIdx)}
+            onPreviewAttachment={(msg) => showToast(`Previewing ${msg.attachment?.name ?? 'attachment'}`)}
+            onSaveAttachment={handleSaveAttachmentToResources}
+            onDownloadAttachment={() => showToast('Download started.')}
+            onRetryFailedMessage={(failedMsg) => {
+              void handleSendMessage(failedMsg.text, failedMsg.id);
+            }}
+          />
 
-        <GroupChatComposer
-          channelName={currentChan.name}
-          lockedWrite={currentChan.lockedWrite}
-          value={chatInput}
-          onChangeText={setChatInput}
-          onSend={() => handleSendMessage()}
-          sending={isSendingMessage}
-          keyboardVisible={keyboardVisible}
-          replyingTo={threadMessage}
-          editingMessage={editingMessageId
-            ? (messagesByChannel[activeChannel] ?? []).find((message) => message.id === editingMessageId) ?? null
-            : null}
-          onClearReply={() => {
-            setThreadMessage(null);
-            setEditingMessageId(null);
-            setChatInput('');
-          }}
-          pendingAttachment={pendingAttachment}
-          onPickImage={() => { void handlePickImage(); }}
-          onPickDocument={() => { void handlePickDocument(); }}
-          onClearAttachment={() => setPendingAttachment(null)}
-        />
+          <GroupChatComposer
+            channelName={currentChan.name}
+            lockedWrite={currentChan.lockedWrite}
+            value={chatInput}
+            onChangeText={setChatInput}
+            onSend={() => handleSendMessage()}
+            sending={isSendingMessage}
+            keyboardVisible={keyboardVisible}
+            replyingTo={threadMessage}
+            editingMessage={editingMessageId
+              ? (messagesByChannel[activeChannel] ?? []).find((message) => message.id === editingMessageId) ?? null
+              : null}
+            onClearReply={() => {
+              setThreadMessage(null);
+              setEditingMessageId(null);
+              setChatInput('');
+            }}
+            pendingAttachment={pendingAttachment}
+            onPickImage={() => { void handlePickImage(); }}
+            onPickDocument={() => { void handlePickDocument(); }}
+            onClearAttachment={() => setPendingAttachment(null)}
+            onSendVoiceNote={handleSendVoiceNote}
+            onPressCreateQuiz={handleCreateQuizInChat}
+            onPressStudyInvite={handleStudyInviteInChat}
+            onPressGoalUpdate={handleGoalUpdateInChat}
+            onVoiceError={showToast}
+            onScrollToBottom={() => {
+              requestAnimationFrame(() => chatListRef.current?.scrollToEnd({ animated: true }));
+            }}
+          />
+        </View>
 
         <ChannelSelectorSheet
           visible={channelSelectorVisible}
@@ -4216,6 +4456,14 @@ export default function StudySakhaGroupsRN() {
             setFirstUnreadIdByChannel((prev) => ({ ...prev, [channelId]: null }));
           }}
           onClose={() => setChannelSelectorVisible(false)}
+        />
+
+        <ChatWallpaperStudioSheet
+          visible={wallpaperStudioVisible}
+          settings={wallpaperSettings}
+          onChange={handleChangeWallpaperSettings}
+          onReset={handleResetWallpaperSettings}
+          onClose={() => setWallpaperStudioVisible(false)}
         />
 
         <MessageActionSheet
@@ -5601,7 +5849,13 @@ export default function StudySakhaGroupsRN() {
               <SSDSText variant="CardTitle" style={{ fontSize: 14, fontWeight: '700', color: theme.textPrimary }}>Opening Group Hall…</SSDSText>
             </View>
           ) : activeScreen === 'detail' ? (
-            <View style={{ flex: 1, paddingTop: insets.top }}>
+            <View
+              style={
+                Platform.OS === 'web' && webViewportHeight !== null
+                  ? { height: webViewportHeight, overflow: 'hidden' }
+                  : { flex: 1 }
+              }
+            >
               {renderGroupDetail()}
             </View>
           ) : (

@@ -1,22 +1,11 @@
-import React, { useCallback, useState } from 'react';
-import {
-  Platform,
-  Pressable,
-  Text,
-  View,
-} from 'react-native';
+import React from 'react';
+import { Text, View } from 'react-native';
+import { LinearGradient } from 'expo-linear-gradient';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import {
-  FileText,
-  Image as ImageIcon,
-  Lock,
-  X,
-} from 'lucide-react-native';
+import { Lock } from 'lucide-react-native';
 import { useTheme } from '../../lib/theme';
-import { WhatsAppComposer } from '../chat/WhatsAppComposer';
+import { ChatInputDock, type ReplyPreviewData } from './ChatInputDock';
 import type { ChatAttachment, ChatMessageItem } from './types';
-
-const COMMON_EMOJIS = ['👍', '❤️', '🔥', '💡', '👏', '🎯', '📚', '✅', '🙏', '💪', '✍️', '😊'];
 
 export interface GroupChatComposerProps {
   channelName: string;
@@ -33,6 +22,12 @@ export interface GroupChatComposerProps {
   onPickImage: () => void;
   onPickDocument: () => void;
   onClearAttachment: () => void;
+  onSendVoiceNote?: (audioUri: string, durationSec: number) => void | Promise<void>;
+  onPressCreateQuiz?: () => void;
+  onPressStudyInvite?: () => void;
+  onPressGoalUpdate?: () => void;
+  onVoiceError?: (message: string) => void;
+  onScrollToBottom?: () => void;
 }
 
 export const GroupChatComposer = React.memo(function GroupChatComposer({
@@ -50,18 +45,16 @@ export const GroupChatComposer = React.memo(function GroupChatComposer({
   onPickImage,
   onPickDocument,
   onClearAttachment,
+  onSendVoiceNote,
+  onPressCreateQuiz,
+  onPressStudyInvite,
+  onPressGoalUpdate,
+  onVoiceError,
+  onScrollToBottom,
 }: GroupChatComposerProps) {
-  const { colors, f } = useTheme();
+  const { colors, scheme, f } = useTheme();
+  const isDark = scheme === 'dark';
   const insets = useSafeAreaInsets();
-  const [showAttachMenu, setShowAttachMenu] = useState(false);
-  const [showEmojiTray, setShowEmojiTray] = useState(false);
-
-  const handleInsertEmoji = useCallback(
-    (emoji: string) => {
-      onChangeText(`${value}${emoji}`);
-    },
-    [onChangeText, value]
-  );
 
   if (lockedWrite) {
     return (
@@ -72,14 +65,24 @@ export const GroupChatComposer = React.memo(function GroupChatComposer({
           paddingTop: 12,
           paddingBottom: Math.max(insets.bottom, 12),
           borderTopWidth: 1,
-          borderTopColor: colors.borderSubtle,
-          backgroundColor: colors.surface,
+          borderTopColor: isDark ? '#334155' : '#E2E8F0',
           flexDirection: 'row',
           alignItems: 'center',
           justifyContent: 'center',
           gap: 8,
+          position: 'relative',
+          zIndex: 20,
         }}
       >
+        <LinearGradient
+          pointerEvents="none"
+          colors={
+            isDark
+              ? ['rgba(15, 23, 42, 0.88)', 'rgba(15, 23, 42, 0.96)']
+              : ['rgba(255, 255, 255, 0.88)', 'rgba(255, 255, 255, 0.96)']
+          }
+          style={{ position: 'absolute', top: 0, right: 0, bottom: 0, left: 0 }}
+        />
         <Lock size={15} color={colors.textMuted} />
         <Text style={{ fontSize: f(12.5), fontWeight: '600', color: colors.textMuted }}>
           Only Admins & Mentors can post in #{channelName}
@@ -88,255 +91,45 @@ export const GroupChatComposer = React.memo(function GroupChatComposer({
     );
   }
 
+  const replyData: ReplyPreviewData | null = replyingTo
+    ? {
+        id: replyingTo.id,
+        senderName: replyingTo.sender.replace(' (You)', ''),
+        text: replyingTo.text,
+      }
+    : null;
+
+  const editingData: ReplyPreviewData | null = editingMessage
+    ? {
+        id: editingMessage.id,
+        senderName: editingMessage.sender.replace(' (You)', ''),
+        text: editingMessage.text,
+      }
+    : null;
+
   return (
-    <View
-      testID="group-chat-composer"
-      style={{
-        borderTopWidth: 1,
-        borderTopColor: colors.borderSubtle,
-        backgroundColor: colors.surface,
-        paddingBottom: keyboardVisible ? 6 : Math.max(insets.bottom, 8),
-      }}
-    >
-      {editingMessage && (
-        <View
-          style={{
-            flexDirection: 'row',
-            alignItems: 'center',
-            gap: 10,
-            paddingHorizontal: 14,
-            paddingVertical: 8,
-            backgroundColor: colors.selectedSurface,
-            borderBottomWidth: 1,
-            borderBottomColor: colors.borderSubtle,
-          }}
-        >
-          <View style={{ width: 3, height: 28, borderRadius: 2, backgroundColor: colors.warning }} />
-          <View style={{ flex: 1, minWidth: 0 }}>
-            <Text numberOfLines={1} style={{ fontSize: f(11.5), fontWeight: '700', color: colors.warning }}>
-              Editing message
-            </Text>
-            <Text numberOfLines={1} style={{ fontSize: f(12), color: colors.textSecondary }}>
-              {editingMessage.text}
-            </Text>
-          </View>
-          <Pressable
-            onPress={onClearReply}
-            hitSlop={8}
-            accessibilityRole="button"
-            accessibilityLabel="Cancel edit"
-            style={{ width: 32, height: 32, alignItems: 'center', justifyContent: 'center' }}
-          >
-            <X size={16} color={colors.textSecondary} />
-          </Pressable>
-        </View>
-      )}
-
-      {/* Reply Preview */}
-      {replyingTo && (
-        <View
-          style={{
-            flexDirection: 'row',
-            alignItems: 'center',
-            gap: 10,
-            paddingHorizontal: 14,
-            paddingVertical: 8,
-            backgroundColor: colors.selectedSurface,
-            borderBottomWidth: 1,
-            borderBottomColor: colors.borderSubtle,
-          }}
-        >
-          <View style={{ width: 3, height: 28, borderRadius: 2, backgroundColor: colors.blue }} />
-          <View style={{ flex: 1, minWidth: 0 }}>
-            <Text numberOfLines={1} style={{ fontSize: f(11.5), fontWeight: '700', color: colors.blue }}>
-              Replying to {replyingTo.sender.replace(' (You)', '')}
-            </Text>
-            <Text numberOfLines={1} style={{ fontSize: f(12), color: colors.textSecondary }}>
-              {replyingTo.text}
-            </Text>
-          </View>
-          <Pressable
-            onPress={onClearReply}
-            hitSlop={8}
-            accessibilityRole="button"
-            accessibilityLabel="Cancel reply"
-            style={{ width: 32, height: 32, alignItems: 'center', justifyContent: 'center' }}
-          >
-            <X size={16} color={colors.textSecondary} />
-          </Pressable>
-        </View>
-      )}
-
-      {/* Pending Attachment Preview */}
-      {pendingAttachment && (
-        <View
-          style={{
-            flexDirection: 'row',
-            alignItems: 'center',
-            gap: 8,
-            marginHorizontal: 12,
-            marginTop: 8,
-            paddingHorizontal: 10,
-            paddingVertical: 7,
-            borderRadius: 12,
-            backgroundColor: colors.surfaceAlt,
-            borderWidth: 1,
-            borderColor: colors.borderSubtle,
-          }}
-        >
-          {pendingAttachment.kind === 'image' ? (
-            <ImageIcon size={16} color={colors.blue} />
-          ) : (
-            <FileText size={16} color={colors.blue} />
-          )}
-          <Text numberOfLines={1} style={{ flex: 1, fontSize: f(12.5), fontWeight: '600', color: colors.textPrimary }}>
-            {pendingAttachment.name}
-          </Text>
-          <Text style={{ fontSize: f(11), color: colors.textMuted }}>
-            {pendingAttachment.size}
-          </Text>
-          <Pressable
-            onPress={onClearAttachment}
-            hitSlop={8}
-            accessibilityRole="button"
-            accessibilityLabel="Remove attachment"
-            style={{ width: 28, height: 28, alignItems: 'center', justifyContent: 'center' }}
-          >
-            <X size={15} color={colors.textSecondary} />
-          </Pressable>
-        </View>
-      )}
-
-      {/* Attachment Source Bar */}
-      {showAttachMenu && (
-        <View
-          style={{
-            flexDirection: 'row',
-            alignItems: 'center',
-            gap: 10,
-            paddingHorizontal: 14,
-            paddingVertical: 8,
-            borderBottomWidth: 1,
-            borderBottomColor: colors.borderSubtle,
-            backgroundColor: colors.surfaceAlt,
-          }}
-        >
-          <Pressable
-            onPress={() => {
-              setShowAttachMenu(false);
-              onPickImage();
-            }}
-            accessibilityRole="button"
-            accessibilityLabel="Attach photo or image"
-            style={({ pressed }) => ({
-              minHeight: 38,
-              paddingHorizontal: 12,
-              borderRadius: 10,
-              backgroundColor: pressed ? colors.surfaceInteractive : colors.surface,
-              borderWidth: 1,
-              borderColor: colors.borderSubtle,
-              flexDirection: 'row',
-              alignItems: 'center',
-              gap: 6,
-            })}
-          >
-            <ImageIcon size={16} color={colors.blue} />
-            <Text style={{ fontSize: f(12.5), fontWeight: '600', color: colors.textPrimary }}>
-              Photo
-            </Text>
-          </Pressable>
-
-          <Pressable
-            onPress={() => {
-              setShowAttachMenu(false);
-              onPickDocument();
-            }}
-            accessibilityRole="button"
-            accessibilityLabel="Attach document or PDF"
-            style={({ pressed }) => ({
-              minHeight: 38,
-              paddingHorizontal: 12,
-              borderRadius: 10,
-              backgroundColor: pressed ? colors.surfaceInteractive : colors.surface,
-              borderWidth: 1,
-              borderColor: colors.borderSubtle,
-              flexDirection: 'row',
-              alignItems: 'center',
-              gap: 6,
-            })}
-          >
-            <FileText size={16} color={colors.blue} />
-            <Text style={{ fontSize: f(12.5), fontWeight: '600', color: colors.textPrimary }}>
-              Document / PDF
-            </Text>
-          </Pressable>
-        </View>
-      )}
-
-      {/* Compact Emoji Tray */}
-      {showEmojiTray && (
-        <View
-          style={{
-            flexDirection: 'row',
-            flexWrap: 'wrap',
-            justifyContent: 'space-between',
-            paddingHorizontal: 12,
-            paddingVertical: 8,
-            borderBottomWidth: 1,
-            borderBottomColor: colors.borderSubtle,
-            backgroundColor: colors.surfaceAlt,
-          }}
-        >
-          {COMMON_EMOJIS.map((emoji) => (
-            <Pressable
-              key={emoji}
-              onPress={() => handleInsertEmoji(emoji)}
-              accessibilityRole="button"
-              accessibilityLabel={`Insert ${emoji}`}
-              style={({ pressed }) => ({
-                width: 38,
-                height: 38,
-                borderRadius: 10,
-                alignItems: 'center',
-                justifyContent: 'center',
-                backgroundColor: pressed ? colors.surfaceInteractive : 'transparent',
-              })}
-            >
-              <Text style={{ fontSize: 20 }}>{emoji}</Text>
-            </Pressable>
-          ))}
-        </View>
-      )}
-
-      <WhatsAppComposer
-        value={value}
-        onTextChange={onChangeText}
-        onSendMessage={() => onSend()}
-        onAttachPress={() => {
-          setShowEmojiTray(false);
-          setShowAttachMenu((open) => !open);
-        }}
-        onCameraPress={() => {
-          setShowEmojiTray(false);
-          setShowAttachMenu(false);
-          onPickImage();
-        }}
-        onEmojiPress={() => {
-          setShowAttachMenu(false);
-          setShowEmojiTray((open) => !open);
-        }}
-        emojiActive={showEmojiTray}
-        attachmentActive={showAttachMenu}
-        placeholder={`Message #${channelName}…`}
-        primaryColor={colors.blue}
-        disabled={lockedWrite}
-        sending={sending}
-        hasPendingContent={Boolean(pendingAttachment)}
-        maxLength={2000}
-        submitOnEnter={Platform.OS === 'web'}
-        sendAccessibilityLabel="Send message"
-        testID="group-chat-send-btn"
-      />
-    </View>
+    <ChatInputDock
+      channelName={channelName}
+      value={value}
+      onChangeText={onChangeText}
+      replyTo={replyData}
+      onCancelReply={onClearReply}
+      editingPreview={editingData}
+      onCancelEdit={onClearReply}
+      pendingAttachment={pendingAttachment}
+      onClearAttachment={onClearAttachment}
+      onSendMessage={() => onSend()}
+      onSendVoiceNote={onSendVoiceNote}
+      onPressCamera={onPickImage}
+      onPressAttachPdf={onPickDocument}
+      onPressCreateQuiz={onPressCreateQuiz}
+      onPressStudyInvite={onPressStudyInvite}
+      onPressGoalUpdate={onPressGoalUpdate}
+      onVoiceError={onVoiceError}
+      onScrollToBottom={onScrollToBottom}
+      isKeyboardVisible={keyboardVisible}
+      sending={sending}
+      sendButtonTestID="group-chat-send-btn"
+    />
   );
 });

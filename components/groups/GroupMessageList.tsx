@@ -102,16 +102,20 @@ const MessageBubbleRow = React.memo(function MessageBubbleRow({
     }
   }, [colors.green, colors.purple, colors.warning, message.role, scheme]);
 
+  const isDark = scheme === 'dark';
   const bubbleBg = isFailed
-    ? scheme === 'dark' ? 'rgba(255,107,112,0.14)' : 'rgba(255,59,48,0.08)'
+    ? isDark ? 'rgba(255,107,112,0.14)' : 'rgba(255,59,48,0.08)'
     : isMine
-      ? colors.selectedSurface
-      : colors.surface;
+      ? isDark ? '#1D4ED8' : '#EEF2F7'
+      : isDark ? '#1E293B' : '#FFFFFF';
   const bubbleBorder = isFailed
     ? colors.danger
     : isMine
-      ? `${colors.blue}33`
-      : colors.borderSubtle;
+      ? isDark ? '#3B82F666' : '#E2E8F0'
+      : isDark ? '#334155' : '#E2E8F0';
+  const outgoingTextColor = isMine && isDark && !isFailed ? '#FFFFFF' : colors.textPrimary;
+  const outgoingMetaColor = isMine && isDark && !isFailed ? 'rgba(255,255,255,0.78)' : colors.textMuted;
+  const outgoingCheckColor = isMine && isDark && !isFailed ? '#DBEAFE' : colors.blue;
 
   return (
     <View style={{ marginTop: showSenderHeader ? 12 : 4 }}>
@@ -122,12 +126,12 @@ const MessageBubbleRow = React.memo(function MessageBubbleRow({
               paddingHorizontal: 12,
               paddingVertical: 4,
               borderRadius: 999,
-              backgroundColor: colors.surfaceAlt,
+              backgroundColor: isDark ? 'rgba(30, 41, 59, 0.95)' : 'rgba(241, 245, 249, 0.95)',
               borderWidth: 1,
-              borderColor: colors.borderSubtle,
+              borderColor: isDark ? '#334155' : 'rgba(226, 232, 240, 0.8)',
             }}
           >
-            <Text style={{ fontSize: f(11), fontWeight: '600', color: colors.textMuted }}>
+            <Text style={{ fontSize: f(11), fontWeight: '600', color: isDark ? '#CBD5E1' : '#475569' }}>
               {showDateSeparator}
             </Text>
           </View>
@@ -184,12 +188,18 @@ const MessageBubbleRow = React.memo(function MessageBubbleRow({
             minWidth: 84,
             paddingHorizontal: 12,
             paddingVertical: 8,
-            borderRadius: 16,
-            borderTopLeftRadius: !isMine && showSenderHeader ? 4 : 16,
-            borderTopRightRadius: isMine && showSenderHeader ? 4 : 16,
+            borderTopLeftRadius: 16,
+            borderTopRightRadius: 16,
+            borderBottomLeftRadius: isMine ? 16 : 4,
+            borderBottomRightRadius: isMine ? 4 : 16,
             backgroundColor: bubbleBg,
             borderWidth: 1,
             borderColor: bubbleBorder,
+            shadowColor: '#0F172A',
+            shadowOffset: { width: 0, height: 1 },
+            shadowOpacity: isDark ? 0.16 : isMine ? 0.05 : 0.06,
+            shadowRadius: isMine ? 2 : 3,
+            elevation: 1,
             opacity: pressed ? 0.92 : isSending ? 0.78 : 1,
           })}
         >
@@ -219,18 +229,20 @@ const MessageBubbleRow = React.memo(function MessageBubbleRow({
             <View
               style={{
                 borderLeftWidth: 3,
-                borderLeftColor: colors.blue,
-                backgroundColor: scheme === 'dark' ? 'rgba(255,255,255,0.04)' : 'rgba(0,0,0,0.04)',
+                borderLeftColor: isMine && isDark && !isFailed ? '#93C5FD' : colors.blue,
+                backgroundColor: isMine && isDark && !isFailed
+                  ? 'rgba(255,255,255,0.12)'
+                  : isDark ? 'rgba(255,255,255,0.04)' : 'rgba(15,23,42,0.04)',
                 borderRadius: 8,
                 paddingHorizontal: 8,
                 paddingVertical: 5,
                 marginBottom: 6,
               }}
             >
-              <Text numberOfLines={1} style={{ fontSize: f(11), fontWeight: '700', color: colors.blue }}>
+              <Text numberOfLines={1} style={{ fontSize: f(11), fontWeight: '700', color: isMine && isDark && !isFailed ? '#DBEAFE' : colors.blue }}>
                 {message.replyTo.sender}
               </Text>
-              <Text numberOfLines={2} style={{ fontSize: f(11.5), color: colors.textSecondary, marginTop: 1 }}>
+              <Text numberOfLines={2} style={{ fontSize: f(11.5), color: isMine && isDark && !isFailed ? 'rgba(255,255,255,0.84)' : colors.textSecondary, marginTop: 1 }}>
                 {message.replyTo.text}
               </Text>
             </View>
@@ -241,7 +253,7 @@ const MessageBubbleRow = React.memo(function MessageBubbleRow({
             style={{
               fontSize: f(14.5),
               lineHeight: f(20.5),
-              color: colors.textPrimary,
+              color: outgoingTextColor,
             }}
           >
             {message.text}
@@ -426,11 +438,11 @@ const MessageBubbleRow = React.memo(function MessageBubbleRow({
             }}
           >
             {message.edited && (
-              <Text style={{ fontSize: f(10), color: colors.textFaint }}>
+              <Text style={{ fontSize: f(10), color: outgoingMetaColor }}>
                 edited
               </Text>
             )}
-            <Text style={{ fontSize: f(10.5), color: colors.textMuted }}>
+            <Text style={{ fontSize: f(10.5), color: outgoingMetaColor }}>
               {message.time}
             </Text>
             {isMine && (
@@ -448,9 +460,9 @@ const MessageBubbleRow = React.memo(function MessageBubbleRow({
                   </Text>
                 </Pressable>
               ) : isSending ? (
-                <Clock size={11} color={colors.textMuted} />
+                <Clock size={11} color={outgoingMetaColor} />
               ) : (
-                <Check size={12} color={colors.blue} />
+                <Check size={12} color={outgoingCheckColor} />
               )
             )}
           </View>
@@ -665,7 +677,7 @@ export const GroupMessageList = React.memo(function GroupMessageList({
   }
 
   return (
-    <View style={{ flex: 1, minHeight: 0 }}>
+    <View style={{ flex: 1, minHeight: 0, backgroundColor: 'transparent', zIndex: 10 }}>
       {isOffline && (
         <View
           style={{
@@ -692,8 +704,9 @@ export const GroupMessageList = React.memo(function GroupMessageList({
         data={filteredMessages}
         keyExtractor={keyExtractor}
         renderItem={renderItem}
+        style={{ flex: 1, backgroundColor: 'transparent' }}
         keyboardShouldPersistTaps="handled"
-        keyboardDismissMode="interactive"
+        keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
         onScroll={onScroll}
         scrollEventThrottle={16}
         onContentSizeChange={onContentSizeChange}
@@ -701,7 +714,7 @@ export const GroupMessageList = React.memo(function GroupMessageList({
         maxToRenderPerBatch={15}
         windowSize={9}
         removeClippedSubviews={Platform.OS === 'android'}
-        contentContainerStyle={{ paddingTop: 8, paddingBottom: 14 }}
+        contentContainerStyle={{ paddingTop: 10, paddingBottom: 18 }}
         showsVerticalScrollIndicator={false}
         ListHeaderComponent={
           hasMoreOlder && !searchQuery.trim() ? (
