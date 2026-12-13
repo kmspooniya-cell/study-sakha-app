@@ -9,7 +9,6 @@ import React, {
 } from 'react';
 import {
   Animated,
-  Keyboard,
   Modal,
   Platform,
   Pressable,
@@ -21,7 +20,9 @@ import {
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { DateTimePickerAndroid } from '@react-native-community/datetimepicker';
-import { WebDatePicker, WebTimePicker } from './NativeSchedulePickers';
+import { WebDatePicker } from './NativeSchedulePickers';
+import { MaterialDatePickerModal, MaterialTimePickerModal, type SchedulePickerTarget } from './MaterialSchedulePickers';
+import { useTheme } from '../lib/theme';
 
 // ============================================================================
 // 1. TYPES & PUBLIC INTERFACES
@@ -105,26 +106,11 @@ export interface StudySakhaScheduleRef {
 // 2. CONSTANTS & DATE/TIME HELPERS
 // ============================================================================
 
-const MONTHS_FULL = [
-  'January',
-  'February',
-  'March',
-  'April',
-  'May',
-  'June',
-  'July',
-  'August',
-  'September',
-  'October',
-  'November',
-  'December',
-];
-
 const DAYS_SHORT = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const MONTHS_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const WEEKDAY_LETTERS = ['S', 'M', 'T', 'W', 'T', 'F', 'S'];
 
-const REPEAT_OPTIONS: Array<{ id: RepeatOptionId; label: string }> = [
+const REPEAT_OPTIONS: { id: RepeatOptionId; label: string }[] = [
   { id: 'Not set', label: 'Not set' },
   { id: 'Every day', label: 'Every day' },
   { id: 'Every week', label: 'Every week' },
@@ -134,7 +120,7 @@ const REPEAT_OPTIONS: Array<{ id: RepeatOptionId; label: string }> = [
   { id: 'Custom', label: 'Custom' },
 ];
 
-const CUSTOM_UNITS: Array<{ value: CustomRepeatUnit; label: string }> = [
+const CUSTOM_UNITS: { value: CustomRepeatUnit; label: string }[] = [
   { value: 'day', label: 'day(s)' },
   { value: 'week', label: 'week(s)' },
   { value: 'month', label: 'month(s)' },
@@ -154,19 +140,6 @@ function parsePickerDate(value: string): Date {
 
 function formatPickerDate(value: Date): string {
   return toKey(value);
-}
-
-function parsePickerTime(value: string): Date {
-  const minutes = parseInitialTime(value, 9 * 60);
-  return new Date(1970, 0, 1, Math.floor(minutes / 60), minutes % 60);
-}
-
-function formatPickerTime(value: Date): string {
-  return `${String(value.getHours()).padStart(2, '0')}:${String(value.getMinutes()).padStart(2, '0')}`;
-}
-
-function parsePickerMinutes(value: string): number {
-  return parseInitialTime(value, 9 * 60);
 }
 
 function parseInitialDate(value: Date | undefined, fallback: Date): Date {
@@ -205,10 +178,6 @@ export function createDateWheelOptions(centerDate: Date) {
 }
 
 
-function formatRowShortDate(dt: Date): string {
-  return `${DAYS_SHORT[dt.getDay()]}, ${dt.getMonth() + 1}/${dt.getDate()}`;
-}
-
 function formatRepeatEndDate(dt: Date): string {
   return `${dt.getMonth() + 1}/${dt.getDate()}/${dt.getFullYear()}`;
 }
@@ -227,12 +196,6 @@ function minsToParts(totalMins: number) {
   };
 }
 
-function partsToMins(h12: number, min: number, period: 'AM' | 'PM'): number {
-  let h24 = h12 % 12;
-  if (period === 'PM') h24 += 12;
-  return h24 * 60 + min;
-}
-
 // ============================================================================
 // 3. CUSTOM GREEN TOGGLE SWITCH (Exact Screenshot 2 Visuals)
 // ============================================================================
@@ -242,6 +205,8 @@ interface AllDayToggleProps {
   onToggle: () => void;
 }
 
+/* Animated.Value is a mutable native driver handle by design. */
+/* eslint-disable react-hooks/refs */
 const AllDayToggle: React.FC<AllDayToggleProps> = ({ value, onToggle }) => {
   const anim = useRef(new Animated.Value(value ? 1 : 0)).current;
 
@@ -255,12 +220,12 @@ const AllDayToggle: React.FC<AllDayToggleProps> = ({ value, onToggle }) => {
 
   const bgColor = anim.interpolate({
     inputRange: [0, 1],
-    outputRange: ['#e2e8f0', '#19c452'],
+    outputRange: ['#e2e8f0', '#00897b'],
   });
 
   const thumbTranslateX = anim.interpolate({
     inputRange: [0, 1],
-    outputRange: [0, 20],
+    outputRange: [0, 18],
   });
 
   return (
@@ -278,6 +243,7 @@ const AllDayToggle: React.FC<AllDayToggleProps> = ({ value, onToggle }) => {
     </Pressable>
   );
 };
+/* eslint-enable react-hooks/refs */
 
 // ============================================================================
 // 5. MAIN SCHEDULE SECTION COMPONENT
@@ -285,12 +251,11 @@ const AllDayToggle: React.FC<AllDayToggleProps> = ({ value, onToggle }) => {
 
 const StudySakhaScheduleSection = forwardRef<StudySakhaScheduleRef, StudySakhaScheduleProps>(
   ({ initialDate, initialValues, syncKey, availableContentWidth, onChange, pickerOnly = false }, ref) => {
+    const { colors } = useTheme();
     const today = useMemo(() => {
       const n = new Date();
       return makeDate(n.getFullYear(), n.getMonth(), n.getDate());
     }, []);
-    const todayKey = useMemo(() => toKey(today), [today]);
-
     const baseDate = useMemo(() => {
       if (!initialDate) return today;
       return makeDate(
@@ -322,10 +287,8 @@ const StudySakhaScheduleSection = forwardRef<StudySakhaScheduleRef, StudySakhaSc
     // ------------------------------------------------------------------------
     // SUB-POPUP VISIBILITY STATES
     // ------------------------------------------------------------------------
-    const [webPickerTarget, setWebPickerTarget] = useState<'start' | 'end' | null>(null);
-    const [webPickerStep, setWebPickerStep] = useState<'date' | 'date-dismiss' | 'time'>('date');
-    const [webPickerDate, setWebPickerDate] = useState('');
-    const [webPickerTime, setWebPickerTime] = useState('');
+    const [datePickerTarget, setDatePickerTarget] = useState<SchedulePickerTarget | null>(null);
+    const [timePickerTarget, setTimePickerTarget] = useState<SchedulePickerTarget | null>(null);
     const [repeatMenuVisible, setRepeatMenuVisible] = useState<boolean>(false);
     const [customRepeatVisible, setCustomRepeatVisible] = useState<boolean>(false);
     const [repeatEndVisible, setRepeatEndVisible] = useState<boolean>(false);
@@ -373,12 +336,15 @@ const StudySakhaScheduleSection = forwardRef<StudySakhaScheduleRef, StudySakhaSc
     }, []);
 
     const synchronizedIdentityRef = useRef(syncKey ?? 'initial');
+    /* Sync externally controlled schedule identity into this stateful section. */
+    /* eslint-disable react-hooks/set-state-in-effect */
     useEffect(() => {
       const nextIdentity = syncKey ?? 'initial';
       if (synchronizedIdentityRef.current === nextIdentity) return;
       synchronizedIdentityRef.current = nextIdentity;
       if (initialValues) applyInitialValues(initialValues, baseDate);
     }, [applyInitialValues, baseDate, initialValues, syncKey]);
+    /* eslint-enable react-hooks/set-state-in-effect */
 
     // ------------------------------------------------------------------------
     // PUBLIC PAYLOAD BUILDER & CHANGE NOTIFIER
@@ -521,7 +487,9 @@ const StudySakhaScheduleSection = forwardRef<StudySakhaScheduleRef, StudySakhaSc
       if (target === 'start') {
         setStartDate(dateValue);
         setStartMin(minutes);
-        applyDurationFromStart(dateValue, minutes, durationMin);
+        const sameCalendarDay = toKey(dateValue) === toKey(endDate);
+        const startOverlapsEnd = sameCalendarDay && minutes >= endMin;
+        applyDurationFromStart(dateValue, minutes, startOverlapsEnd ? 60 : durationMin);
         return;
       }
       const endMs = dateValue.getTime() + minutes * 60000;
@@ -530,16 +498,10 @@ const StudySakhaScheduleSection = forwardRef<StudySakhaScheduleRef, StudySakhaSc
       setEndDate(dateValue);
       setEndMin(minutes);
       setDurationMin(Math.round((endMs - startMs) / 60000));
-    }, [allDay, applyDurationFromStart, durationMin, endDate, startDate, startMin]);
+    }, [allDay, applyDurationFromStart, durationMin, endDate, endMin, startDate, startMin]);
 
-    const handleOpenTimeSheet = (target: 'start' | 'end') => {
-      const date = target === 'start' ? startDate : endDate;
-      const minutes = target === 'start' ? startMin : endMin;
-      setWebPickerTarget(target);
-      setWebPickerStep('date');
-      setWebPickerDate(toKey(date));
-      setWebPickerTime(`${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`);
-    };
+    const openScheduleDatePicker = (target: SchedulePickerTarget) => setDatePickerTarget(target);
+    const openScheduleTimePicker = (target: SchedulePickerTarget) => setTimePickerTarget(target);
 
     // ------------------------------------------------------------------------
     // WHEEL DATA MEMOS (Repeat End Dialog)
@@ -597,19 +559,12 @@ const StudySakhaScheduleSection = forwardRef<StudySakhaScheduleRef, StudySakhaSc
     // ------------------------------------------------------------------------
     // FORMATTED DISPLAY VALUES
     // ------------------------------------------------------------------------
-    const startDateStr = formatRowShortDate(startDate);
-    const endDateStr = formatRowShortDate(endDate);
-    const sameDay = toKey(startDate) === toKey(endDate);
-
-    const displayStartVal = allDay
-      ? startDateStr
-      : `${startDateStr} ${minsToParts(startMin).str}`;
-
-    const displayEndVal = allDay
-      ? endDateStr
-      : sameDay
-      ? minsToParts(endMin).str
-      : `${endDateStr} ${minsToParts(endMin).str}`;
+    const formatPickerDateLabel = (date: Date) => `${date.getDate()} ${MONTHS_SHORT[date.getMonth()]} ${date.getFullYear()}`;
+    const formatPickerTimeLabel = (minutes: number) => {
+      const hour24 = Math.floor(minutes / 60) % 24;
+      const hour12 = hour24 % 12 || 12;
+      return `${String(hour12).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')} ${hour24 >= 12 ? 'PM' : 'AM'}`;
+    };
 
     const isRepeating = repeat !== 'Not set';
     const repeatDisplayLabel = repeat === 'Custom' ? customSummary : repeat;
@@ -622,73 +577,75 @@ const StudySakhaScheduleSection = forwardRef<StudySakhaScheduleRef, StudySakhaSc
         {/* ================================================================ */}
         {/* MAIN SCHEDULE CARD (Exact Screenshot 2 Layout)                   */}
         {/* ================================================================ */}
-        <View style={styles.card}>
+        <View style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.border }]}>
           {/* ROW 1: All day + Green Toggle Switch */}
           {!pickerOnly ? <View style={styles.allDayRow}>
             <View style={styles.rowLeftGroup}>
               <Ionicons name="sunny-outline" size={20} color="#94a3b8" />
-              <Text style={styles.rowLabel}>All day</Text>
+              <Text style={[styles.rowLabel, { color: colors.text } ]}>All day</Text>
             </View>
             <AllDayToggle value={allDay} onToggle={() => setAllDay((prev) => !prev)} />
           </View> : null}
 
-          {/* ROW 2 & 3: Start & End with Vertical Dotted Connector */}
-          <View style={styles.startEndBlock}>
-            {/* Left Connector Column (Top Dot + Dotted Line + Bottom Dot) */}
-            <View style={styles.connectorColumn}>
-              <View style={styles.connectorDot} />
-              <View style={styles.connectorDotsStack}>
-                <View style={styles.miniDot} />
-                <View style={styles.miniDot} />
-                <View style={styles.miniDot} />
-                <View style={styles.miniDot} />
-                <View style={styles.miniDot} />
-              </View>
-              <View style={styles.connectorDot} />
+          <View style={styles.scheduleSection}>
+            <Text style={[styles.scheduleHeading, { color: colors.text }]}>Start</Text>
+            <View style={styles.pickerBoxesRow}>
+              <TouchableOpacity activeOpacity={0.75} onPress={() => openScheduleDatePicker('start')} style={[styles.pickerBox, { backgroundColor: colors.surfaceAlt }, allDay && styles.pickerBoxFull]}>
+                <Text style={[styles.pickerMicroLabel, { color: colors.textMuted }]}>DATE</Text>
+                <View style={styles.pickerValueLine}>
+                  <Ionicons name="calendar-outline" size={16} color={colors.textSecondary} />
+                  <Text numberOfLines={1} style={[styles.pickerValue, { color: colors.text }]}>{formatPickerDateLabel(startDate)}</Text>
+                </View>
+              </TouchableOpacity>
+              {!allDay && <TouchableOpacity activeOpacity={0.75} onPress={() => openScheduleTimePicker('start')} style={[styles.pickerBox, { backgroundColor: colors.surfaceAlt }]}>
+                <Text style={[styles.pickerMicroLabel, { color: colors.textMuted }]}>TIME</Text>
+                <View style={styles.pickerValueLine}>
+                  <Ionicons name="time-outline" size={16} color={colors.textSecondary} />
+                  <Text numberOfLines={1} style={[styles.pickerValue, { color: colors.text }]}>{formatPickerTimeLabel(startMin)}</Text>
+                </View>
+              </TouchableOpacity>}
             </View>
+          </View>
 
-            {/* Right Clickable Start & End Rows */}
-            <View style={styles.startEndRows}>
-              <TouchableOpacity
-                activeOpacity={0.65}
-                onPress={() => handleOpenTimeSheet('start')}
-                style={styles.dateTimeRow}
-              >
-                <Text style={styles.rowLabel}>Start</Text>
-                <Text style={styles.rowValue}>{displayStartVal}</Text>
-              </TouchableOpacity>
+          <View style={styles.sectionDivider} />
 
-              <TouchableOpacity
-                activeOpacity={0.65}
-                onPress={() => handleOpenTimeSheet('end')}
-                style={styles.dateTimeRow}
-              >
-                <Text style={styles.rowLabel}>End</Text>
-                <Text style={styles.rowValue}>{displayEndVal}</Text>
+          <View style={styles.scheduleSection}>
+            <Text style={[styles.scheduleHeading, { color: colors.text }]}>End</Text>
+            <View style={styles.pickerBoxesRow}>
+              <TouchableOpacity activeOpacity={0.75} onPress={() => openScheduleDatePicker('end')} style={[styles.pickerBox, { backgroundColor: colors.surfaceAlt }, allDay && styles.pickerBoxFull]}>
+                <Text style={[styles.pickerMicroLabel, { color: colors.textMuted }]}>DATE</Text>
+                <View style={styles.pickerValueLine}>
+                  <Ionicons name="calendar-outline" size={16} color={colors.textSecondary} />
+                  <Text numberOfLines={1} style={[styles.pickerValue, { color: colors.text }]}>{formatPickerDateLabel(endDate)}</Text>
+                </View>
               </TouchableOpacity>
+              {!allDay && <TouchableOpacity activeOpacity={0.75} onPress={() => openScheduleTimePicker('end')} style={[styles.pickerBox, { backgroundColor: colors.surfaceAlt }]}>
+                <Text style={[styles.pickerMicroLabel, { color: colors.textMuted }]}>TIME</Text>
+                <View style={styles.pickerValueLine}>
+                  <Ionicons name="time-outline" size={16} color={colors.textSecondary} />
+                  <Text numberOfLines={1} style={[styles.pickerValue, { color: colors.text }]}>{formatPickerTimeLabel(endMin)}</Text>
+                </View>
+              </TouchableOpacity>}
             </View>
           </View>
 
           {/* ROW 4 & 5: Repeat + Repeat end */}
-          {!pickerOnly ? <View style={styles.repeatBlock}>
+          {!pickerOnly ? <>
+            <View style={styles.sectionDivider} />
+            <View style={styles.repeatBlock}>
             <TouchableOpacity
               activeOpacity={0.65}
               onPress={() => setRepeatMenuVisible(true)}
               style={styles.repeatRow}
             >
               <View style={styles.rowLeftGroup}>
-                <Ionicons name="repeat-outline" size={20} color="#94a3b8" />
-                <View>
-                  <Text style={styles.rowLabel}>Repeat</Text>
-                  {isRepeating && (
-                    <Text style={styles.repeatSubLabel}>{repeatDisplayLabel}</Text>
-                  )}
-                </View>
+                <Ionicons name="repeat-outline" size={20} color={colors.textMuted} />
+                <Text style={[styles.repeatRowLabel, { color: colors.text }]}>Repeat</Text>
               </View>
 
               <View style={styles.rowRightChevron}>
-                <Text style={styles.repeatValueText}>{repeatDisplayLabel}</Text>
-                <Ionicons name="chevron-forward" size={16} color="#94a3b8" />
+                <Text style={[styles.repeatValueText, isRepeating && styles.repeatValueTextActive]}>{repeatDisplayLabel}</Text>
+                <Ionicons name="chevron-forward" size={16} color={colors.textMuted} />
               </View>
             </TouchableOpacity>
 
@@ -699,7 +656,7 @@ const StudySakhaScheduleSection = forwardRef<StudySakhaScheduleRef, StudySakhaSc
                 onPress={handleOpenRepeatEnd}
                 style={styles.repeatEndRow}
               >
-                <Text style={styles.rowLabel}>Repeat end</Text>
+                  <Text style={styles.repeatRowLabel}>Repeat end</Text>
                 <View style={styles.rowRightChevron}>
                   <Text style={styles.repeatValueText}>
                     {repeatEndType === 'never' ? 'Never' : formatRepeatEndDate(repeatEndDate)}
@@ -708,7 +665,8 @@ const StudySakhaScheduleSection = forwardRef<StudySakhaScheduleRef, StudySakhaSc
                 </View>
               </TouchableOpacity>
             )}
-          </View> : null}
+            </View>
+          </> : null}
         </View>
 
         {/* ================================================================ */}
@@ -870,49 +828,28 @@ const StudySakhaScheduleSection = forwardRef<StudySakhaScheduleRef, StudySakhaSc
           onCancel={() => setRepeatEndVisible(false)}
         />
 
-        {webPickerTarget ? (
-          <>
-            <WebDatePicker
-              visible={webPickerStep === 'date'}
-              value={webPickerDate}
-              title={webPickerTarget === 'start' ? 'Start date' : 'End date'}
-              palette={{ card: '#FFFFFF', field: '#F8FAFC', text: '#0F172A', muted: '#64748B', blue: '#0B8F87', border: '#CBD5E1' }}
-              parseDate={parsePickerDate}
-              formatDate={formatPickerDate}
-              onSave={(value) => {
-                setWebPickerDate(value);
-                if (allDay) {
-                  commitPickerValue(webPickerTarget, parsePickerDate(value), 0);
-                  setWebPickerTarget(null);
-                } else {
-                  if (Platform.OS === 'android') setWebPickerStep('date-dismiss');
-                  else setWebPickerStep('time');
-                }
-              }}
-              onCancel={() => setWebPickerTarget(null)}
-              onDismiss={() => {
-                if (Platform.OS === 'android' && webPickerTarget && webPickerStep === 'date-dismiss') {
-                  setWebPickerStep('time');
-                }
-              }}
-            />
-            <WebTimePicker
-              visible={webPickerStep === 'time'}
-              title={webPickerTarget === 'start' ? 'Start time' : 'End time'}
-              mode="single"
-              startTime={webPickerTime}
-              endTime={webPickerTime}
-              palette={{ card: '#FFFFFF', field: '#F8FAFC', text: '#0F172A', muted: '#64748B', blue: '#0B8F87', border: '#CBD5E1' }}
-              parseTime={parsePickerTime}
-              formatTime={formatPickerTime}
-              onSave={(value) => {
-                commitPickerValue(webPickerTarget, parsePickerDate(webPickerDate), parsePickerMinutes(value));
-                setWebPickerTarget(null);
-              }}
-              onCancel={() => setWebPickerTarget(null)}
-            />
-          </>
-        ) : null}
+        <MaterialDatePickerModal
+          visible={datePickerTarget !== null}
+          target={datePickerTarget ?? 'start'}
+          value={datePickerTarget === 'end' ? endDate : startDate}
+          onCancel={() => setDatePickerTarget(null)}
+          onConfirm={(date) => {
+            const target = datePickerTarget;
+            setDatePickerTarget(null);
+            if (target) commitPickerValue(target, date, target === 'start' ? startMin : endMin);
+          }}
+        />
+        <MaterialTimePickerModal
+          visible={timePickerTarget !== null}
+          target={timePickerTarget ?? 'start'}
+          valueMinutes={timePickerTarget === 'end' ? endMin : startMin}
+          onCancel={() => setTimePickerTarget(null)}
+          onConfirm={(minutes) => {
+            const target = timePickerTarget;
+            setTimePickerTarget(null);
+            if (target) commitPickerValue(target, target === 'start' ? startDate : endDate, minutes);
+          }}
+        />
       </View>
     );
   }
@@ -933,12 +870,12 @@ const styles = StyleSheet.create({
 
   // Main Card
   card: {
-    borderRadius: 22,
+    borderRadius: 20,
     borderWidth: 1,
-    borderColor: '#e2e8f0',
+    borderColor: '#e5e7eb',
     backgroundColor: '#ffffff',
     paddingHorizontal: 16,
-    paddingVertical: 4,
+    paddingVertical: 0,
     ...Platform.select({
       ios: {
         shadowColor: '#0f172a',
@@ -959,7 +896,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     borderBottomWidth: 1,
-    borderBottomColor: '#f1f5f9',
+    borderBottomColor: '#f3f4f6',
   },
   rowLeftGroup: {
     flexDirection: 'row',
@@ -967,9 +904,9 @@ const styles = StyleSheet.create({
     gap: 14,
   },
   rowLabel: {
-    fontSize: 15,
-    fontWeight: '500',
-    color: '#0f172a',
+    fontSize: 17,
+    fontWeight: '700',
+    color: '#1e1e1e',
   },
   rowValue: {
     fontSize: 15,
@@ -980,9 +917,9 @@ const styles = StyleSheet.create({
 
   // Custom Toggle Switch
   toggleTrack: {
-    width: 50,
-    height: 30,
-    borderRadius: 15,
+    width: 48,
+    height: 28,
+    borderRadius: 14,
     padding: 3,
     justifyContent: 'center',
   },
@@ -1004,55 +941,23 @@ const styles = StyleSheet.create({
     }),
   },
 
-  // Row 2 & 3: Start & End
-  startEndBlock: {
-    paddingVertical: 6,
-    borderBottomWidth: 1,
-    borderBottomColor: '#f1f5f9',
-    flexDirection: 'row',
-    alignItems: 'stretch',
-  },
-  connectorColumn: {
-    width: 20,
-    marginRight: 14,
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingVertical: 17,
-  },
-  connectorDot: {
-    width: 7,
-    height: 7,
-    borderRadius: 3.5,
-    backgroundColor: '#94a3b8',
-  },
-  connectorDotsStack: {
-    flex: 1,
-    justifyContent: 'space-evenly',
-    alignItems: 'center',
-    marginVertical: 3,
-  },
-  miniDot: {
-    width: 2,
-    height: 2,
-    borderRadius: 1,
-    backgroundColor: '#b4b9c2',
-  },
-  startEndRows: {
-    flex: 1,
-  },
-  dateTimeRow: {
-    paddingVertical: 11,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
+  scheduleSection: { paddingVertical: 14, gap: 12 },
+  scheduleHeading: { fontSize: 17, fontWeight: '700', color: '#1e1e1e' },
+  pickerBoxesRow: { flexDirection: 'row', gap: 10 },
+  pickerBox: { flex: 1, minWidth: 0, backgroundColor: '#f3f4f6', borderRadius: 16, paddingHorizontal: 13, paddingVertical: 12, gap: 6 },
+  pickerBoxFull: { flexBasis: 0 },
+  pickerMicroLabel: { color: '#6b7280', fontSize: 11.5, fontWeight: '500', letterSpacing: 0.5 },
+  pickerValueLine: { flexDirection: 'row', alignItems: 'center', gap: 7 },
+  pickerValue: { flex: 1, minWidth: 0, color: '#1e1e1e', fontSize: 15, fontWeight: '700' },
+  sectionDivider: { height: 1, backgroundColor: '#f3f4f6' },
 
   // Row 4 & 5: Repeat & Repeat End
   repeatBlock: {
-    paddingVertical: 4,
+    paddingVertical: 0,
   },
+  repeatRowLabel: { fontSize: 15.5, fontWeight: '500', color: '#1e1e1e' },
   repeatRow: {
-    paddingVertical: 12,
+    paddingVertical: 13,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
@@ -1068,11 +973,12 @@ const styles = StyleSheet.create({
     gap: 5,
   },
   repeatValueText: {
-    fontSize: 14,
+    fontSize: 15,
     fontWeight: '400',
     color: '#64748b',
     fontVariant: ['tabular-nums'],
   },
+  repeatValueTextActive: { color: '#00897b', fontWeight: '600' },
   repeatEndRow: {
     paddingVertical: 12,
     paddingLeft: 34,
