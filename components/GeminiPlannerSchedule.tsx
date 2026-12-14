@@ -531,33 +531,91 @@ const StudySakhaScheduleSection = forwardRef<StudySakhaScheduleRef, StudySakhaSc
       [applyDurationFromStart, applyInitialValues, baseDate, buildPublicData, startDate, startMin, today]
     );
 
-    const commitPickerValue = useCallback((target: 'start' | 'end', date: Date, minutes: number) => {
+    const commitDateValue = useCallback((target: 'start' | 'end', date: Date) => {
       const dateValue = makeDate(date.getFullYear(), date.getMonth(), date.getDate());
-      if (allDay) {
-        if (target === 'start') {
-          setStartDate(dateValue);
-          if (endDate.getTime() < dateValue.getTime()) setEndDate(dateValue);
-        } else {
-          setEndDate(dateValue);
-          if (dateValue.getTime() < startDate.getTime()) setStartDate(dateValue);
-        }
-        return;
-      }
       if (target === 'start') {
+        let nextEndDate = endDate;
+        let nextEndMin = endMin;
+        if (endDate.getTime() < dateValue.getTime()) {
+          nextEndDate = dateValue;
+        }
+        if (!allDay && toKey(dateValue) === toKey(nextEndDate) && nextEndMin <= startMin) {
+          const shifted = startMin + 60;
+          if (shifted >= 1440) {
+            nextEndDate = addDays(dateValue, 1);
+            nextEndMin = shifted % 1440;
+          } else {
+            nextEndMin = shifted;
+          }
+        }
         setStartDate(dateValue);
-        setStartMin(minutes);
-        const sameCalendarDay = toKey(dateValue) === toKey(endDate);
-        const startOverlapsEnd = sameCalendarDay && minutes >= endMin;
-        applyDurationFromStart(dateValue, minutes, startOverlapsEnd ? 60 : durationMin);
+        if (nextEndDate.getTime() !== endDate.getTime()) setEndDate(nextEndDate);
+        if (nextEndMin !== endMin) setEndMin(nextEndMin);
+        setDurationMin(
+          allDay
+            ? 1440
+            : Math.max(
+                0,
+                Math.round(
+                  (nextEndDate.getTime() + nextEndMin * 60000 - (dateValue.getTime() + startMin * 60000)) / 60000
+                )
+              )
+        );
         return;
       }
-      const endMs = dateValue.getTime() + minutes * 60000;
-      const startMs = startDate.getTime() + startMin * 60000;
-      if (endMs <= startMs) return;
+
+      const nextStartDate = dateValue.getTime() < startDate.getTime() ? dateValue : startDate;
       setEndDate(dateValue);
+      if (nextStartDate.getTime() !== startDate.getTime()) setStartDate(nextStartDate);
+      setDurationMin(
+        allDay
+          ? 1440
+          : Math.max(
+              0,
+              Math.round(
+                (dateValue.getTime() + endMin * 60000 - (nextStartDate.getTime() + startMin * 60000)) / 60000
+              )
+            )
+      );
+    }, [allDay, endDate, endMin, startDate, startMin]);
+
+    const commitTimeValue = useCallback((target: 'start' | 'end', minutes: number) => {
+      if (target === 'start') {
+        let nextEndDate = endDate;
+        let nextEndMin = endMin;
+        if (toKey(startDate) === toKey(endDate) && endMin <= minutes) {
+          const shifted = minutes + 60;
+          if (shifted >= 1440) {
+            nextEndDate = addDays(startDate, 1);
+            nextEndMin = shifted % 1440;
+          } else {
+            nextEndMin = shifted;
+          }
+        }
+        setStartMin(minutes);
+        if (nextEndDate.getTime() !== endDate.getTime()) setEndDate(nextEndDate);
+        if (nextEndMin !== endMin) setEndMin(nextEndMin);
+        setDurationMin(
+          Math.max(
+            0,
+            Math.round(
+              (nextEndDate.getTime() + nextEndMin * 60000 - (startDate.getTime() + minutes * 60000)) / 60000
+            )
+          )
+        );
+        return;
+      }
+
       setEndMin(minutes);
-      setDurationMin(Math.round((endMs - startMs) / 60000));
-    }, [allDay, applyDurationFromStart, durationMin, endDate, endMin, startDate, startMin]);
+      setDurationMin(
+        Math.max(
+          0,
+          Math.round(
+            (endDate.getTime() + minutes * 60000 - (startDate.getTime() + startMin * 60000)) / 60000
+          )
+        )
+      );
+    }, [endDate, endMin, startDate, startMin]);
 
     const openScheduleDatePicker = (target: SchedulePickerTarget) => setDatePickerTarget(target);
     const openScheduleTimePicker = (target: SchedulePickerTarget) => setTimePickerTarget(target);
@@ -656,6 +714,7 @@ const StudySakhaScheduleSection = forwardRef<StudySakhaScheduleRef, StudySakhaSc
             <View style={[styles.pickerBoxesRow, compactTiles && styles.pickerBoxesRowCompact]}>
               <TouchableOpacity
                 activeOpacity={0.75}
+                accessibilityLabel="Start date"
                 onPress={() => openScheduleDatePicker('start')}
                 style={[styles.pickerBox, { backgroundColor: tileBgColor }, allDay && styles.pickerBoxFull]}
               >
@@ -675,6 +734,7 @@ const StudySakhaScheduleSection = forwardRef<StudySakhaScheduleRef, StudySakhaSc
               {!allDay && (
                 <TouchableOpacity
                   activeOpacity={0.75}
+                  accessibilityLabel="Start time"
                   onPress={() => openScheduleTimePicker('start')}
                   style={[styles.pickerBox, { backgroundColor: tileBgColor }]}
                 >
@@ -702,6 +762,7 @@ const StudySakhaScheduleSection = forwardRef<StudySakhaScheduleRef, StudySakhaSc
             <View style={[styles.pickerBoxesRow, compactTiles && styles.pickerBoxesRowCompact]}>
               <TouchableOpacity
                 activeOpacity={0.75}
+                accessibilityLabel="End date"
                 onPress={() => openScheduleDatePicker('end')}
                 style={[styles.pickerBox, { backgroundColor: tileBgColor }, allDay && styles.pickerBoxFull]}
               >
@@ -721,6 +782,7 @@ const StudySakhaScheduleSection = forwardRef<StudySakhaScheduleRef, StudySakhaSc
               {!allDay && (
                 <TouchableOpacity
                   activeOpacity={0.75}
+                  accessibilityLabel="End time"
                   onPress={() => openScheduleTimePicker('end')}
                   style={[styles.pickerBox, { backgroundColor: tileBgColor }]}
                 >
@@ -950,7 +1012,7 @@ const StudySakhaScheduleSection = forwardRef<StudySakhaScheduleRef, StudySakhaSc
           onConfirm={(date) => {
             const target = datePickerTarget;
             setDatePickerTarget(null);
-            if (target) commitPickerValue(target, date, target === 'start' ? startMin : endMin);
+            if (target) commitDateValue(target, date);
           }}
         />
         <MaterialTimePickerModal
@@ -961,7 +1023,7 @@ const StudySakhaScheduleSection = forwardRef<StudySakhaScheduleRef, StudySakhaSc
           onConfirm={(minutes) => {
             const target = timePickerTarget;
             setTimePickerTarget(null);
-            if (target) commitPickerValue(target, target === 'start' ? startDate : endDate, minutes);
+            if (target) commitTimeValue(target, minutes);
           }}
         />
       </View>

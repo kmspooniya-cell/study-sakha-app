@@ -1,3 +1,4 @@
+import { useCallback, useEffect, useState } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
 export type WallpaperThemeId = 'white' | 'ivory' | 'frost' | 'silk' | 'mist' | 'stone';
@@ -119,6 +120,19 @@ export function sanitizeChatWallpaperSettings(raw: unknown): ChatWallpaperSettin
   return { theme, pattern, opacity, depthEnabled };
 }
 
+type WallpaperListener = (settings: ChatWallpaperSettings) => void;
+const wallpaperListeners = new Set<WallpaperListener>();
+
+function notifyWallpaperListeners(settings: ChatWallpaperSettings) {
+  wallpaperListeners.forEach((listener) => {
+    try {
+      listener(settings);
+    } catch {
+      // Ignore listener errors so other chat views stay responsive.
+    }
+  });
+}
+
 export async function loadChatWallpaperSettings(): Promise<ChatWallpaperSettings> {
   try {
     const raw = await AsyncStorage.getItem(CHAT_WALLPAPER_STORAGE_KEY);
@@ -130,10 +144,48 @@ export async function loadChatWallpaperSettings(): Promise<ChatWallpaperSettings
 }
 
 export async function saveChatWallpaperSettings(settings: ChatWallpaperSettings): Promise<void> {
+  const sanitized = sanitizeChatWallpaperSettings(settings);
+  notifyWallpaperListeners(sanitized);
   try {
-    const sanitized = sanitizeChatWallpaperSettings(settings);
     await AsyncStorage.setItem(CHAT_WALLPAPER_STORAGE_KEY, JSON.stringify(sanitized));
   } catch {
     // Ignore storage write errors so customization stays responsive offline or in private browsing.
   }
+}
+
+export function useChatWallpaperSettings() {
+  const [wallpaperSettings, setWallpaperSettings] = useState<ChatWallpaperSettings>(
+    DEFAULT_CHAT_WALLPAPER_SETTINGS
+  );
+
+  useEffect(() => {
+    let active = true;
+    void loadChatWallpaperSettings().then((saved) => {
+      if (active) setWallpaperSettings(saved);
+    });
+    const listener: WallpaperListener = (next) => {
+      if (active) setWallpaperSettings(next);
+    };
+    wallpaperListeners.add(listener);
+    return () => {
+      active = false;
+      wallpaperListeners.delete(listener);
+    };
+  }, []);
+
+  const updateWallpaperSettings = useCallback((next: ChatWallpaperSettings) => {
+    setWallpaperSettings(next);
+    void saveChatWallpaperSettings(next);
+  }, []);
+
+  const resetWallpaperSettings = useCallback(() => {
+    setWallpaperSettings(DEFAULT_CHAT_WALLPAPER_SETTINGS);
+    void saveChatWallpaperSettings(DEFAULT_CHAT_WALLPAPER_SETTINGS);
+  }, []);
+
+  return {
+    wallpaperSettings,
+    updateWallpaperSettings,
+    resetWallpaperSettings,
+  };
 }

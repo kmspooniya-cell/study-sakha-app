@@ -35,6 +35,9 @@ describe('Material schedule picker dialogs', () => {
       />,
     );
 
+    expect(view.getByText('09')).toBeTruthy();
+    expect(view.getByText('24')).toBeTruthy();
+
     fireEvent.press(view.getByLabelText('Enter time manually'));
     fireEvent.changeText(view.getByLabelText('Manual hour'), '13');
     fireEvent.changeText(view.getByLabelText('Manual minute'), '75');

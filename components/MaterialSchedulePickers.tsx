@@ -39,11 +39,31 @@ interface MaterialTimePickerModalProps {
 }
 
 const TEAL = '#00897B';
+const SHORT_WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const SHORT_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 const WEEKDAYS = ['S', 'M', 'T', 'W', 'T', 'F', 'S'];
 const DIAL_SIZE = 248;
 const DIAL_CENTER = DIAL_SIZE / 2;
 const DIAL_RADIUS = 94;
+
+function formatShortCalendarDate(date: Date): string {
+  return `${SHORT_WEEKDAYS[date.getDay()]}, ${date.getDate()} ${SHORT_MONTHS[date.getMonth()]}`;
+}
+
+function useSafePickerPalette() {
+  const themeContext = useTheme() as Partial<ReturnType<typeof useTheme>> | undefined;
+  const isDark = themeContext?.scheme === 'dark';
+  const colors = themeContext?.colors;
+  return {
+    isDark,
+    surface: colors?.surface ?? (isDark ? '#161C26' : '#FFFFFF'),
+    surfaceAlt: colors?.surfaceAlt ?? (isDark ? '#1B222E' : '#F3F4F6'),
+    text: colors?.text ?? colors?.textPrimary ?? (isDark ? '#F1F5F9' : '#252525'),
+    textSecondary: colors?.textSecondary ?? (isDark ? '#CBD5E1' : '#4B5563'),
+    textMuted: colors?.textMuted ?? (isDark ? '#94A3B8' : '#757575'),
+  };
+}
 
 function localDate(year: number, month: number, day: number): Date {
   return new Date(year, month, day, 0, 0, 0, 0);
@@ -59,7 +79,7 @@ function clampYearDate(date: Date, year: number): Date {
 }
 
 export function MaterialDatePickerModal({ visible, target, value, onCancel, onConfirm }: MaterialDatePickerModalProps) {
-  const { colors } = useTheme();
+  const palette = useSafePickerPalette();
   const [selected, setSelected] = useState<Date>(value);
   const [month, setMonth] = useState(() => localDate(value.getFullYear(), value.getMonth(), 1));
   const [yearView, setYearView] = useState(false);
@@ -101,7 +121,7 @@ export function MaterialDatePickerModal({ visible, target, value, onCancel, onCo
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onCancel}>
       <Pressable style={styles.backdrop} onPress={onCancel}>
-        <Pressable style={[styles.dateDialog, { backgroundColor: colors.surface }]} onPress={() => undefined}>
+        <Pressable style={[styles.dateDialog, { backgroundColor: palette.surface }]} onPress={() => undefined}>
           <View style={styles.dateHeader}>
             <View style={styles.dateHeaderTop}>
               <TouchableOpacity onPress={() => setYearView(true)} accessibilityLabel="Choose year">
@@ -110,7 +130,7 @@ export function MaterialDatePickerModal({ visible, target, value, onCancel, onCo
               <View style={styles.targetBadge}><Text style={styles.targetBadgeText}>{target.toUpperCase()} DATE</Text></View>
             </View>
             <TouchableOpacity onPress={() => setYearView(false)} accessibilityLabel="Return to month calendar">
-              <Text style={styles.selectedDateText}>{selected.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' })}</Text>
+              <Text style={styles.selectedDateText}>{formatShortCalendarDate(selected)}</Text>
             </TouchableOpacity>
           </View>
 
@@ -127,7 +147,7 @@ export function MaterialDatePickerModal({ visible, target, value, onCancel, onCo
                     setYearView(false);
                   }}
                 >
-                  <Text style={[styles.yearItem, { color: colors.textSecondary }, year === selected.getFullYear() && styles.yearItemActive]}>{year}</Text>
+                  <Text style={[styles.yearItem, { color: palette.textSecondary }, year === selected.getFullYear() && styles.yearItemActive]}>{year}</Text>
                 </TouchableOpacity>
               ))}
             </ScrollView>
@@ -135,15 +155,15 @@ export function MaterialDatePickerModal({ visible, target, value, onCancel, onCo
             <View style={styles.calendarBody}>
               <View style={styles.monthNavigation}>
                 <TouchableOpacity onPress={() => changeMonth(-1)} accessibilityLabel="Previous month" style={styles.monthArrow}>
-                  <Ionicons name="chevron-back" size={20} color="#333333" />
+                  <Ionicons name="chevron-back" size={20} color={palette.text} />
                 </TouchableOpacity>
-                <Text style={[styles.monthTitle, { color: colors.text }]}>{MONTHS[month.getMonth()]} {month.getFullYear()}</Text>
+                <Text style={[styles.monthTitle, { color: palette.text }]}>{MONTHS[month.getMonth()]} {month.getFullYear()}</Text>
                 <TouchableOpacity onPress={() => changeMonth(1)} accessibilityLabel="Next month" style={styles.monthArrow}>
-                  <Ionicons name="chevron-forward" size={20} color="#333333" />
+                  <Ionicons name="chevron-forward" size={20} color={palette.text} />
                 </TouchableOpacity>
               </View>
               <View style={styles.calendarGrid}>
-                {WEEKDAYS.map((day, index) => <Text key={`weekday-${index}`} style={[styles.weekday, { color: colors.textMuted }]}>{day}</Text>)}
+                {WEEKDAYS.map((day, index) => <Text key={`weekday-${index}`} style={[styles.weekday, { color: palette.textMuted }]}>{day}</Text>)}
                 {cells.map((day, index) => {
                   const active = day === selected.getDate() && month.getFullYear() === selected.getFullYear() && month.getMonth() === selected.getMonth();
                   return (
@@ -154,7 +174,7 @@ export function MaterialDatePickerModal({ visible, target, value, onCancel, onCo
                       onPress={() => day !== null && setSelected(localDate(month.getFullYear(), month.getMonth(), day))}
                       style={styles.dayCell}
                     >
-                      {day !== null && <View style={[styles.dayCircle, active && styles.dayCircleActive]}><Text style={[styles.dayText, { color: active ? '#FFFFFF' : colors.text }, active && styles.dayTextActive]}>{day}</Text></View>}
+                      {day !== null && <View style={[styles.dayCircle, active && styles.dayCircleActive]}><Text style={[styles.dayText, { color: active ? '#FFFFFF' : palette.text }, active && styles.dayTextActive]}>{day}</Text></View>}
                     </TouchableOpacity>
                   );
                 })}
@@ -173,9 +193,9 @@ export function MaterialDatePickerModal({ visible, target, value, onCancel, onCo
 }
 
 export function MaterialTimePickerModal({ visible, target, valueMinutes, onCancel, onConfirm }: MaterialTimePickerModalProps) {
-  const { colors } = useTheme();
+  const palette = useSafePickerPalette();
   const safeMinutes = Math.max(0, Math.min(1439, Math.trunc(valueMinutes)));
-  const [hour, setHour] = useState(safeMinutes % 1440 / 60 % 12 || 12);
+  const [hour, setHour] = useState(Math.floor(safeMinutes / 60) % 12 || 12);
   const [minute, setMinute] = useState(safeMinutes % 60);
   const [period, setPeriod] = useState<'AM' | 'PM'>(safeMinutes >= 720 ? 'PM' : 'AM');
   const [mode, setMode] = useState<'hour' | 'minute'>('hour');
@@ -197,7 +217,7 @@ export function MaterialTimePickerModal({ visible, target, valueMinutes, onCance
   useEffect(() => {
     if (!visible) return;
     const total = Math.max(0, Math.min(1439, Math.trunc(valueMinutes)));
-    const nextHour = total % 1440 / 60 % 12 || 12;
+    const nextHour = Math.floor(total / 60) % 12 || 12;
     const nextMinute = total % 60;
     setHour(nextHour);
     setMinute(nextMinute);
@@ -232,10 +252,8 @@ export function MaterialTimePickerModal({ visible, target, valueMinutes, onCance
     };
   }, [visible]);
 
-  const updateFromPoint = useCallback((pageX: number, pageY: number) => {
-    const center = dialCenterRef.current;
-    if (!center) return;
-    let degrees = Math.atan2(pageY - center.y, pageX - center.x) * 180 / Math.PI + 90;
+  const updateFromOffset = useCallback((dx: number, dy: number) => {
+    let degrees = Math.atan2(dy, dx) * 180 / Math.PI + 90;
     if (degrees < 0) degrees += 360;
     if (modeRef.current === 'hour') {
       const next = Math.round(degrees / 30) % 12 || 12;
@@ -253,23 +271,45 @@ export function MaterialTimePickerModal({ visible, target, valueMinutes, onCance
   const panResponder = useMemo(() => PanResponder.create({
     onStartShouldSetPanResponder: () => true,
     onMoveShouldSetPanResponder: () => true,
+    onPanResponderTerminationRequest: () => false,
     onPanResponderGrant: (event) => {
-      const { pageX, pageY } = event.nativeEvent;
+      if (timerRef.current) clearTimeout(timerRef.current);
+      const { locationX, locationY, pageX, pageY } = event.nativeEvent;
+      updateFromOffset(locationX - DIAL_CENTER, locationY - DIAL_CENTER);
       const node = dialRef.current;
-      if (!node) return;
+      if (!node || typeof node.measureInWindow !== 'function') return;
       node.measureInWindow((x, y, width, height) => {
-        dialCenterRef.current = { x: x + width / 2, y: y + height / 2 };
-        updateFromPoint(pageX, pageY);
+        if (width > 0 && height > 0) {
+          const cx = x + width / 2;
+          const cy = y + height / 2;
+          dialCenterRef.current = { x: cx, y: cy };
+          updateFromOffset(pageX - cx, pageY - cy);
+        }
       });
     },
-    onPanResponderMove: (event) => updateFromPoint(event.nativeEvent.pageX, event.nativeEvent.pageY),
-    onPanResponderRelease: () => {
+    onPanResponderMove: (event) => {
+      const { locationX, locationY, pageX, pageY } = event.nativeEvent;
+      const center = dialCenterRef.current;
+      if (center) {
+        updateFromOffset(pageX - center.x, pageY - center.y);
+      } else {
+        updateFromOffset(locationX - DIAL_CENTER, locationY - DIAL_CENTER);
+      }
+    },
+    onPanResponderRelease: (event) => {
+      const { locationX, locationY, pageX, pageY } = event.nativeEvent;
+      const center = dialCenterRef.current;
+      if (center) {
+        updateFromOffset(pageX - center.x, pageY - center.y);
+      } else {
+        updateFromOffset(locationX - DIAL_CENTER, locationY - DIAL_CENTER);
+      }
       if (modeRef.current !== 'hour') return;
       if (timerRef.current) clearTimeout(timerRef.current);
       timerRef.current = setTimeout(() => switchMode('minute'), 190);
     },
     onPanResponderTerminate: () => { if (timerRef.current) clearTimeout(timerRef.current); },
-  }), [switchMode, updateFromPoint]);
+  }), [switchMode, updateFromOffset]);
 
   const hourAngle = (hour % 12) * 30;
   const angle = mode === 'hour' ? hourAngle : minute * 6;
@@ -297,7 +337,7 @@ export function MaterialTimePickerModal({ visible, target, valueMinutes, onCance
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onCancel}>
       <Pressable style={styles.backdrop} onPress={onCancel}>
-        <Pressable style={[styles.timeDialog, { backgroundColor: colors.surface }]} onPress={() => undefined}>
+        <Pressable style={[styles.timeDialog, { backgroundColor: palette.surface }]} onPress={() => undefined}>
           <View style={styles.timeHeader}>
             <View style={styles.digitalTime}>
               <TouchableOpacity onPress={() => switchMode('hour')}><Text style={[styles.digitalDigits, mode === 'hour' ? styles.digitalActive : styles.digitalInactive]}>{String(hour).padStart(2, '0')}</Text></TouchableOpacity>
@@ -314,15 +354,15 @@ export function MaterialTimePickerModal({ visible, target, valueMinutes, onCance
               <View style={styles.manualPanel}>
                 <Text style={styles.manualTitle}>ENTER TIME MANUALLY</Text>
                 <View style={styles.manualInputs}>
-                  <View style={styles.manualInputGroup}><TextInput accessibilityLabel="Manual hour" value={manualHour} onChangeText={changeManualHour} keyboardType="number-pad" maxLength={2} selectTextOnFocus style={[styles.manualInput, { backgroundColor: colors.surfaceAlt, color: colors.text }]} /><Text style={[styles.manualCaption, { color: colors.textMuted }]}>Hour (1–12)</Text></View>
+                  <View style={styles.manualInputGroup}><TextInput accessibilityLabel="Manual hour" value={manualHour} onChangeText={changeManualHour} keyboardType="number-pad" maxLength={2} selectTextOnFocus style={[styles.manualInput, { backgroundColor: palette.surfaceAlt, color: palette.text }]} /><Text style={[styles.manualCaption, { color: palette.textMuted }]}>Hour (1–12)</Text></View>
                   <Text style={styles.manualColon}>:</Text>
-                  <View style={styles.manualInputGroup}><TextInput accessibilityLabel="Manual minute" value={manualMinute} onChangeText={changeManualMinute} keyboardType="number-pad" maxLength={2} selectTextOnFocus style={[styles.manualInput, { backgroundColor: colors.surfaceAlt, color: colors.text }]} /><Text style={[styles.manualCaption, { color: colors.textMuted }]}>Minute (0–59)</Text></View>
+                  <View style={styles.manualInputGroup}><TextInput accessibilityLabel="Manual minute" value={manualMinute} onChangeText={changeManualMinute} keyboardType="number-pad" maxLength={2} selectTextOnFocus style={[styles.manualInput, { backgroundColor: palette.surfaceAlt, color: palette.text }]} /><Text style={[styles.manualCaption, { color: palette.textMuted }]}>Minute (0–59)</Text></View>
                 </View>
               </View>
             ) : (
               <View ref={dialRef} collapsable={false} style={styles.dial} {...panResponder.panHandlers}>
                 <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.dialContents, { opacity: dialOpacity, transform: [{ scale: dialScale }] }]}>
-                  <View style={[styles.handRotator, { transform: [{ rotate: `${angle}deg` }] }]}>
+                  <View pointerEvents="none" style={[styles.handRotator, { transform: [{ rotate: `${angle}deg` }] }]}>
                     <View style={styles.handLine} />
                     <View style={styles.handTip}>{mode === 'minute' && minute % 5 !== 0 && <View style={styles.precisionDot} />}</View>
                   </View>
@@ -395,9 +435,9 @@ const styles = StyleSheet.create({
   modeHintText: { color: TEAL, fontSize: 12, fontWeight: '600' },
   dial: { width: DIAL_SIZE, height: DIAL_SIZE, borderRadius: DIAL_CENTER, backgroundColor: '#EEEEEE', overflow: 'hidden' },
   dialContents: { alignItems: 'center', justifyContent: 'center' },
-  handRotator: { position: 'absolute', left: DIAL_CENTER - 1, top: DIAL_CENTER, width: 2, height: 2 },
-  handLine: { position: 'absolute', width: 2, height: DIAL_RADIUS, bottom: 0, left: 0, backgroundColor: TEAL },
-  handTip: { position: 'absolute', width: 40, height: 40, borderRadius: 20, backgroundColor: TEAL, top: -DIAL_RADIUS - 20, left: -19, alignItems: 'center', justifyContent: 'center' },
+  handRotator: { position: 'absolute', left: 0, top: 0, width: DIAL_SIZE, height: DIAL_SIZE },
+  handLine: { position: 'absolute', width: 2, height: DIAL_RADIUS, top: DIAL_CENTER - DIAL_RADIUS, left: DIAL_CENTER - 1, backgroundColor: TEAL },
+  handTip: { position: 'absolute', width: 40, height: 40, borderRadius: 20, backgroundColor: TEAL, top: DIAL_CENTER - DIAL_RADIUS - 20, left: DIAL_CENTER - 20, alignItems: 'center', justifyContent: 'center' },
   precisionDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: '#FFFFFF' },
   dialNumber: { position: 'absolute', width: 40, height: 40, alignItems: 'center', justifyContent: 'center' },
   dialNumberText: { fontSize: 16, color: '#212121', fontWeight: '500' },

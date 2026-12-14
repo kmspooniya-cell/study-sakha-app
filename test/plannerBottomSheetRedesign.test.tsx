@@ -246,7 +246,7 @@ describe('Planner Bottom Sheet & Date/Time Card Redesign', () => {
     expect(tileTouchables).toHaveLength(4);
   });
 
-  it('uses a single #E2E8F0 outer border card inside StudyPlannerScreen and a 3-part flex layout with sticky footer', () => {
+  it('uses a single #E2E8F0 outer border card inside StudyPlannerScreen and places Save & Cancel at the bottom of the scrollable form', () => {
     const view = render(
       <SafeAreaProvider initialMetrics={mobileMetrics360}>
         <StudyPlannerScreen />
@@ -270,23 +270,40 @@ describe('Planner Bottom Sheet & Date/Time Card Redesign', () => {
     });
     expect(scheduleOuterCards).toHaveLength(1);
 
-    // 3-part layout: ScrollView must NOT contain the Save button (Save is docked in sticky footer outside ScrollView)
-    const scrollViews = view.UNSAFE_getAllByType(ScrollView);
-    const formScrollView = scrollViews.find((sv: any) => sv.props.keyboardShouldPersistTaps === 'handled');
+    // ScrollView must contain Save and Cancel as the final section (no separate sticky footer)
+    const formScrollView = view.getByTestId('planner-form-scroll-view');
     expect(formScrollView).toBeTruthy();
 
     const saveBtn = view.getByText(/^Save \(/);
-    // Walk up from Save button to confirm it is NOT a descendant of formScrollView
-    let cursor = saveBtn.parent;
-    let insideScrollView = false;
-    while (cursor) {
-      if (cursor === formScrollView) {
-        insideScrollView = true;
+    const cancelBtn = view.getByText('Cancel');
+    for (const btn of [saveBtn, cancelBtn]) {
+      let cursor = btn.parent;
+      let insideScrollView = false;
+      while (cursor) {
+        if (cursor === formScrollView) {
+          insideScrollView = true;
+          break;
+        }
+        cursor = cursor.parent;
+      }
+      expect(insideScrollView).toBe(true);
+    }
+
+    const actionsSection = view.getByTestId('planner-form-actions');
+    expect(actionsSection).toBeTruthy();
+    // Verify planner-form-actions is inside formScrollView and is the final section in the form container
+    let actionsCursor = actionsSection.parent;
+    let actionsInsideScrollView = false;
+    while (actionsCursor) {
+      if (actionsCursor === formScrollView) {
+        actionsInsideScrollView = true;
         break;
       }
-      cursor = cursor.parent;
+      actionsCursor = actionsCursor.parent;
     }
-    expect(insideScrollView).toBe(false);
+    expect(actionsInsideScrollView).toBe(true);
+    const siblings = actionsSection.parent?.children ?? [];
+    expect((siblings[siblings.length - 1] as any)?.props?.testID).toBe('planner-form-actions');
 
     // Simulate keyboard open, verify sticky Save button remains accessible & submits cleanly
     const listeners: Record<string, Array<(e: any) => void>> = {};

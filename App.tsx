@@ -462,7 +462,7 @@ function Navigation() {
   if (showBrandIntro) return <BrandIntro onFinished={finishBrandIntro} />;
 
   return (
-    <View style={{ flex: 1 }}>
+    <View style={{ flex: 1, minHeight: 0 }}>
       {state.user && (authStatus === 'network_unavailable' || authStatus === 'profile_fetch_failed') ? (
         <View style={{ minHeight: 30, paddingHorizontal: 14, paddingVertical: 6, backgroundColor: colors.warningBackground }}>
           <Text style={{ color: colors.warning, fontSize: 12, textAlign: 'center' }}>
@@ -572,7 +572,7 @@ export default function App() {
   if (!fontsLoaded) return null;
 
   return (
-    <GestureHandlerRootView style={{ flex: 1 }}>
+    <GestureHandlerRootView style={{ flex: 1, minHeight: 0 }}>
       <SafeAreaProvider>
         <StoreProvider>
           <Themed />

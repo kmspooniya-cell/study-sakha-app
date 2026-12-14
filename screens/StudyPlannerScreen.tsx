@@ -31,10 +31,10 @@ import type { ScheduleData } from '../components/GeminiPlannerSchedule';
 import { FocusSessionSetupModal } from '../components/FocusSessionSetupModal';
 import type { FocusSessionSetup } from '../components/FocusSessionSetupModal';
 import type { AppNavigation, AppRoute } from '../lib/navigation';
-import { getPlannerScheduleOccurrence } from '../lib/planner';
+import { getPlannerScheduleOccurrence, scheduleItemOccursOnDate } from '../lib/planner';
 import { calculateScheduleFocusDuration } from '../lib/focusSetup';
 import { useOptionalFocusSession } from '../lib/focusSession';
-import { SSDSSurface, SSDSText, useSSDSTheme } from '../lib/ssds';
+import { SSDSScreenHeader, SSDSSurface, SSDSText, useSSDSTheme } from '../lib/ssds';
 import {
   isPlannerDate,
   migratePlannerScheduleItem,
@@ -607,20 +607,18 @@ type CategoryFormState = {
 };
 
 function createInitialCategoryFormState(category: string, isoDate: string): CategoryFormState {
-  const defaultStart = category === 'exam' ? '10:00' : category === 'activity' ? '16:00' : '09:00';
-  const defaultEnd = category === 'activity' ? '17:00' : '10:00';
+  const defaultStart = '09:00';
+  const defaultEnd = '10:00';
   const initialDuration = category === 'vacation'
     ? null
-    : category === 'exam'
-      ? 60
-      : computeMinutesBetween(defaultStart, defaultEnd) ?? 60;
+    : computeMinutesBetween(defaultStart, defaultEnd) ?? 60;
 
   return {
     recurrenceMode: 'once',
     recurrence: 'none',
     recurrenceRule: null,
     repeatDays: [parseISODate(isoDate).getDay()],
-    dateRangeMode: category === 'vacation' ? 'manual' : 'none',
+    dateRangeMode: 'none',
     whereMode: 'in_person',
     examDuration: 60,
     plannedDuration: initialDuration,
@@ -687,7 +685,7 @@ function getRecurrenceSummary(plan) {
     return 'One-time';
   }
   if (plan.recurrence === 'daily') return 'Repeats Daily';
-  if (plan.recurrence === 'weekly') {
+  if (plan.recurrence === 'weekly' || plan.recurrence === 'biweekly') {
     const days =
       plan.repeatDays && plan.repeatDays.length
         ? plan.repeatDays
@@ -696,7 +694,7 @@ function getRecurrenceSummary(plan) {
             .map((i) => WEEKDAY_SHORT[i])
             .join(', ')
         : WEEKDAY_SHORT[parseISODate(plan.date).getDay()];
-    return `Weekly (${days})`;
+    return plan.recurrence === 'biweekly' ? `Every 2 weeks (${days})` : `Weekly (${days})`;
   }
   if (plan.recurrence === 'monthly') {
     return `Monthly (Day ${parseISODate(plan.date).getDate()})`;
@@ -705,49 +703,17 @@ function getRecurrenceSummary(plan) {
     const d = parseISODate(plan.date);
     return `Yearly (${SHORT_MONTHS[d.getMonth()]} ${d.getDate()})`;
   }
+  if (plan.recurrence === 'custom' && plan.recurrenceRule) {
+    const { interval, customUnit } = plan.recurrenceRule;
+    const unit = customUnit || 'week';
+    return `Every ${interval} ${unit}${interval === 1 ? '' : 's'}`;
+  }
   return 'One-time';
 }
 
 function occursOnDate(plan, targetISO) {
   if (!plan || !plan.date || !targetISO) return false;
-  if (targetISO < plan.date) return false;
-
-  if (plan.category === 'vacation' && (!plan.recurrence || plan.recurrence === 'none')) {
-    const endISO = plan.endDate || plan.rangeUntil || plan.date;
-    return targetISO >= plan.date && targetISO <= endISO;
-  }
-
-  if (!plan.recurrence || plan.recurrence === 'none') {
-    if (plan.dateRangeMode === 'manual' && plan.rangeFrom && plan.rangeUntil) {
-      return targetISO >= plan.rangeFrom && targetISO <= plan.rangeUntil;
-    }
-    return plan.date === targetISO;
-  }
-
-  const untilBound = plan.repeatUntil || (plan.dateRangeMode === 'manual' ? plan.rangeUntil : '');
-  if (untilBound && targetISO > untilBound) return false;
-
-  const startD = parseISODate(plan.date);
-  const targetD = parseISODate(targetISO);
-
-  if (plan.recurrence === 'daily') return true;
-
-  if (plan.recurrence === 'weekly') {
-    const days = plan.repeatDays && plan.repeatDays.length ? plan.repeatDays : [startD.getDay()];
-    return days.includes(targetD.getDay());
-  }
-
-  if (plan.recurrence === 'monthly') {
-    const startDay = startD.getDate();
-    const lastDayOfTargetMonth = new Date(targetD.getFullYear(), targetD.getMonth() + 1, 0).getDate();
-    return targetD.getDate() === Math.min(startDay, lastDayOfTargetMonth);
-  }
-
-  if (plan.recurrence === 'yearly') {
-    return targetD.getMonth() === startD.getMonth() && targetD.getDate() === startD.getDate();
-  }
-
-  return false;
+  return scheduleItemOccursOnDate(planToScheduleItem(plan), targetISO);
 }
 
 /* ========================================================================= */
@@ -1026,297 +992,6 @@ function SelectPickerModal({ visible, title, options, selectedValue, onSelect, o
   );
 }
 
-function DatePickerModal({ visible, valueISO, onSelect, onClose, theme }) {
-  const initialDate = parseISODate(valueISO);
-  const [viewYear, setViewYear] = useState(initialDate.getFullYear());
-  const [viewMonth, setViewMonth] = useState(initialDate.getMonth());
-
-  useEffect(() => {
-    if (visible) {
-      const d = parseISODate(valueISO);
-      setViewYear(d.getFullYear());
-      setViewMonth(d.getMonth());
-    }
-  }, [visible, valueISO]);
-
-  const firstDay = new Date(viewYear, viewMonth, 1).getDay();
-  const daysInMonth = new Date(viewYear, viewMonth + 1, 0).getDate();
-  const cells = [];
-  for (let i = 0; i < firstDay; i++) cells.push(null);
-  for (let d = 1; d <= daysInMonth; d++) cells.push(d);
-  while (cells.length % 7 !== 0) cells.push(null);
-
-  const stepMonth = (delta) => {
-    const next = new Date(viewYear, viewMonth + delta, 1);
-    setViewYear(next.getFullYear());
-    setViewMonth(next.getMonth());
-  };
-
-  return (
-    <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
-      <Pressable style={[styles.centerModalBackdrop, { backgroundColor: theme.modalBackdrop }]} onPress={onClose}>
-        <Pressable
-          style={[
-            styles.pickerModalCard,
-            { backgroundColor: theme.bgSurface, borderColor: theme.borderDefault, padding: 16 },
-          ]}
-          onPress={(e) => e.stopPropagation()}
-        >
-          <View style={styles.datePickerNav}>
-            <TouchableOpacity
-              onPress={() => stepMonth(-1)}
-              style={[styles.smallSquareBtn, { borderColor: theme.borderStrong }]}
-            >
-              <ChevronLeftIcon color={theme.textSecondary} size={18} />
-            </TouchableOpacity>
-            <Text style={{ fontSize: 16, fontWeight: '700', color: theme.textPrimary }}>
-              {MONTH_NAMES[viewMonth]} {viewYear}
-            </Text>
-            <TouchableOpacity
-              onPress={() => stepMonth(1)}
-              style={[styles.smallSquareBtn, { borderColor: theme.borderStrong }]}
-            >
-              <ChevronRightIcon color={theme.textSecondary} size={18} />
-            </TouchableOpacity>
-          </View>
-
-          <View style={styles.weekHeaderRow}>
-            {WEEKDAY_INITIALS.map((w, idx) => (
-              <Text
-                key={idx}
-                style={{
-                  width: '14.285%',
-                  textAlign: 'center',
-                  fontSize: 11,
-                  fontWeight: '700',
-                  color: idx === 0 ? theme.textSundayHeader : theme.textFaint,
-                  marginBottom: 6,
-                }}
-              >
-                {w}
-              </Text>
-            ))}
-          </View>
-
-          <View style={{ flexDirection: 'row', flexWrap: 'wrap' }}>
-            {cells.map((day, idx) => {
-              if (!day) {
-                return <View key={`empty_${idx}`} style={{ width: '14.285%', height: 38 }} />;
-              }
-              const iso = toISODate(new Date(viewYear, viewMonth, day));
-              const isSelected = iso === valueISO;
-              return (
-                <TouchableOpacity
-                  key={iso}
-                  activeOpacity={0.7}
-                  onPress={() => {
-                    onSelect(iso);
-                    onClose();
-                  }}
-                  style={{
-                    width: '14.285%',
-                    height: 38,
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                  }}
-                >
-                  <View
-                    style={{
-                      width: 32,
-                      height: 32,
-                      borderRadius: 16,
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      backgroundColor: isSelected ? theme.blue600 : 'transparent',
-                    }}
-                  >
-                    <Text
-                      style={{
-                        fontSize: 13,
-                        fontWeight: isSelected ? '700' : '500',
-                        color: isSelected ? '#FFFFFF' : theme.textPrimary,
-                      }}
-                    >
-                      {day}
-                    </Text>
-                  </View>
-                </TouchableOpacity>
-              );
-            })}
-          </View>
-
-          <TouchableOpacity
-            onPress={onClose}
-            style={[
-              styles.modalCancelBtnFull,
-              { backgroundColor: theme.bgSubtle, marginTop: 12 },
-            ]}
-          >
-            <Text style={{ fontSize: 13, fontWeight: '600', color: theme.textBody }}>Close</Text>
-          </TouchableOpacity>
-        </Pressable>
-      </Pressable>
-    </Modal>
-  );
-}
-
-function TimePickerModal({ visible, valueTime, title, onSelect, onClose, theme }) {
-  const parseParts = (t) => {
-    const normalized = normalizePlannerTime(t);
-    const canonical = normalized.ok && normalized.value ? normalized.value : '09:00';
-    const [hStr, mStr] = canonical.split(':');
-    const parsedHour = parseInt(hStr, 10);
-    const parsedMinute = parseInt(mStr, 10);
-    const h24 = Number.isInteger(parsedHour) && parsedHour >= 0 && parsedHour <= 23 ? parsedHour : 9;
-    const min = Number.isInteger(parsedMinute) && parsedMinute >= 0 && parsedMinute <= 59 ? parsedMinute : 0;
-    const ampm = h24 >= 12 ? 'PM' : 'AM';
-    let h12 = h24 % 12;
-    if (h12 === 0) h12 = 12;
-    return { h12, min, ampm };
-  };
-
-  const initial = parseParts(valueTime);
-  const [hour12, setHour12] = useState(initial.h12);
-  const [minute, setMinute] = useState(initial.min);
-  const [ampm, setAmpm] = useState(initial.ampm);
-
-  useEffect(() => {
-    if (visible) {
-      const p = parseParts(valueTime);
-      setHour12(p.h12);
-      setMinute(p.min);
-      setAmpm(p.ampm);
-    }
-  }, [visible, valueTime]);
-
-  const hours = [12, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11];
-  const minutes = [0, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55];
-
-  const handleApply = () => {
-    let h24 = hour12 % 12;
-    if (ampm === 'PM') h24 += 12;
-    const formatted = `${String(h24).padStart(2, '0')}:${String(minute).padStart(2, '0')}`;
-    onSelect(formatted);
-    onClose();
-  };
-
-  return (
-    <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
-      <Pressable style={[styles.centerModalBackdrop, { backgroundColor: theme.modalBackdrop }]} onPress={onClose}>
-        <Pressable
-          style={[
-            styles.pickerModalCard,
-            { backgroundColor: theme.bgSurface, borderColor: theme.borderDefault, padding: 16 },
-          ]}
-          onPress={(e) => e.stopPropagation()}
-        >
-          <View style={[styles.pickerHeader, { borderBottomColor: theme.borderSubtle, paddingHorizontal: 0, paddingTop: 0 }]}>
-            <Text style={[styles.pickerTitle, { color: theme.textPrimary }]}>{title || 'Select Time'}</Text>
-            <View style={{ flexDirection: 'row', gap: 6 }}>
-              {['AM', 'PM'].map((period) => {
-                const active = ampm === period;
-                return (
-                  <TouchableOpacity
-                    key={period}
-                    onPress={() => setAmpm(period)}
-                    style={{
-                      paddingHorizontal: 12,
-                      paddingVertical: 6,
-                      borderRadius: 10,
-                      backgroundColor: active ? theme.blue600 : theme.bgSubtle,
-                    }}
-                  >
-                    <Text style={{ fontSize: 12, fontWeight: '700', color: active ? '#FFFFFF' : theme.textBody }}>
-                      {period}
-                    </Text>
-                  </TouchableOpacity>
-                );
-              })}
-            </View>
-          </View>
-
-          <Text style={[styles.formLabel, { color: theme.textMuted, marginTop: 12 }]}>HOUR</Text>
-          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
-            {hours.map((h) => {
-              const active = hour12 === h;
-              return (
-                <TouchableOpacity
-                  key={h}
-                  onPress={() => setHour12(h)}
-                  style={{
-                    width: '14.5%',
-                    paddingVertical: 8,
-                    borderRadius: 10,
-                    alignItems: 'center',
-                    backgroundColor: active ? theme.blue600 : theme.bgSubtle,
-                  }}
-                >
-                  <Text style={{ fontSize: 13, fontWeight: '700', color: active ? '#FFFFFF' : theme.textPrimary }}>
-                    {h}
-                  </Text>
-                </TouchableOpacity>
-              );
-            })}
-          </View>
-
-          <Text style={[styles.formLabel, { color: theme.textMuted, marginTop: 14 }]}>MINUTE</Text>
-          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
-            {minutes.map((m) => {
-              const active = minute === m;
-              return (
-                <TouchableOpacity
-                  key={m}
-                  onPress={() => setMinute(m)}
-                  style={{
-                    width: '14.5%',
-                    paddingVertical: 8,
-                    borderRadius: 10,
-                    alignItems: 'center',
-                    backgroundColor: active ? theme.blue600 : theme.bgSubtle,
-                  }}
-                >
-                  <Text style={{ fontSize: 13, fontWeight: '700', color: active ? '#FFFFFF' : theme.textPrimary }}>
-                    {String(m).padStart(2, '0')}
-                  </Text>
-                </TouchableOpacity>
-              );
-            })}
-          </View>
-
-          <View style={{ flexDirection: 'row', gap: 10, marginTop: 16 }}>
-            <TouchableOpacity
-              onPress={onClose}
-              style={{
-                flex: 1,
-                paddingVertical: 11,
-                borderRadius: 14,
-                alignItems: 'center',
-                backgroundColor: theme.bgSubtle,
-              }}
-            >
-              <Text style={{ fontSize: 13, fontWeight: '600', color: theme.textBody }}>Cancel</Text>
-            </TouchableOpacity>
-            <TouchableOpacity
-              onPress={handleApply}
-              style={{
-                flex: 1,
-                paddingVertical: 11,
-                borderRadius: 14,
-                alignItems: 'center',
-                backgroundColor: theme.blue600,
-              }}
-            >
-              <Text style={{ fontSize: 13, fontWeight: '700', color: '#FFFFFF' }}>
-                Set {hour12}:{String(minute).padStart(2, '0')} {ampm}
-              </Text>
-            </TouchableOpacity>
-          </View>
-        </Pressable>
-      </Pressable>
-    </Modal>
-  );
-}
-
 function CoverPhotoModal({ visible, currentName, onSelect, onClose, theme }) {
   const [customName, setCustomName] = useState(currentName || '');
   const presets = ['autumn_break_cover.jpg', 'mountain_retreat.jpg', 'beach_holiday.png', 'study_break_banner.jpg'];
@@ -1443,6 +1118,28 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
   const navigation = useNavigation<AppNavigation>();
   const { width, height } = useWindowDimensions();
   const insets = useContext(SafeAreaInsetsContext) ?? { top: 0, bottom: 0 };
+  const handleHeaderBack = useCallback(() => {
+    if (navigation.canGoBack?.()) {
+      navigation.goBack();
+      return;
+    }
+    navigation.navigate('DashboardRoot');
+  }, [navigation]);
+  const studyPlannerHeader = useMemo(
+    () => (
+      <SSDSScreenHeader
+        title="Study Planner"
+        subtitle="Plan tasks, classes, exams and activities"
+        onBackPress={handleHeaderBack}
+        safeTop
+        style={{
+          paddingTop: insets.top + 7,
+          paddingBottom: 8,
+        }}
+      />
+    ),
+    [handleHeaderBack, insets.top],
+  );
   const isSm = width >= 640;
   const isMd = width >= 768;
 
@@ -1685,6 +1382,7 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
   }, [scrollFocusedPlannerInputIntoView, sheetMounted]);
   const [sheetMode, setSheetMode] = useState('plans'); // 'plans' | 'form' | 'detail'
   const [editingPlanId, setEditingPlanId] = useState(null);
+  const [formOpenSeq, setFormOpenSeq] = useState(0);
   const [viewingPlanId, setViewingPlanId] = useState(null);
   const [viewingPlanDate, setViewingPlanDate] = useState(TODAY_ISO);
   const [focusSetupVisible, setFocusSetupVisible] = useState(false);
@@ -1798,8 +1496,6 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
   const [pendingDeleteId, setPendingDeleteId] = useState(null);
   const [helpOpen, setHelpOpen] = useState(false);
   const [selectPicker, setSelectPicker] = useState(null); // { title, options, field }
-  const [datePickerTarget, setDatePickerTarget] = useState(null); // 'date' | 'rangeFrom' | 'rangeUntil'
-  const [timePickerTarget, setTimePickerTarget] = useState(null); // { field, title }
   const [coverPhotoModalOpen, setCoverPhotoModalOpen] = useState(false);
   const [recoveryModalOpen, setRecoveryModalOpen] = useState(false);
   const [editingRecoveryEntry, setEditingRecoveryEntry] = useState<PlannerRecoveryEntry | null>(null);
@@ -1815,10 +1511,10 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
   const [recoveryBusy, setRecoveryBusy] = useState(false);
 
   useEffect(() => {
-    if (selectPicker || datePickerTarget || timePickerTarget || coverPhotoModalOpen) {
+    if (selectPicker || coverPhotoModalOpen) {
       Keyboard.dismiss();
     }
-  }, [coverPhotoModalOpen, datePickerTarget, selectPicker, timePickerTarget]);
+  }, [coverPhotoModalOpen, selectPicker]);
   // Toast state & animations
   const [toastMessage, setToastMessage] = useState('');
   const toastTimerRef = useRef(null);
@@ -2027,6 +1723,7 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
       setSelectedDate(isoDate);
       setSheetMode('form');
       setEditingPlanId(null);
+      setFormOpenSeq((s) => s + 1);
       setViewingPlanId(null);
       formCategoryRef.current = category;
       setFormCategory(category);
@@ -2064,31 +1761,68 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
     (planId, occurrenceDate = selectedDate) => {
       const plan = plans.find((p) => p.id === planId);
       if (!plan) return;
-      const defaultStart = plan.category === 'exam' ? '10:00' : plan.category === 'activity' ? '16:00' : '09:00';
-      const defaultEnd = plan.category === 'activity' ? '17:00' : '10:00';
-      const isRep = plan.recurrence && plan.recurrence !== 'none';
+      const defaultStart = '09:00';
+      const defaultEnd = '10:00';
+      const isRep = Boolean(plan.recurrence && plan.recurrence !== 'none');
       const existingDuration = typeof plan.durationMinutes === 'number' && Number.isFinite(plan.durationMinutes)
         ? plan.durationMinutes
         : computeMinutesBetween(plan.startTime || plan.time, plan.endTime);
 
+      const resolvedStartDate = plan.date || plan.rangeFrom || occurrenceDate;
+      let resolvedEndDate = plan.endDate || plan.rangeUntil || resolvedStartDate;
+      const rawStartTime = plan.startTime || plan.time || defaultStart;
+      let resolvedEndTime = plan.endTime;
+      if (!resolvedEndTime) {
+        if (plan.startTime || plan.time) {
+          const parsedStart = normalizePlannerTime(rawStartTime);
+          const startMins = parsedStart.ok && parsedStart.value
+            ? Number(parsedStart.value.split(':')[0]) * 60 + Number(parsedStart.value.split(':')[1])
+            : 9 * 60;
+          const span = existingDuration && existingDuration > 0 ? existingDuration : 60;
+          const totalEnd = startMins + span;
+          if (totalEnd >= 1440 && resolvedEndDate === resolvedStartDate) {
+            resolvedEndDate = addDaysISO(resolvedStartDate, Math.floor(totalEnd / 1440));
+          }
+          const wrapped = totalEnd % 1440;
+          resolvedEndTime = `${String(Math.floor(wrapped / 60)).padStart(2, '0')}:${String(wrapped % 60).padStart(2, '0')}`;
+        } else {
+          resolvedEndTime = defaultEnd;
+        }
+      }
+      const loadedRepeatDays = plan.repeatDays && plan.repeatDays.length
+        ? [...plan.repeatDays]
+        : [parseISODate(resolvedStartDate).getDay()];
+      const loadedRecurrenceRule: PlannerRecurrenceRule | null = plan.recurrenceRule
+        ? plan.recurrenceRule
+        : isRep
+          ? {
+              frequency: plan.recurrence as PlannerRecurrenceRule['frequency'],
+              interval: plan.recurrence === 'biweekly' ? 2 : 1,
+              weekdays: loadedRepeatDays,
+              endType: plan.repeatUntil ? 'date' : 'never',
+              ...(plan.repeatUntil ? { endDate: plan.repeatUntil } : {}),
+            }
+          : null;
+
       setEditingPlanId(plan.id);
+      setFormOpenSeq((s) => s + 1);
       setViewingPlanId(null);
       setSheetMode('form');
       formCategoryRef.current = plan.category;
       setFormCategory(plan.category);
-      const nextStates = createAllCategoryFormStates(plan.date || occurrenceDate);
+      const nextStates = createAllCategoryFormStates(resolvedStartDate);
       nextStates[plan.category] = {
         recurrenceMode: isRep ? 'repeating' : 'once',
         recurrence: isRep ? plan.recurrence : 'none',
-        recurrenceRule: plan.recurrenceRule ?? null,
-        repeatDays: plan.repeatDays && plan.repeatDays.length ? [...plan.repeatDays] : [parseISODate(plan.date).getDay()],
-        dateRangeMode: plan.dateRangeMode || (plan.category === 'vacation' ? 'manual' : 'none'),
+        recurrenceRule: loadedRecurrenceRule,
+        repeatDays: loadedRepeatDays,
+        dateRangeMode: plan.dateRangeMode || 'none',
         whereMode: plan.whereMode || 'in_person',
-        examDuration: plan.durationMinutes || 60,
+        examDuration: plan.durationMinutes || existingDuration || 60,
         plannedDuration: plan.category === 'vacation' ? null : (existingDuration ?? null),
         durationText: plan.category === 'vacation' || existingDuration == null ? '' : String(existingDuration),
         durationTouched: true,
-        vacationPreset: plan.vacationPreset || (plan.endDate && plan.endDate !== plan.date ? 'custom' : '1d'),
+        vacationPreset: plan.vacationPreset || (resolvedEndDate !== resolvedStartDate ? 'custom' : '1d'),
         coverPhotoName: plan.coverPhotoName || '',
         showActivityTimeEditor: false,
         draft: {
@@ -2102,14 +1836,14 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
           onlineLink: plan.onlineLink || '',
           examType: plan.examType || 'Exam',
           activityType: plan.activityType || 'Sports & Fitness',
-          date: plan.date || selectedDate,
-          endDate: plan.endDate || plan.date || selectedDate,
-          startTime: plan.startTime || plan.time || defaultStart,
-          endTime: plan.endTime || defaultEnd,
+          date: resolvedStartDate,
+          endDate: resolvedEndDate,
+          startTime: rawStartTime,
+          endTime: resolvedEndTime,
           allDay: plan.allDay ?? false,
           termName: plan.termName || TERM_OPTIONS[0],
-          rangeFrom: plan.rangeFrom || plan.date || selectedDate,
-          rangeUntil: plan.rangeUntil || plan.endDate || plan.repeatUntil || plan.date || selectedDate,
+          rangeFrom: plan.rangeFrom || resolvedStartDate,
+          rangeUntil: plan.rangeUntil || resolvedEndDate || plan.repeatUntil || resolvedStartDate,
           notes: plan.notes || '',
         },
       };
@@ -2119,7 +1853,7 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
         openBottomSheet();
       }
     },
-    [openBottomSheet, plans, selectedDate, sheetOpen, state, TODAY_ISO, showToast]
+    [openBottomSheet, plans, selectedDate, sheetOpen]
   );
 
   const openPlanDetail = useCallback(
@@ -2166,6 +1900,11 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
       setFormError('Please select a valid date.');
       return;
     }
+    const effectiveEndDate = v.endDate && isPlannerDate(v.endDate) ? v.endDate : v.date;
+    if (effectiveEndDate < v.date) {
+      setFormError('End date cannot be earlier than start date.');
+      return;
+    }
 
     const normalizedStart = v.allDay
       ? { ok: true as const, value: undefined }
@@ -2174,7 +1913,7 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
       setFormError('Please select a valid start time.');
       return;
     }
-    const normalizedEnd = v.allDay || formCategory === 'exam'
+    const normalizedEnd = v.allDay
       ? { ok: true as const, value: undefined }
       : normalizePlannerTime(v.endTime);
     if (!normalizedEnd.ok) {
@@ -2182,25 +1921,20 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
       return;
     }
     if (
-      formCategory === 'activity' &&
+      !v.allDay &&
       normalizedStart.value &&
       normalizedEnd.value &&
-      `${v.endDate || v.date}T${normalizedEnd.value}` < `${v.date}T${normalizedStart.value}`
+      `${effectiveEndDate}T${normalizedEnd.value}` <= `${v.date}T${normalizedStart.value}`
     ) {
-      setFormError('Activity end date and time must be after its start.');
+      setFormError('End date and time must be after start date and time.');
       return;
     }
 
-    const isManualRange = ['task', 'class', 'vacation'].includes(formCategory) && formDateRangeMode === 'manual';
-    const effectiveFrom = isManualRange ? v.rangeFrom || v.date : v.date;
-    const effectiveUntil = isManualRange ? v.rangeUntil || effectiveFrom : '';
+    const isManualRange = formDateRangeMode === 'manual';
+    const effectiveFrom = isManualRange ? v.date : v.date;
+    const effectiveUntil = isManualRange ? effectiveEndDate : '';
 
-    if (isManualRange && (!isPlannerDate(effectiveFrom) || !isPlannerDate(effectiveUntil) || effectiveUntil < effectiveFrom)) {
-      setFormError('"Until" date cannot be earlier than the "From" date.');
-      return;
-    }
-
-    const supportsRepeat = (state.plannerSettings?.recurringTasksEnabled ?? true) && ['task', 'class', 'vacation'].includes(formCategory);
+    const supportsRepeat = state.plannerSettings?.recurringTasksEnabled ?? true;
     const finalRecurrence = supportsRepeat && formRecurrenceMode === 'repeating' ? formRecurrence : 'none';
     let finalRepeatDays = [];
     if (finalRecurrence === 'weekly' || finalRecurrence === 'biweekly' || finalRecurrence === 'custom') {
@@ -2220,32 +1954,39 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
       }
     }
 
-    const usesRangeDuration = ['task', 'class', 'activity'].includes(formCategory);
     const parsedDurationInput = formDurationText.trim()
       ? Number(formDurationText.trim())
       : null;
     if (
-      formCategory !== 'exam' &&
+      !v.allDay &&
       formCategory !== 'vacation' &&
       parsedDurationInput !== null &&
-      (!Number.isFinite(parsedDurationInput) || parsedDurationInput < 0 || parsedDurationInput > 600)
+      (!Number.isFinite(parsedDurationInput) || parsedDurationInput < 0)
     ) {
-      setFormError('Please enter a planned duration between 0 and 600 minutes.');
+      setFormError('Please enter a valid planned duration.');
       return;
     }
 
-    const computedFromRange = computeMinutesBetween(normalizedStart.value, normalizedEnd.value);
-    const resolvedDurationMinutes = formCategory === 'exam'
-      ? formExamDuration
-      : formCategory === 'vacation'
-        ? null
-        : usesRangeDuration && !formDurationTouched
-          ? computedFromRange
-          : parsedDurationInput !== null
-            ? Math.round(parsedDurationInput)
-            : formPlannedDuration !== null
-              ? Math.round(formPlannedDuration)
-              : computedFromRange;
+    const computedFromRange = (() => {
+      if (v.allDay || !normalizedStart.value || !normalizedEnd.value) return null;
+      const startDt = parseISODate(v.date);
+      const endDt = parseISODate(effectiveEndDate);
+      const [sh, sm] = normalizedStart.value.split(':').map(Number);
+      const [eh, em] = normalizedEnd.value.split(':').map(Number);
+      const diff = Math.round(
+        (endDt.getTime() + (eh * 60 + em) * 60000 - (startDt.getTime() + (sh * 60 + sm) * 60000)) / 60000
+      );
+      return diff > 0 ? diff : null;
+    })();
+    const resolvedDurationMinutes = formCategory === 'vacation' || v.allDay
+      ? null
+      : !formDurationTouched
+        ? computedFromRange
+        : parsedDurationInput !== null
+          ? Math.round(parsedDurationInput)
+          : formPlannedDuration !== null
+            ? Math.round(formPlannedDuration)
+            : computedFromRange;
     const plannedDurationLabel = resolvedDurationMinutes !== null && resolvedDurationMinutes >= 0
       ? `${resolvedDurationMinutes} min`
       : undefined;
@@ -2268,25 +2009,21 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
       duration: formCategory === 'vacation' ? undefined : plannedDurationLabel,
       vacationPreset: formCategory === 'vacation' ? formVacationPreset : undefined,
       coverPhotoName: formCategory === 'vacation' && formCoverPhotoName ? formCoverPhotoName : undefined,
-      allDay: formCategory !== 'exam' ? v.allDay : false,
+      allDay: v.allDay,
       dateRangeMode: supportsRepeat ? formDateRangeMode : 'none',
       termName: supportsRepeat && formDateRangeMode === 'term' ? v.termName : undefined,
       rangeFrom: isManualRange ? effectiveFrom : undefined,
       rangeUntil: isManualRange ? effectiveUntil : undefined,
-      endDate: formCategory === 'vacation' && isManualRange
-        ? effectiveUntil
-        : v.endDate && v.endDate !== v.date
-          ? v.endDate
-          : undefined,
+      endDate: effectiveEndDate !== v.date ? effectiveEndDate : undefined,
       activityType: formCategory === 'activity' ? v.activityType : undefined,
-      date: formCategory === 'vacation' && isManualRange ? effectiveFrom : v.date,
+      date: v.date,
       time: undefined,
       startTime: normalizedStart.value,
-      endTime: formCategory === 'exam' ? undefined : normalizedEnd.value,
+      endTime: normalizedEnd.value,
       recurrence: finalRecurrence,
-      recurrenceRule: formRecurrenceRule,
+      recurrenceRule: finalRecurrence === 'none' ? null : formRecurrenceRule,
       repeatDays: finalRepeatDays,
-      repeatUntil: formRecurrenceRule?.endType === 'date'
+      repeatUntil: finalRecurrence !== 'none' && formRecurrenceRule?.endType === 'date'
         ? formRecurrenceRule.endDate
         : finalRecurrence !== 'none' && isManualRange
           ? effectiveUntil
@@ -2691,15 +2428,7 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
     );
   };
 
-  const renderStandardWhenSection = (includeVacationPresets = false) => {
-    const isRepeating = formRecurrenceMode === 'repeating';
-    const presets = [
-      { id: '1d', label: '1 day' },
-      { id: '1w', label: '1 week' },
-      { id: '2w', label: '2 weeks' },
-      { id: 'custom', label: 'Custom' },
-    ];
-
+  const renderStandardWhenSection = () => {
     const scheduleCardSurfaceStyle = {
       backgroundColor: isDark ? theme.bgSurface : '#FFFFFF',
       borderColor: isDark ? theme.borderDefault : '#E2E8F0',
@@ -2707,50 +2436,11 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
 
     return (
       <View style={[styles.formCard, scheduleCardSurfaceStyle]}>
-        {includeVacationPresets && (
-          <View>
-            <Text style={[styles.formLabel, { color: theme.textMuted }]}>DATES</Text>
-            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-              {presets.map((p) => {
-                const active = formVacationPreset === p.id;
-                return (
-                  <TouchableOpacity
-                    key={p.id}
-                    activeOpacity={0.8}
-                    onPress={() => {
-                      setFormVacationPreset(p.id);
-                      setFormDateRangeMode('manual');
-                      setFormDraft((prev) => {
-                        const baseDate = prev.rangeFrom || prev.date || selectedDate;
-                        let until = prev.rangeUntil;
-                        if (p.id === '1d') until = baseDate;
-                        else if (p.id === '1w') until = addDaysISO(baseDate, 6);
-                        else if (p.id === '2w') until = addDaysISO(baseDate, 13);
-                        return { ...prev, rangeFrom: baseDate, rangeUntil: until };
-                      });
-                    }}
-                    style={{
-                      paddingHorizontal: 16,
-                      paddingVertical: 8,
-                      borderRadius: 999,
-                      backgroundColor: active ? theme.blue600 : theme.bgSubtle,
-                    }}
-                  >
-                    <Text style={{ fontSize: 12, fontWeight: '700', color: active ? '#FFFFFF' : theme.textSecondary }}>
-                      {p.label}
-                    </Text>
-                  </TouchableOpacity>
-                );
-              })}
-            </View>
-          </View>
-        )}
-
         <GeminiPlannerSchedule
           initialDate={parseISODate(formDraft.date)}
           initialValues={scheduleInitialValues}
           availableContentWidth={Math.max(0, Math.min(width, 672) - (isSm ? 48 : 40))}
-          syncKey={`${formCategory}:${editingPlanId ?? 'new'}`}
+          syncKey={`${formCategory}:${editingPlanId ?? 'new'}:${formOpenSeq}`}
           onChange={(data: ScheduleData) => {
             const startTime = `${String(Math.floor(data.startMin / 60)).padStart(2, '0')}:${String(data.startMin % 60).padStart(2, '0')}`;
             const endTime = `${String(Math.floor(data.endMin / 60)).padStart(2, '0')}:${String(data.endMin % 60).padStart(2, '0')}`;
@@ -2786,6 +2476,8 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
               ...prev,
               date: data.startDateKey,
               endDate: data.endDateKey,
+              rangeFrom: data.startDateKey,
+              rangeUntil: data.endDateKey,
               startTime,
               endTime,
               allDay: data.allDay,
@@ -2794,15 +2486,19 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
             setFormRecurrence(recurrence);
             setFormRecurrenceRule(recurrence === 'none' ? null : rule);
             if (rule.weekdays.length) setFormRepeatDays(rule.weekdays);
-            if (!data.allDay) {
+            if (data.allDay) {
+              setFormDurationTouched(true);
+              setFormDurationText('');
+              setFormPlannedDuration(null);
+              setFormExamDuration(0);
+            } else {
               setFormDurationTouched(true);
               setFormDurationText(String(data.durationMin));
               setFormPlannedDuration(data.durationMin);
+              setFormExamDuration(data.durationMin);
             }
           }}
         />
-
-
       </View>
     );
   };
@@ -3073,6 +2769,7 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
           >
             <ScrollView
               ref={plannerFormScrollRef}
+              testID="planner-form-scroll-view"
               style={[styles.formScrollView, WEB_FORM_SCROLL_STYLE]}
               keyboardShouldPersistTaps="handled"
               onFocus={handlePlannerInputFocus}
@@ -3084,7 +2781,7 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
               contentContainerStyle={{
                 paddingHorizontal: isSm ? 24 : 20,
                 paddingTop: 16,
-                paddingBottom: plannerKeyboardVisible ? 36 : 24,
+                paddingBottom: plannerKeyboardVisible ? 28 : Math.max(24, insets.bottom + 16),
                 gap: 16,
               }}
             >
@@ -3158,7 +2855,7 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
                   </TouchableOpacity>
                 </View>
 
-                {renderStandardWhenSection(false)}
+                {renderStandardWhenSection()}
 
                 <View>
                   <Text style={[styles.formLabel, { color: theme.textMuted }]}>DETAILS</Text>
@@ -3222,7 +2919,7 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
                   </View>
                 </View>
 
-                {renderStandardWhenSection(false)}
+                {renderStandardWhenSection()}
 
                 {renderWhereSection('class')}
 
@@ -3297,32 +2994,7 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
                   </View>
                 </View>
 
-                <View style={[styles.formCard, { backgroundColor: isDark ? theme.bgSurface : '#FFFFFF', borderColor: isDark ? theme.borderDefault : '#E2E8F0' }]}>
-                  <Text style={[styles.formLabel, { color: theme.textMuted }]}>WHEN</Text>
-
-                  <GeminiPlannerSchedule
-                    initialDate={parseISODate(formDraft.date)}
-                    availableContentWidth={Math.max(0, Math.min(width, 672) - (isSm ? 48 : 40))}
-                    initialValues={{
-                      ...scheduleInitialValues,
-                      repeat: 'Not set',
-                      repeatEndType: 'never',
-                    }}
-                    syncKey={`exam:${editingPlanId ?? 'new'}`}
-                    onChange={(data: ScheduleData) => {
-                      const startTime = `${String(Math.floor(data.startMin / 60)).padStart(2, '0')}:${String(data.startMin % 60).padStart(2, '0')}`;
-                      setFormDraft((prev) => ({
-                        ...prev,
-                        date: data.startDateKey,
-                        endDate: data.endDateKey,
-                        startTime,
-                        endTime: `${String(Math.floor(data.endMin / 60)).padStart(2, '0')}:${String(data.endMin % 60).padStart(2, '0')}`,
-                        allDay: data.allDay,
-                      }));
-                      setFormExamDuration(data.durationMin);
-                    }}
-                  />
-                </View>
+                {renderStandardWhenSection()}
 
                 {renderWhereSection('exam')}
 
@@ -3356,7 +3028,7 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
                   />
                 </View>
 
-                {renderStandardWhenSection(true)}
+                {renderStandardWhenSection()}
 
                 <View>
                   <Text style={[styles.formLabel, { color: theme.textMuted }]}>NOTES</Text>
@@ -3450,26 +3122,7 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
                   </TouchableOpacity>
                 </View>
 
-                <View style={[styles.formCard, { backgroundColor: isDark ? theme.bgSurface : '#FFFFFF', borderColor: isDark ? theme.borderDefault : '#E2E8F0' }]}>
-                  <Text style={[styles.formLabel, { color: theme.textMuted }]}>DATE &amp; TIME</Text>
-                  <GeminiPlannerSchedule
-                    pickerOnly
-                    initialDate={parseISODate(formDraft.date)}
-                    initialValues={{ ...scheduleInitialValues, repeat: 'Not set', repeatEndType: 'never' }}
-                    availableContentWidth={Math.max(0, Math.min(width, 672) - (isSm ? 48 : 40))}
-                    syncKey={`activity:${editingPlanId ?? 'new'}`}
-                    onChange={(data: ScheduleData) => {
-                      setFormDraft((prev) => ({
-                        ...prev,
-                        date: data.startDateKey,
-                        endDate: data.endDateKey,
-                        startTime: `${String(Math.floor(data.startMin / 60)).padStart(2, '0')}:${String(data.startMin % 60).padStart(2, '0')}`,
-                        endTime: `${String(Math.floor(data.endMin / 60)).padStart(2, '0')}:${String(data.endMin % 60).padStart(2, '0')}`,
-                      }));
-                      setFormPlannedDuration(data.durationMin);
-                    }}
-                  />
-                </View>
+                {renderStandardWhenSection()}
 
                 <View>
                   <Text style={[styles.formLabel, { color: theme.textMuted }]}>NOTES</Text>
@@ -3486,44 +3139,41 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
                 </View>
               </>
             )}
-            </ScrollView>
-          </View>
-
-          {/* Sticky Footer Action Bar */}
-          <View
-            style={[
-              styles.sheetFooter,
-              {
-                borderTopColor: theme.borderSubtle,
-                backgroundColor: theme.bgSurface,
-                flexShrink: 0,
+            {/* Final Action Section */}
+            <View
+              testID="planner-form-actions"
+              style={{
                 flexDirection: 'row',
                 gap: 10,
-                paddingBottom: Math.max(14, plannerKeyboardVisible ? 12 : insets.bottom),
-              },
-            ]}
-          >
-            <TouchableOpacity
-              activeOpacity={0.9}
-              onPress={handleFormSubmit}
-              style={[styles.primarySaveBtn, { backgroundColor: theme.blue600, flex: 1, minWidth: 0, width: undefined, flexBasis: 0, ...(formCategory === 'activity' ? {} : { paddingVertical: 14 }) }]}
+                paddingTop: 14,
+                marginTop: 4,
+                borderTopWidth: 1,
+                borderTopColor: theme.borderSubtle,
+              }}
             >
-              <Text style={{ fontSize: 14, fontWeight: '700', color: '#FFFFFF' }}>{saveButtonLabel}</Text>
-            </TouchableOpacity>
-            <TouchableOpacity
-              activeOpacity={0.8}
-              onPress={closeBottomSheet}
-              style={[
-                styles.cancelOutlineBtn,
-                { flex: 1, minWidth: 0, width: undefined, flexBasis: 0, ...(formCategory === 'activity' ? {} : { paddingVertical: 14 }) },
-                {
-                  borderColor: theme.blue500,
-                  backgroundColor: theme.bgSurface,
-                },
-              ]}
-            >
-              <Text style={{ fontSize: 14, fontWeight: '700', color: theme.blueSoftText }}>Cancel</Text>
-            </TouchableOpacity>
+              <TouchableOpacity
+                activeOpacity={0.9}
+                onPress={handleFormSubmit}
+                style={[styles.primarySaveBtn, { backgroundColor: theme.blue600, flex: 1, minWidth: 0, width: undefined, flexBasis: 0, paddingVertical: 14 }]}
+              >
+                <Text style={{ fontSize: 14, fontWeight: '700', color: '#FFFFFF' }}>{saveButtonLabel}</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                activeOpacity={0.8}
+                onPress={closeBottomSheet}
+                style={[
+                  styles.cancelOutlineBtn,
+                  { flex: 1, minWidth: 0, width: undefined, flexBasis: 0, paddingVertical: 14 },
+                  {
+                    borderColor: theme.blue500,
+                    backgroundColor: theme.bgSurface,
+                  },
+                ]}
+              >
+                <Text style={{ fontSize: 14, fontWeight: '700', color: theme.blueSoftText }}>Cancel</Text>
+              </TouchableOpacity>
+            </View>
+            </ScrollView>
           </View>
         </>
       );
@@ -3759,7 +3409,7 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
   /* MAIN RENDER                                                             */
   /* ----------------------------------------------------------------------- */
   return (
-    <Shell active="StudyPlanner" title="" scroll={false} contentPadding={0}>
+    <Shell active="StudyPlanner" title="" scroll={false} contentPadding={0} customHeader={studyPlannerHeader}>
       <View style={[styles.root, { backgroundColor: theme.bgBody }]}>
       {plannerRecoveredCount > 0 && plannerRecoveryCount === 0 && (
         <SSDSSurface
@@ -3854,6 +3504,7 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
         contentContainerStyle={[
           styles.mainScrollContent,
           {
+            paddingTop: isSm ? 16 : 12,
             paddingHorizontal: isSm ? 24 : 12,
             paddingBottom: isMd ? 40 : 28,
           },
@@ -3861,38 +3512,23 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
         keyboardShouldPersistTaps="handled"
       >
         <View style={{ width: '100%', maxWidth: 1152, alignSelf: 'center' }}>
-          {/* Planner Title Banner & Expanded View Switcher */}
+          {/* Centered Calendar / List View Selector */}
           <View
+            testID="planner-view-switcher-container"
             style={{
-              marginBottom: isSm ? 20 : 16,
-              flexDirection: isSm ? 'row' : 'column',
-              alignItems: isSm ? 'flex-end' : 'stretch',
-              justifyContent: 'space-between',
-              gap: 12,
+              marginBottom: isSm ? 16 : 12,
+              alignItems: 'center',
+              justifyContent: 'center',
             }}
           >
-            <View>
-              <Text
-                style={{
-                  fontSize: isSm ? 30 : 24,
-                  fontWeight: '800',
-                  letterSpacing: -0.6,
-                  color: theme.textPrimary,
-                }}
-              >
-                Study Planner
-              </Text>
-              <Text style={{ fontSize: 14, color: theme.textMuted, marginTop: 2 }}>
-                Plan tasks, classes, exams and activities
-              </Text>
-            </View>
-
-            {/* Expanded Calendar / List Switcher */}
             <View
+              testID="planner-view-switcher"
               style={[
                 styles.viewSwitcherTrack,
                 {
-                  width: isSm ? (isMd ? 340 : 300) : '100%',
+                  width: '100%',
+                  maxWidth: isMd ? 340 : 300,
+                  alignSelf: 'center',
                   backgroundColor: theme.bgSwitcher,
                   borderColor: theme.bgSwitcherBorder,
                 },
@@ -3900,6 +3536,8 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
             >
               <TouchableOpacity
                 activeOpacity={0.85}
+                accessibilityRole="button"
+                accessibilityState={{ selected: viewMode === 'calendar' }}
                 onPress={() => setViewMode('calendar')}
                 style={[
                   styles.viewSwitchBtn,
@@ -3927,6 +3565,8 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
 
               <TouchableOpacity
                 activeOpacity={0.85}
+                accessibilityRole="button"
+                accessibilityState={{ selected: viewMode === 'list' }}
                 onPress={() => setViewMode('list')}
                 style={[
                   styles.viewSwitchBtn,
@@ -4810,52 +4450,6 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
         theme={theme}
       />
 
-      <DatePickerModal
-        visible={Boolean(datePickerTarget)}
-        valueISO={
-          datePickerTarget === 'rangeFrom'
-            ? formDraft.rangeFrom || formDraft.date
-            : datePickerTarget === 'rangeUntil'
-            ? formDraft.rangeUntil || formDraft.date
-            : formDraft.date
-        }
-        onSelect={(iso) => {
-          if (datePickerTarget === 'date') {
-            setSelectedDate(iso);
-            setFormDraft((prev) => ({ ...prev, date: iso }));
-          } else if (datePickerTarget === 'rangeFrom') {
-            setFormDraft((prev) => ({ ...prev, rangeFrom: iso }));
-            if (formCategory === 'vacation') setFormVacationPreset('custom');
-          } else if (datePickerTarget === 'rangeUntil') {
-            setFormDraft((prev) => ({ ...prev, rangeUntil: iso }));
-            if (formCategory === 'vacation') setFormVacationPreset('custom');
-          }
-        }}
-        onClose={() => setDatePickerTarget(null)}
-        theme={theme}
-      />
-
-      <TimePickerModal
-        visible={Boolean(timePickerTarget)}
-        title={timePickerTarget ? timePickerTarget.title : 'Select Time'}
-        valueTime={timePickerTarget ? formDraft[timePickerTarget.field] : '09:00'}
-        onSelect={(t) => {
-          if (timePickerTarget) {
-            const nextDraft = { ...formDraft, [timePickerTarget.field]: t };
-            setFormDraft(nextDraft);
-            if ((formCategory === 'task' || formCategory === 'class' || !formDurationTouched) && formCategory !== 'exam' && formCategory !== 'vacation') {
-              const span = computeMinutesBetween(nextDraft.startTime, nextDraft.endTime);
-              if (span !== null) {
-                setFormPlannedDuration(span);
-                setFormDurationText(String(span));
-              }
-            }
-          }
-        }}
-        onClose={() => setTimePickerTarget(null)}
-        theme={theme}
-      />
-
       <CoverPhotoModal
         visible={coverPhotoModalOpen}
         currentName={formCoverPhotoName}
@@ -5340,6 +4934,7 @@ const styles = StyleSheet.create({
   viewSwitcherTrack: {
     flexDirection: 'row',
     alignItems: 'center',
+    gap: 4,
     padding: 6,
     borderRadius: 16,
     borderWidth: 1,
@@ -5350,7 +4945,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: 8,
-    paddingHorizontal: 20,
+    paddingHorizontal: 16,
     paddingVertical: 10,
     borderRadius: 12,
   },

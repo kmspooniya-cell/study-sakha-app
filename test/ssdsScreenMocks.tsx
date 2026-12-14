@@ -107,6 +107,34 @@ export const SSDSEmptyState = passthrough;
 export const SSDSRow = passthrough;
 export const SSDSStack = passthrough;
 export const SSDSSectionHeader = passthrough;
+export const SSDSScreenHeader = ({
+  title,
+  subtitle,
+  onBackPress,
+  onBack,
+  rightActions,
+  safeTop: _safeTop,
+  ...props
+}: React.ComponentProps<typeof View> & {
+  title: string;
+  subtitle?: string;
+  onBackPress?: () => void;
+  onBack?: () => void;
+  rightActions?: React.ReactNode;
+  safeTop?: boolean;
+}) => {
+  const handleBack = onBackPress ?? onBack;
+  return (
+    <View {...props}>
+      {handleBack ? (
+        <Pressable onPress={handleBack} accessibilityRole="button" accessibilityLabel="Go back" />
+      ) : null}
+      <Text accessibilityRole="header">{title}</Text>
+      {subtitle ? <Text>{subtitle}</Text> : null}
+      {rightActions}
+    </View>
+  );
+};
 export const SSDSSearchInput = passthrough;
 export const SSDSTextInput = ({
   label: _label,

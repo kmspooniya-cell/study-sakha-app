@@ -420,6 +420,7 @@ maxWidth = 1180,
 headerRight,
 contentPadding = 20,
 appHeaderActions,
+customHeader,
 fitContentToBottomNav = false,
 hideChrome = false,
 onAndroidBack,
@@ -433,6 +434,7 @@ maxWidth?: number;
 headerRight?: React.ReactNode;
 contentPadding?: number;
 appHeaderActions?: React.ReactNode;
+customHeader?: React.ReactNode;
 fitContentToBottomNav?: boolean;
 hideChrome?: boolean;
 onAndroidBack?: () => boolean;
@@ -670,7 +672,7 @@ showsVerticalScrollIndicator={false}
 
 if (fullScreenMode) {
 return (
-<View style={{ flex: 1, backgroundColor: colors.bg }}>
+<View style={{ flex: 1, minHeight: 0, overflow: 'hidden', backgroundColor: colors.bg }}>
 {children}
 </View>
 );
@@ -679,7 +681,7 @@ return (
 if (isMobile) {
 return (
 <View style={{ flex: 1, backgroundColor: colors.bg }}>
-<AppHeader appHeaderActions={appHeaderActions} />
+{customHeader ?? <AppHeader appHeaderActions={appHeaderActions} />}
 <View style={{ flex: 1, minHeight: 0 }}>
 {scroll ? (
 <ScrollView contentContainerStyle={{ padding: layoutDensity === 'compact' ? 12 : 16, paddingBottom: layoutDensity === 'compact' ? 20 : 24 }} showsVerticalScrollIndicator={false}>
@@ -728,7 +730,7 @@ return (
 <View style={{ flex: 1, flexDirection: 'row', backgroundColor: colors.bg }}>
 {Sidebar}
 <View style={{ flex: 1 }}>
-<AppHeader appHeaderActions={appHeaderActions} />
+{customHeader ?? <AppHeader appHeaderActions={appHeaderActions} />}
 {TopBar}
 {body}
 </View>

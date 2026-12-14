@@ -20,13 +20,14 @@ import { useTheme } from '../../lib/theme';
 
 export interface StudyAttachmentSheetProps {
   visible: boolean;
+  chatType?: 'group' | 'direct';
   onClose: () => void;
   onPressAttachPdf: () => void;
-  onPressCreateQuiz: () => void;
+  onPressCreateQuiz?: () => void;
   onPressAskDoubt: () => void;
   onPressCamera: () => void;
-  onPressStudyInvite: () => void;
-  onPressGoalUpdate: () => void;
+  onPressStudyInvite?: () => void;
+  onPressGoalUpdate?: () => void;
 }
 
 interface AttachmentTileDef {
@@ -105,6 +106,7 @@ const ATTACHMENT_TILES: AttachmentTileDef[] = [
 
 export const StudyAttachmentSheet = React.memo(function StudyAttachmentSheet({
   visible,
+  chatType = 'group',
   onClose,
   onPressAttachPdf,
   onPressCreateQuiz,
@@ -119,6 +121,15 @@ export const StudyAttachmentSheet = React.memo(function StudyAttachmentSheet({
 
   if (!visible) return null;
 
+  const visibleTiles = ATTACHMENT_TILES.filter((tile) => {
+    if (chatType === 'direct') {
+      if (tile.id === 'quiz' && !onPressCreateQuiz) return false;
+      if (tile.id === 'invite' && !onPressStudyInvite) return false;
+      if (tile.id === 'goal' && !onPressGoalUpdate) return false;
+    }
+    return true;
+  });
+
   const handleTilePress = (tileId: string) => {
     onClose();
     switch (tileId) {
@@ -126,7 +137,7 @@ export const StudyAttachmentSheet = React.memo(function StudyAttachmentSheet({
         onPressAttachPdf();
         break;
       case 'quiz':
-        onPressCreateQuiz();
+        onPressCreateQuiz?.();
         break;
       case 'doubt':
         onPressAskDoubt();
@@ -135,10 +146,10 @@ export const StudyAttachmentSheet = React.memo(function StudyAttachmentSheet({
         onPressCamera();
         break;
       case 'invite':
-        onPressStudyInvite();
+        onPressStudyInvite?.();
         break;
       case 'goal':
-        onPressGoalUpdate();
+        onPressGoalUpdate?.();
         break;
     }
   };
@@ -153,7 +164,7 @@ export const StudyAttachmentSheet = React.memo(function StudyAttachmentSheet({
     >
       <View style={styles.root}>
         <Pressable
-          style={[styles.backdrop, { backgroundColor: colors.overlay }]}
+          style={[styles.backdrop, { backgroundColor: colors.overlay ?? 'rgba(15, 23, 42, 0.45)' }]}
           onPress={onClose}
           accessibilityRole="button"
           accessibilityLabel="Close study attachment menu"
@@ -185,11 +196,11 @@ export const StudyAttachmentSheet = React.memo(function StudyAttachmentSheet({
               { fontSize: f(14), color: colors.textPrimary },
             ]}
           >
-            Share to Study Circle
+            {chatType === 'direct' ? 'Share with Study Friend' : 'Share to Study Circle'}
           </Text>
 
           <View style={styles.grid}>
-            {ATTACHMENT_TILES.map((tile) => {
+            {visibleTiles.map((tile) => {
               const Icon = tile.icon;
               return (
                 <Pressable

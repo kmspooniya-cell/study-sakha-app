@@ -1,10 +1,10 @@
 import React from 'react';
-import { Text, View } from 'react-native';
+import { Platform, Text, View } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Lock } from 'lucide-react-native';
 import { useTheme } from '../../lib/theme';
-import { ChatInputDock, type ReplyPreviewData } from './ChatInputDock';
+import { ChatComposer, type ReplyPreviewData } from './ChatComposer';
 import type { ChatAttachment, ChatMessageItem } from './types';
 
 export interface GroupChatComposerProps {
@@ -61,9 +61,14 @@ export const GroupChatComposer = React.memo(function GroupChatComposer({
       <View
         testID="chat-readonly-banner"
         style={{
+          width: '100%',
+          flexShrink: 0,
           paddingHorizontal: 16,
           paddingTop: 12,
-          paddingBottom: Math.max(insets.bottom, 12),
+          paddingBottom:
+            Platform.OS === 'web'
+              ? ('max(12px, env(safe-area-inset-bottom))' as unknown as number)
+              : Math.max(insets.bottom, 12),
           borderTopWidth: 1,
           borderTopColor: isDark ? '#334155' : '#E2E8F0',
           flexDirection: 'row',
@@ -108,7 +113,8 @@ export const GroupChatComposer = React.memo(function GroupChatComposer({
     : null;
 
   return (
-    <ChatInputDock
+    <ChatComposer
+      chatType="group"
       channelName={channelName}
       value={value}
       onChangeText={onChangeText}

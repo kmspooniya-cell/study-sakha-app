@@ -2,6 +2,44 @@ import React from 'react';
 import { fireEvent, render, waitFor } from '@testing-library/react-native';
 import { describe, expect, it, jest } from '@jest/globals';
 
+jest.mock('@react-native-async-storage/async-storage', () =>
+  require('@react-native-async-storage/async-storage/jest/async-storage-mock')
+);
+
+jest.mock('expo-linear-gradient', () => {
+  const ReactLocal = require('react');
+  const { View } = require('react-native');
+  return {
+    LinearGradient: ({ children, ...props }: { children?: React.ReactNode }) =>
+      ReactLocal.createElement(View, props, children),
+  };
+});
+
+jest.mock('react-native-svg', () => {
+  const ReactLocal = require('react');
+  const { View } = require('react-native');
+  const MockSvg = ({ children, ...props }: { children?: React.ReactNode }) =>
+    ReactLocal.createElement(View, props, children);
+  return {
+    __esModule: true,
+    default: MockSvg,
+    Svg: MockSvg,
+    Defs: MockSvg,
+    Pattern: MockSvg,
+    G: MockSvg,
+    Path: MockSvg,
+    Circle: MockSvg,
+    Ellipse: MockSvg,
+    Line: MockSvg,
+    Rect: MockSvg,
+  };
+});
+
+jest.mock('expo-haptics', () => ({
+  impactAsync: jest.fn(async () => {}),
+  ImpactFeedbackStyle: { Light: 'light' },
+}));
+
 const mockGetConversation = jest.fn(async () => 'conversation-1');
 const mockGetMessages = jest.fn(async () => []);
 const mockSendMessage = jest.fn(async ({ conversationId, message }: { conversationId: string; message: string }) => ({
