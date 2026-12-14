@@ -148,12 +148,14 @@ jest.mock('../components/GeminiFocusTimer', () => {
   const { Pressable, Text, View } = jest.requireActual<typeof import('react-native')>('react-native');
   return {
     __esModule: true,
-    default: ({ timer, subject, onPause, onStop, onGroupPress }: {
+    default: ({ timer, subject, onPause, onStop, onGroupPress, hideBottomControls, renderGroupOverlay }: {
       timer: { remainingSeconds: number; running: boolean };
       subject: string;
       onPause: () => void;
       onStop: () => void;
       onGroupPress: () => void;
+      hideBottomControls?: boolean;
+      renderGroupOverlay?: (options: { isDark: boolean; zenMode: boolean }) => React.ReactNode;
     }) => ReactActual.createElement(
       View,
       null,
@@ -161,8 +163,9 @@ jest.mock('../components/GeminiFocusTimer', () => {
       ReactActual.createElement(Text, { testID: 'timer-state' }, timer.running ? 'running' : 'paused'),
       ReactActual.createElement(Text, { testID: 'timer-subject' }, subject),
       ReactActual.createElement(Pressable, { onPress: onGroupPress }, ReactActual.createElement(Text, null, 'Group')),
-      ReactActual.createElement(Pressable, { onPress: onPause }, ReactActual.createElement(Text, null, timer.running ? 'Pause' : 'Resume')),
-      ReactActual.createElement(Pressable, { onPress: onStop }, ReactActual.createElement(Text, null, 'Stop Focus')),
+      renderGroupOverlay ? renderGroupOverlay({ isDark: false, zenMode: false }) : null,
+      !hideBottomControls ? ReactActual.createElement(Pressable, { onPress: onPause }, ReactActual.createElement(Text, null, timer.running ? 'Pause' : 'Resume')) : null,
+      !hideBottomControls ? ReactActual.createElement(Pressable, { onPress: onStop }, ReactActual.createElement(Text, null, 'Stop Focus')) : null,
     ),
   };
 });
@@ -284,7 +287,7 @@ describe('Focus Centre UX, Navigation & Smart Duration Improvements', () => {
   });
 
   describe('Part 1 — Direct Group Hall Navigation', () => {
-    it('navigates from Focus Centre to Groups via navigate (not push) with openGroupRoom', async () => {
+    it('opens the translucent Silent Focus Hall overlay inline inside Focus Centre without navigating away', async () => {
       mockRoute.params = {
         focusSession: {
           mode: 'timer',
@@ -300,18 +303,16 @@ describe('Focus Centre UX, Navigation & Smart Duration Improvements', () => {
 
       fireEvent.press(view.getByText('Group'));
       await waitFor(() => expect(view.getByText('RAS Mains 2026 — Rajasthan Special')).toBeTruthy(), { timeout: 5000 });
-      fireEvent.press(view.getByText('RAS Mains 2026 — Rajasthan Special'));
-
+      expect(view.getByText('UPSC CSE 2027 — Dawn Cam Batch')).toBeTruthy();
+      expect(view.queryByText('Stop Focus')).toBeNull();
       expect(mockNavigation.push).not.toHaveBeenCalled();
-      expect(mockNavigation.navigate).toHaveBeenCalledWith('Groups', {
-        openGroupRoom: expect.objectContaining({
-          groupId: 'grp-ras-mains',
-          roomId: 'silent-focus',
-          focusSession: expect.objectContaining({
-            subject: 'Polity',
-          }),
-        }),
-      });
+      expect(mockNavigation.navigate).not.toHaveBeenCalled();
+
+      fireEvent.press(view.getByText('UPSC CSE 2027 — Dawn Cam Batch'));
+      expect(mockNavigation.navigate).not.toHaveBeenCalled();
+
+      fireEvent.press(view.getByText('Group'));
+      await waitFor(() => expect(view.getByText('Stop Focus')).toBeTruthy());
     });
 
     it('opens the selected Group Hall directly without intermediate redirects and restores existing active Hall without duplicating sessions', async () => {

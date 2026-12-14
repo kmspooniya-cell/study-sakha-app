@@ -17,30 +17,28 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import GeminiFocusTimer from '../components/GeminiFocusTimer';
 import type { FocusTimerController } from '../components/GeminiFocusTimer';
+import { FocusCentreGroupHallOverlay } from '../components/FocusCentreGroupHallOverlay';
 import { FocusMusicSelection } from '../components/FocusMusicSelection';
 import { Button, Txt } from '../components/ui';
+import { useFocusCentreGroupOverlay } from '../hooks/useFocusCentreGroupOverlay';
 import {
   FocusSessionProvider,
+  createFocusSessionId,
   formatFocusClock,
   isValidFocusSessionSetup,
   useFocusSession,
   useOptionalFocusSession,
 } from '../lib/focusSession';
 import type { FocusCompletionPayload, FocusSessionContextValue } from '../lib/focusSession';
-import type { GroupRoomFocusStatus } from '../lib/groupRoomFocusBridge';
-import type { ActiveStudyGroup } from '../lib/groupRooms';
-import { getFocusedMilliseconds, getFocusedSeconds } from '../lib/focusTimerAccounting';
+import { getFocusedMilliseconds } from '../lib/focusTimerAccounting';
 import { useStore } from '../lib/store';
 import { focusLockNative, subscribeFocusLockEvent } from '../lib/focusLockNative';
 import { readFocusLockSnapshot } from '../lib/focusLockSnapshot';
 import { resolveEffectiveBlockedPackages } from '../lib/focusLockP2Helpers';
-import { createFocusSessionId } from '../lib/focusSession';
 import { useTheme } from '../lib/theme';
-import { SSDSSurface, SSDSText, useSSDSTheme } from '../lib/ssds';
 
 function FocusCenterContent({ focus }: { focus: FocusSessionContextValue }) {
   const { colors } = useTheme();
-  const { tokens } = useSSDSTheme();
   const { height } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const navigation = useNavigation<AppNavigation>();
@@ -88,7 +86,6 @@ function FocusCenterContent({ focus }: { focus: FocusSessionContextValue }) {
   }, [focusLockUserId]);
 
   const [musicSelectionVisible, setMusicSelectionVisible] = useState(false);
-  const [groupSelectModalVisible, setGroupSelectModalVisible] = useState(false);
   const [showDiagnosticPanel, setShowDiagnosticPanel] = useState(false);
 
   const returningToOrigin = useRef(false);
@@ -100,7 +97,6 @@ function FocusCenterContent({ focus }: { focus: FocusSessionContextValue }) {
   const {
     session,
     sessionRef,
-    clockNow,
     sessionStorageReady,
     isFinalizing,
     saveError,
@@ -109,6 +105,8 @@ function FocusCenterContent({ focus }: { focus: FocusSessionContextValue }) {
     joinedGroups,
     joinedGroupsLoading,
     joinedGroupsError,
+    groupPartnerCounts,
+    setActiveOverlayGroupId,
     diagnosticState,
     setActiveRoomContext,
     startSession,
@@ -126,6 +124,48 @@ function FocusCenterContent({ focus }: { focus: FocusSessionContextValue }) {
     secondsRemaining,
     isOnBreak,
   } = focus;
+
+  const groupOverlay = useFocusCentreGroupOverlay({
+    groups: joinedGroups,
+    groupsLoading: joinedGroupsLoading,
+    groupsError: joinedGroupsError,
+    userId: storeState.user?.id ?? null,
+    displayName: storeState.user?.name ?? 'You',
+    currentSession: session,
+    isOnBreak: Boolean(isOnBreak),
+    actualFocusedSeconds,
+    initialGroupId: route.params?.roomFocus?.groupId ?? session?.groupId ?? null,
+    groupPartnerCounts,
+    setActiveOverlayGroupId,
+  });
+
+  const {
+    isGroupOverlayOpen,
+    isHallSheetExpanded,
+    selectedGroupId,
+    statusFilter,
+    selectedMember,
+    yourSeat,
+    filteredSeats,
+    counts: overlayCounts,
+    groupMemberCounts,
+    hasActivePartners,
+    hideBottomControls,
+    groupsLoading: overlayGroupsLoading,
+    groupsError: overlayGroupsError,
+    realtimeConnected,
+    realtimeError,
+    lastReaction,
+    nodFeedback,
+    handleToggleGroupOverlay,
+    closeGroupOverlay,
+    handleSelectGroup,
+    handleSelectFilter,
+    handleToggleSheetExpanded,
+    handleSelectMember,
+    handleSendSilentNod,
+    clearSelectedMember,
+  } = groupOverlay;
 
   const navigatingToCompletionRef = useRef(false);
 
@@ -283,10 +323,6 @@ function FocusCenterContent({ focus }: { focus: FocusSessionContextValue }) {
         setMusicSelectionVisible(false);
         return true;
       }
-      if (groupSelectModalVisible) {
-        setGroupSelectModalVisible(false);
-        return true;
-      }
       if (earlyExitConfirmationVisible) {
         stayInSession();
         return true;
@@ -295,15 +331,20 @@ function FocusCenterContent({ focus }: { focus: FocusSessionContextValue }) {
         cancelEndSession();
         return true;
       }
+      if (isGroupOverlayOpen) {
+        closeGroupOverlay();
+        return true;
+      }
       leaveFocusCenterTo();
       return true;
     });
     return () => subscription.remove();
   }, [
     cancelEndSession,
+    closeGroupOverlay,
     earlyExitConfirmationVisible,
     endConfirmationVisible,
-    groupSelectModalVisible,
+    isGroupOverlayOpen,
     leaveFocusCenterTo,
     musicSelectionVisible,
     stayInSession,
@@ -329,44 +370,64 @@ function FocusCenterContent({ focus }: { focus: FocusSessionContextValue }) {
       : [currentSession.topic, currentSession.subject].filter(Boolean).join(' · ') || 'No subject or activity selected'
     : '';
 
-  const openJoinedGroup = (group: ActiveStudyGroup) => {
-    setGroupSelectModalVisible(false);
-    const current = sessionRef.current;
-    const currentSeconds = current
-      ? getFocusedSeconds({
-          accumulatedMilliseconds: current.focusedMilliseconds,
-          startedAtMilliseconds: current.focusSegmentStartedAt,
-          plannedSeconds: current.plannedSeconds,
-          mode: current.mode,
-          phase: current.phase === 'paused' && current.resumePhase === 'break'
-            ? 'break'
-            : current.phase,
-        }, clockNow)
-      : 0;
-    const status: GroupRoomFocusStatus | undefined = current
-      ? current.phase === 'break' ||
-        (current.phase === 'paused' && current.resumePhase === 'break')
-        ? 'break'
-        : current.phase === 'paused'
-          ? 'paused'
-          : 'focusing'
-      : undefined;
-    navigation.navigate('Groups', {
-      openGroupRoom: {
-        groupId: group.id,
-        roomId: 'silent-focus',
-        ...(current && status ? {
-          focusSession: {
-            sessionId: current.id,
-            subject: current.subject ?? 'General Study',
-            startedAt: current.startedAt,
-            elapsedSeconds: currentSeconds,
-            status,
-          },
-        } : {}),
-      },
-    });
-  };
+  const handleBrowseGroups = useCallback(() => {
+    closeGroupOverlay();
+    navigation.navigate('Groups');
+  }, [closeGroupOverlay, navigation]);
+
+  const renderGroupOverlay = useCallback(({ isDark, zenMode }: { isDark: boolean; zenMode: boolean }) => (
+    <FocusCentreGroupHallOverlay
+      isOpen={isGroupOverlayOpen}
+      isExpanded={isHallSheetExpanded}
+      isDark={isDark}
+      zenMode={zenMode}
+      groups={joinedGroups}
+      groupsLoading={overlayGroupsLoading}
+      groupsError={overlayGroupsError}
+      selectedGroupId={selectedGroupId}
+      groupMemberCounts={groupMemberCounts}
+      statusFilter={statusFilter}
+      counts={overlayCounts}
+      filteredSeats={filteredSeats}
+      currentUserId={yourSeat.id}
+      selectedMember={selectedMember}
+      realtimeConnected={realtimeConnected}
+      realtimeError={realtimeError}
+      lastReaction={lastReaction}
+      nodFeedback={nodFeedback}
+      onSelectGroup={handleSelectGroup}
+      onSelectFilter={handleSelectFilter}
+      onToggleSheetExpanded={handleToggleSheetExpanded}
+      onSelectMember={handleSelectMember}
+      onClearSelectedMember={clearSelectedMember}
+      onSendSilentNod={(member) => { void handleSendSilentNod(member); }}
+      onBrowseGroups={handleBrowseGroups}
+    />
+  ), [
+    clearSelectedMember,
+    filteredSeats,
+    groupMemberCounts,
+    handleBrowseGroups,
+    handleSelectFilter,
+    handleSelectGroup,
+    handleSelectMember,
+    handleSendSilentNod,
+    handleToggleSheetExpanded,
+    isGroupOverlayOpen,
+    isHallSheetExpanded,
+    joinedGroups,
+    lastReaction,
+    nodFeedback,
+    overlayCounts,
+    overlayGroupsError,
+    overlayGroupsLoading,
+    realtimeConnected,
+    realtimeError,
+    selectedGroupId,
+    selectedMember,
+    statusFilter,
+    yourSeat.id,
+  ]);
 
   const toggleUnifiedPause = useCallback(async () => {
     const current = sessionRef.current;
@@ -445,7 +506,11 @@ function FocusCenterContent({ focus }: { focus: FocusSessionContextValue }) {
           onStop={() => requestEndSession(Date.now(), { onCompleted: navigateToCompletion })}
           onBreak={() => { void toggleUnifiedBreak(); }}
           onReset={resetSession}
-          onGroupPress={() => setGroupSelectModalVisible(true)}
+          onGroupPress={handleToggleGroupOverlay}
+          groupOverlayOpen={isGroupOverlayOpen}
+          hasActiveGroupPartners={hasActivePartners}
+          hideBottomControls={hideBottomControls}
+          renderGroupOverlay={renderGroupOverlay}
           onMusicPress={() => setMusicSelectionVisible(true)}
           blockedAppsCount={blockedAppsCount ?? 0}
           onManageBlockedApps={() => navigation.navigate('FocusLock')}
@@ -470,43 +535,6 @@ function FocusCenterContent({ focus }: { focus: FocusSessionContextValue }) {
           onSelect={(id) => dispatch({ type: 'settings', patch: { focusMusicId: id } })}
           onClose={() => setMusicSelectionVisible(false)}
         />
-
-        <Modal animationType="slide" transparent visible={groupSelectModalVisible} onRequestClose={() => setGroupSelectModalVisible(false)}>
-          <View style={styles.bottomSheetBackdrop}>
-            <SSDSSurface variant="elevated" style={[styles.bottomSheetCard, { backgroundColor: tokens.colors.surface, borderColor: tokens.colors.border }]}>
-              <View style={styles.sheetHandle} />
-              <View style={styles.modalHeader}>
-                <SSDSText variant="CardTitle" style={{ fontSize: 18, fontWeight: '800' }}>Your Groups</SSDSText>
-                <Pressable accessibilityRole="button" accessibilityLabel="Close group selection" onPress={() => setGroupSelectModalVisible(false)} style={styles.closeButton}>
-                  <Ionicons name="close" size={20} color={colors.textMuted} />
-                </Pressable>
-              </View>
-              <Txt size={12} color={colors.textMuted} style={{ marginBottom: 10 }}>
-                Choose a joined group&apos;s Silent Focus Hall. Your current focus session will keep running.
-              </Txt>
-              {joinedGroupsLoading ? (
-                <Txt size={13} color={colors.textMuted}>Loading your joined groups…</Txt>
-              ) : joinedGroupsError ? (
-                <Txt size={13} color={colors.danger}>{joinedGroupsError}</Txt>
-              ) : joinedGroups.length === 0 ? (
-                <Txt size={13} color={colors.textMuted}>You have not joined any study groups yet.</Txt>
-              ) : joinedGroups.map((group) => (
-                <Pressable
-                  key={group.id}
-                  accessibilityRole="button"
-                  onPress={() => openJoinedGroup(group)}
-                  style={[styles.optionRow, { backgroundColor: colors.surfaceAlt }]}
-                >
-                  <View style={{ flex: 1 }}>
-                    <Txt size={14} weight="700">{group.name}</Txt>
-                    <Txt size={11} color={colors.textMuted} style={{ marginTop: 2 }}>Open Silent Focus Hall</Txt>
-                  </View>
-                  <Ionicons name="chevron-forward" size={18} color={colors.blue} />
-                </Pressable>
-              ))}
-            </SSDSSurface>
-          </View>
-        </Modal>
 
         <Modal
           visible={earlyExitConfirmationVisible}

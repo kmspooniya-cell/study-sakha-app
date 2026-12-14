@@ -449,6 +449,7 @@ export function useGroupFocusPresence({
     authorizationError: null,
     subscriptionStartedBeforeAuth: false,
   });
+  const [partnerCountsByGroup, setPartnerCountsByGroup] = useState<Record<string, number>>({});
 
   useEffect(() => {
     activityRef.current = activity;
@@ -511,7 +512,9 @@ export function useGroupFocusPresence({
       const { data: sessionData } = await supabase.auth.getSession();
       const { data: userData } = await supabase.auth.getUser();
       const session = sessionData.session;
-      const topics = groupKey.split('|').map((groupId) => `study-room:${groupId}:silent-focus`);
+      const groupTopics = groupKey
+        .split('|')
+        .map((groupId) => ({ groupId, topic: `study-room:${groupId}:silent-focus` }));
       setDiagnosticState((current) => ({
         ...current,
         sessionId: session?.user?.id ?? null,
@@ -519,15 +522,23 @@ export function useGroupFocusPresence({
         sessionExists: Boolean(session),
         authTokenPresent: Boolean(session?.access_token),
         activeGroupMembershipMatch: Boolean(session?.user?.id === userId && groupIds.length),
-        topic: topics[0] ?? null,
+        topic: groupTopics[0]?.topic ?? null,
         subscriptionStartedBeforeAuth: !session,
       }));
       if (!active || !session?.access_token) return;
       await supabase.realtime.setAuth(session.access_token);
       if (!active) return;
-      channels = topics.map((topic) => {
+      channels = groupTopics.map(({ groupId, topic }) => {
         const channel = supabase.channel(topic, {
           config: { private: true, presence: { key: userId } },
+        });
+        channel.on('presence', { event: 'sync' }, () => {
+          if (!active) return;
+          const presence = channel.presenceState<PresencePayload>();
+          const partnerCount = Object.keys(presence).filter((key) => key !== userId).length;
+          setPartnerCountsByGroup((current) => (
+            current[groupId] === partnerCount ? current : { ...current, [groupId]: partnerCount }
+          ));
         });
         channel.subscribe((status, error) => {
           if (!active) return;
@@ -596,5 +607,5 @@ export function useGroupFocusPresence({
     channelsRef.current.forEach((channel) => void track(channel));
   }, [activity?.sessionId, activity?.startedAt, activity?.status, activity?.subject, track]);
 
-  return { diagnosticState };
+  return { diagnosticState, partnerCountsByGroup };
 }

@@ -24,6 +24,8 @@ import { dayKey, getUserScopedStorageKey, PlannerScheduleItem, PlannerTask, useS
 export const FOCUS_STUDY_HISTORY_KEY = 'study-sakha-focus-history-v1';
 export const FOCUS_ACTIVE_SESSION_KEY = 'study-sakha-focus-active-session-v1';
 
+const EMPTY_PARTNER_COUNTS: Record<string, number> = {};
+
 export type SessionStatus = 'completed' | 'saved_early';
 export type SessionPhase = 'focus' | 'break' | 'paused';
 
@@ -252,6 +254,8 @@ export type FocusSessionContextValue = {
   joinedGroupsLoading: boolean;
   joinedGroupsError: string;
   groupPresenceError: string;
+  groupPartnerCounts: Record<string, number>;
+  setActiveOverlayGroupId: (groupId: string | null) => void;
   diagnosticState: RealtimeDiagnosticState;
   activeRoomContext: GroupRoomFocusContext | null;
   setActiveRoomContext: (ctx: GroupRoomFocusContext | null) => void;
@@ -343,6 +347,10 @@ export function FocusSessionProvider({
   const [joinedGroupsLoading, setJoinedGroupsLoading] = useState(Boolean(userId));
   const [joinedGroupsError, setJoinedGroupsError] = useState('');
   const [groupPresenceError, setGroupPresenceError] = useState('');
+  const [activeOverlayGroupId, setActiveOverlayGroupIdState] = useState<string | null>(null);
+  const setActiveOverlayGroupId = useCallback((groupId: string | null) => {
+    setActiveOverlayGroupIdState((previous) => (previous === groupId ? previous : groupId));
+  }, []);
 
   const finalizing = useRef(false);
   const mountedRef = useRef(true);
@@ -1132,6 +1140,14 @@ export function FocusSessionProvider({
     }
   }, [breakSeconds, commitSession, completeSession, persistSession, publishRoomUpdate, storeState.settings?.focusAutoStartNextSession]);
 
+  const completeSessionRef = useRef(completeSession);
+  const shortBreakMinutesRef = useRef(storeState.settings?.shortBreakMinutes);
+
+  useEffect(() => {
+    completeSessionRef.current = completeSession;
+    shortBreakMinutesRef.current = storeState.settings?.shortBreakMinutes;
+  }, [completeSession, storeState.settings?.shortBreakMinutes]);
+
   // Hydrate persisted active session at app startup / account switch
   useEffect(() => {
     if (storeState.storageReady === false) return;
@@ -1150,12 +1166,12 @@ export function FocusSessionProvider({
         scheduleId: parsed.scheduleId ?? null,
         scheduleOccurrenceId: parsed.scheduleOccurrenceId ?? null,
         schedulePlannedSeconds: parsed.schedulePlannedSeconds ?? null,
-        breakDurationSeconds: parsed.breakDurationSeconds ?? (storeState.settings?.shortBreakMinutes ?? 5) * 60,
+        breakDurationSeconds: parsed.breakDurationSeconds ?? (shortBreakMinutesRef.current ?? 5) * 60,
       };
       commitSession(restored);
       setEndConfirmationVisible(restored.endRequested);
       if (restored.pendingRecord) {
-        void completeSession(restored, restored.pendingRecord.status, restored.pendingRecord);
+        void completeSessionRef.current(restored, restored.pendingRecord.status, restored.pendingRecord);
       }
     }).catch((error: unknown) => {
       if (!active) return;
@@ -1168,7 +1184,7 @@ export function FocusSessionProvider({
     return () => {
       active = false;
     };
-  }, [activeStorageKey, commitSession, completeSession, storeState.settings?.shortBreakMinutes, storeState.storageReady]);
+  }, [activeStorageKey, commitSession, storeState.storageReady]);
 
   // Global 1-second timer ticker (persists across navigation!)
   useEffect(() => {
@@ -1307,7 +1323,7 @@ export function FocusSessionProvider({
   const groupFocusPresence = useGroupFocusPresence({
     groupIds: joinedGroups
       .map((group) => group.id)
-      .filter((groupId) => groupId !== activeSilentRoomGroupId),
+      .filter((groupId) => groupId !== activeSilentRoomGroupId && groupId !== activeOverlayGroupId),
     userId,
     activity: currentSession && focusPresenceStatus
       ? {
@@ -1320,6 +1336,8 @@ export function FocusSessionProvider({
       : null,
     onError: reportPresenceError,
   });
+
+  const groupPartnerCounts = groupFocusPresence?.partnerCountsByGroup ?? EMPTY_PARTNER_COUNTS;
 
   const diagnosticState: RealtimeDiagnosticState = groupFocusPresence?.diagnosticState ?? {
     sessionId: null,
@@ -1354,6 +1372,8 @@ export function FocusSessionProvider({
     joinedGroupsLoading,
     joinedGroupsError,
     groupPresenceError,
+    groupPartnerCounts,
+    setActiveOverlayGroupId,
     diagnosticState,
     activeRoomContext,
     setActiveRoomContext,
@@ -1392,6 +1412,8 @@ export function FocusSessionProvider({
     joinedGroupsLoading,
     joinedGroupsError,
     groupPresenceError,
+    groupPartnerCounts,
+    setActiveOverlayGroupId,
     diagnosticState,
     activeRoomContext,
     activeHallContext,

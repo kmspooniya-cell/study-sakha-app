@@ -56,6 +56,12 @@ type Props = {
   blockedAppsCount: number;
   onManageBlockedApps: () => void;
   onNavigateApp?: (route?: AppStackRouteName) => void;
+  groupOverlayOpen?: boolean;
+  hasActiveGroupPartners?: boolean;
+  hideBottomControls?: boolean;
+  zenMode?: boolean;
+  onToggleZenMode?: () => void;
+  renderGroupOverlay?: (options: { isDark: boolean; zenMode: boolean }) => React.ReactNode;
 };
 
 function formatTime(seconds: number) {
@@ -185,6 +191,12 @@ export default function GeminiFocusTimer({
   blockedAppsCount,
   onManageBlockedApps,
   onNavigateApp,
+  groupOverlayOpen = false,
+  hasActiveGroupPartners = false,
+  hideBottomControls = false,
+  zenMode: zenModeProp,
+  onToggleZenMode,
+  renderGroupOverlay,
 }: Props) {
   const { width, height } = useWindowDimensions();
   const insets = useSafeAreaInsets();
@@ -195,7 +207,8 @@ export default function GeminiFocusTimer({
     ? focusSettings.focusThemeId as ThemeId
     : 'gemini';
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [zenMode, setZenMode] = useState(false);
+  const [zenModeState, setZenModeState] = useState(false);
+  const effectiveZenMode = zenModeProp ?? zenModeState;
   const motionEnabled = !focusSettings.reduceFocusMotion && focusSettings.focusAnimationIntensity !== 'minimal';
   const [toast, setToast] = useState('');
   const toastTimeout = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -205,6 +218,16 @@ export default function GeminiFocusTimer({
   const fade = useRef(new Animated.Value(0)).current;
   const theme = themeById[themeId];
   const isGeminiLight = themeId === 'gemini' && scheme === 'light';
+  const isOverlayDark = !isGeminiLight;
+  const zenChromeOpacity = useRef(new Animated.Value(effectiveZenMode ? 0 : 1)).current;
+  useEffect(() => {
+    zenChromeOpacity.stopAnimation();
+    Animated.timing(zenChromeOpacity, {
+      toValue: effectiveZenMode ? 0 : 1,
+      duration: 220,
+      useNativeDriver: true,
+    }).start();
+  }, [effectiveZenMode, zenChromeOpacity]);
   const controlSurface = isGeminiLight ? 'rgba(255,255,255,0.88)' : theme.pill;
   const controlBorder = isGeminiLight ? '#E2E7EF' : theme.pillBorder;
   const controlText = isGeminiLight ? '#1F2937' : '#FFFFFF';
@@ -302,40 +325,12 @@ export default function GeminiFocusTimer({
       </BlurTargetView>
       <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.fadeCurtain, { opacity: fade }]} />
 
-      {zenMode ? (
-        <SafeAreaView style={styles.zenSafeArea} edges={['bottom']}>
-          <Pressable onPress={() => setZenMode(false)} accessibilityRole="button" accessibilityLabel="Show timer UI" style={[styles.zenRestore, { borderColor: theme.pillBorder, backgroundColor: theme.pill, marginBottom: Math.max(insets.bottom, 14) }]}>
-            <GlassLayer target={blurTarget} tint={theme.pill} />
-            <Ionicons name="eye-outline" size={17} color="#fff" />
-            <Text style={styles.zenRestoreText}>Show Timer UI</Text>
-          </Pressable>
-        </SafeAreaView>
-      ) : (
-        <SafeAreaView style={styles.safeArea} edges={['top', 'bottom']}>
-          <View style={[styles.shell, { maxWidth: 430, paddingTop: Math.max(8, Math.min(insets.top, 20)), paddingBottom: 12 }]}>
-            <View style={styles.header}>
-              <Pressable onPress={onGroupPress} accessibilityRole="button" accessibilityLabel="Select study group" style={[styles.groupPill, { backgroundColor: controlSurface, borderColor: controlBorder }]}>
-                <GlassLayer target={blurTarget} tint={controlSurface} blurTint={isGeminiLight ? 'light' : 'dark'} />
-                <Ionicons name="people-outline" size={15} color={controlAccent} />
-                <Text numberOfLines={1} style={[styles.groupText, { color: controlText }]}>Group</Text>
-              </Pressable>
-              {onNavigateApp ? (
-                <Pressable
-                  onPress={() => onNavigateApp()}
-                  accessibilityRole="button"
-                  accessibilityLabel="Minimize Focus Centre"
-                  style={[styles.groupPill, { backgroundColor: controlSurface, borderColor: controlBorder }]}
-                >
-                  <GlassLayer target={blurTarget} tint={controlSurface} blurTint={isGeminiLight ? 'light' : 'dark'} />
-                  <Ionicons name="chevron-down" size={15} color={controlAccent} />
-                  <Text numberOfLines={1} style={[styles.groupText, { color: controlText }]}>Hide</Text>
-                </Pressable>
-              ) : (
-                <View style={styles.headerSpacer} />
-              )}
-            </View>
-
-            <View style={styles.centerSection}>
+      {/* Layer 0 — Background Focus Centre (Always Mounted & Live) */}
+      <View pointerEvents="box-none" style={styles.layerZero}>
+        <SafeAreaView pointerEvents="box-none" style={styles.safeArea} edges={['top', 'bottom']}>
+          <View pointerEvents="box-none" style={[styles.shell, { maxWidth: 430, paddingTop: Math.max(8, Math.min(insets.top, 20)), paddingBottom: 12 }]}>
+            <View pointerEvents="none" style={styles.headerSpacerBar} />
+            <View pointerEvents="box-none" style={styles.centerSection}>
               <FocusTimerCircle
                 theme={timerVisualTheme}
                 blurTarget={blurTarget}
@@ -367,8 +362,93 @@ export default function GeminiFocusTimer({
                 )}
               />
             </View>
+            <View pointerEvents="none" style={styles.footerSpacerBar} />
+          </View>
+        </SafeAreaView>
+      </View>
 
-            <View style={styles.footer}>
+      {/* Layers 1, 2, 3 — Header Bar, Group Strip & Translucent Hall Sheet, Bottom Control Bar */}
+      <SafeAreaView pointerEvents="box-none" style={[StyleSheet.absoluteFill, styles.chromeLayer]} edges={['top', 'bottom']}>
+        <View pointerEvents="box-none" style={[styles.overlayShell, { maxWidth: 430, paddingTop: Math.max(8, Math.min(insets.top, 20)), paddingBottom: 12 }]}>
+          <View pointerEvents="box-none" style={styles.header}>
+            <Animated.View
+              pointerEvents={effectiveZenMode ? 'none' : 'auto'}
+              style={{ opacity: zenChromeOpacity }}
+            >
+              <Pressable
+                onPress={onGroupPress}
+                accessibilityRole="button"
+                accessibilityLabel="Select study group"
+                accessibilityState={{ expanded: groupOverlayOpen }}
+                style={[
+                  styles.groupPill,
+                  groupOverlayOpen
+                    ? styles.groupPillActive
+                    : { backgroundColor: controlSurface, borderColor: controlBorder },
+                ]}
+              >
+                {!groupOverlayOpen ? (
+                  <GlassLayer target={blurTarget} tint={controlSurface} blurTint={isGeminiLight ? 'light' : 'dark'} />
+                ) : null}
+                <Ionicons name="people-outline" size={15} color={groupOverlayOpen ? '#FFFFFF' : controlAccent} />
+                <Text numberOfLines={1} style={[styles.groupText, { color: groupOverlayOpen ? '#FFFFFF' : controlText }]}>Group</Text>
+                {!groupOverlayOpen && hasActiveGroupPartners ? (
+                  <View testID="group-live-dot" style={styles.groupLiveDot} />
+                ) : null}
+              </Pressable>
+            </Animated.View>
+
+            {effectiveZenMode ? (
+              <Pressable
+                onPress={() => {
+                  if (onToggleZenMode) onToggleZenMode();
+                  else setZenModeState(false);
+                }}
+                accessibilityRole="button"
+                accessibilityLabel="Show timer UI"
+                style={[styles.groupPill, { backgroundColor: controlSurface, borderColor: controlBorder }]}
+              >
+                <GlassLayer target={blurTarget} tint={controlSurface} blurTint={isGeminiLight ? 'light' : 'dark'} />
+                <Ionicons name="eye-outline" size={15} color={controlAccent} />
+                <Text numberOfLines={1} style={[styles.groupText, { color: controlText }]}>Show</Text>
+              </Pressable>
+            ) : onNavigateApp ? (
+              <Pressable
+                onPress={() => onNavigateApp()}
+                accessibilityRole="button"
+                accessibilityLabel="Minimize Focus Centre"
+                style={[styles.groupPill, { backgroundColor: controlSurface, borderColor: controlBorder }]}
+              >
+                <GlassLayer target={blurTarget} tint={controlSurface} blurTint={isGeminiLight ? 'light' : 'dark'} />
+                <Ionicons name="chevron-down" size={15} color={controlAccent} />
+                <Text numberOfLines={1} style={[styles.groupText, { color: controlText }]}>Hide</Text>
+              </Pressable>
+            ) : onToggleZenMode ? (
+              <Pressable
+                onPress={onToggleZenMode}
+                accessibilityRole="button"
+                accessibilityLabel="Hide timer UI"
+                style={[styles.groupPill, { backgroundColor: controlSurface, borderColor: controlBorder }]}
+              >
+                <GlassLayer target={blurTarget} tint={controlSurface} blurTint={isGeminiLight ? 'light' : 'dark'} />
+                <Ionicons name="eye-off-outline" size={15} color={controlAccent} />
+                <Text numberOfLines={1} style={[styles.groupText, { color: controlText }]}>Hide</Text>
+              </Pressable>
+            ) : (
+              <View style={styles.headerSpacer} />
+            )}
+          </View>
+
+          <View pointerEvents="box-none" style={styles.overlaySlot}>
+            {renderGroupOverlay ? renderGroupOverlay({ isDark: isOverlayDark, zenMode: effectiveZenMode }) : null}
+          </View>
+
+          {!hideBottomControls ? (
+            <Animated.View
+              testID="focus-bottom-controls"
+              pointerEvents={effectiveZenMode ? 'none' : 'auto'}
+              style={[styles.footer, { opacity: zenChromeOpacity }]}
+            >
               <IconButton icon="menu-outline" label="Options" onPress={() => setSettingsOpen(true)} accent={controlAccent} border={controlBorder} blurTarget={blurTarget} surface={controlSurface} blurTint={isGeminiLight ? 'light' : 'dark'} size={52} />
               <Pressable testID="focus-stop-button" onPress={onStop} style={[styles.actionButton, { backgroundColor: stopBackground }, isGeminiLight && { borderWidth: 1, borderColor: '#F5C2C7' }]}>
                 <Text style={[styles.actionText, { color: stopText, fontWeight: '700' }]}>Stop Focus</Text>
@@ -377,10 +457,10 @@ export default function GeminiFocusTimer({
                 <GlassLayer target={blurTarget} tint={pauseBackground} blurTint={isGeminiLight ? 'light' : 'dark'} />
                 <Text style={[styles.actionText, { color: controlText }]}>{timer.running ? 'Pause' : 'Resume'}</Text>
               </Pressable>
-            </View>
-          </View>
-        </SafeAreaView>
-      )}
+            </Animated.View>
+          ) : null}
+        </View>
+      </SafeAreaView>
 
       {toast ? (
         <View pointerEvents="none" style={[styles.toast, { top: insets.top + 10 }]}>
@@ -412,12 +492,20 @@ export default function GeminiFocusTimer({
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: '#0b0c10' },
   safeArea: { flex: 1 },
+  layerZero: { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, zIndex: 0 },
+  chromeLayer: { zIndex: 20 },
   shell: { flex: 1, width: '100%', alignSelf: 'center', paddingHorizontal: 20, justifyContent: 'space-between' },
-  header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, zIndex: 5 },
+  overlayShell: { flex: 1, width: '100%', alignSelf: 'center' },
+  header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, paddingHorizontal: 20, zIndex: 30 },
+  headerSpacerBar: { minHeight: 44 },
+  footerSpacerBar: { height: 62 },
+  overlaySlot: { flex: 1, zIndex: 20, minHeight: 0 },
   headerSpacer: { width: 82, minHeight: 44 },
   headerCenter: { flex: 1, alignItems: 'center', position: 'relative', zIndex: 6 },
-  groupPill: { width: 82, minHeight: 44, paddingHorizontal: 8, borderRadius: 24, borderWidth: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 5, overflow: 'hidden' },
-  groupText: { maxWidth: 50, color: '#fff', fontSize: 10, fontFamily: 'Inter_600SemiBold' },
+  groupPill: { minWidth: 82, minHeight: 44, paddingHorizontal: 11, borderRadius: 24, borderWidth: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 5, overflow: 'hidden' },
+  groupPillActive: { backgroundColor: '#2B4C7E', borderColor: '#1E3A63' },
+  groupLiveDot: { width: 7, height: 7, borderRadius: 3.5, backgroundColor: '#16A34A' },
+  groupText: { color: '#fff', fontSize: 10, fontFamily: 'Inter_600SemiBold' },
   iconButton: { borderWidth: 1, borderRadius: 28, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
   sessionPill: { minHeight: 42, maxWidth: '100%', paddingHorizontal: 14, borderRadius: 28, borderWidth: 1, flexDirection: 'row', alignItems: 'center', gap: 9, overflow: 'hidden' },
   sessionText: { color: '#fff', fontSize: 13, fontFamily: 'Inter_500Medium', flexShrink: 1 },
@@ -435,7 +523,7 @@ const styles = StyleSheet.create({
   themePill: { marginTop: 22, borderWidth: 1, borderRadius: 24, flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 14, paddingVertical: 9, shadowColor: '#000', shadowOpacity: 0.25, shadowRadius: 8, overflow: 'hidden' },
   themeLabel: { fontSize: 12, fontFamily: 'Inter_500Medium' },
   themeName: { color: '#fff', fontSize: 12, fontFamily: 'Inter_700Bold', maxWidth: 190 },
-  footer: { width: '100%', flexDirection: 'row', alignItems: 'center', gap: 10, paddingTop: 8 },
+  footer: { width: '100%', flexDirection: 'row', alignItems: 'center', gap: 10, paddingTop: 8, paddingHorizontal: 20, zIndex: 15 },
   actionButton: { height: 54, flex: 1, borderRadius: 28, alignItems: 'center', justifyContent: 'center' },
   actionText: { color: '#fff', fontSize: 14, fontFamily: 'Inter_600SemiBold' },
   fadeCurtain: { backgroundColor: '#06070c', zIndex: 2 },
