@@ -1403,6 +1403,27 @@ function CoverPhotoModal({ visible, currentName, onSelect, onClose, theme }) {
 /* MAIN REACT NATIVE APPLICATION COMPONENT                                   */
 /* ========================================================================= */
 
+const WEB_FORM_SCROLL_STYLE: any = Platform.OS === 'web'
+  ? {
+      overflowY: 'auto',
+      WebkitOverflowScrolling: 'touch',
+      overscrollBehavior: 'contain',
+      scrollBehavior: 'smooth',
+    }
+  : undefined;
+
+const WEB_SHEET_PANEL_TRANSITION: any = Platform.OS === 'web'
+  ? {
+      transition: 'height 280ms cubic-bezier(0.22, 1, 0.36, 1), max-height 280ms cubic-bezier(0.22, 1, 0.36, 1), transform 280ms cubic-bezier(0.22, 1, 0.36, 1)',
+    }
+  : undefined;
+
+const WEB_KEYBOARD_WRAPPER_TRANSITION: any = Platform.OS === 'web'
+  ? {
+      transition: 'padding-bottom 280ms cubic-bezier(0.22, 1, 0.36, 1)',
+    }
+  : undefined;
+
 export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyPlanner'> } = {}) {
   const {
     state,
@@ -1455,22 +1476,62 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
   );
   const plannerMigrationChecked = useRef(false);
   const plannerFormScrollRef = useRef<ScrollView>(null);
+  const plannerFormScrollContainerRef = useRef<View>(null);
   const plannerScrollOffsetRef = useRef(0);
   const plannerKeyboardTopRef = useRef<number | null>(null);
   const plannerFocusedInputRef = useRef<number | null>(null);
+  const webFocusedInputRef = useRef<any>(null);
+  const plannerScrollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const webViewportBaselineHeightRef = useRef<number | null>(null);
+  const webViewportWidthRef = useRef<number | null>(null);
   const [plannerKeyboardVisible, setPlannerKeyboardVisible] = useState(false);
+  const [webKeyboardInset, setWebKeyboardInset] = useState(0);
+  const [webViewportHeight, setWebViewportHeight] = useState<number | null>(null);
 
   const scrollFocusedPlannerInputIntoView = useCallback(() => {
-    const inputHandle = plannerFocusedInputRef.current;
-    const keyboardTop = plannerKeyboardTopRef.current;
-    if (inputHandle == null || keyboardTop == null) return;
+    if (Platform.OS === 'web') {
+      const targetEl = webFocusedInputRef.current;
+      if (targetEl && typeof targetEl.scrollIntoView === 'function') {
+        targetEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
+      return;
+    }
 
+    const inputHandle = plannerFocusedInputRef.current;
+    if (inputHandle == null) return;
+
+    const containerNode = plannerFormScrollContainerRef.current as any;
+    if (
+      containerNode &&
+      typeof containerNode.measureInWindow === 'function' &&
+      typeof UIManager?.measureInWindow === 'function'
+    ) {
+      containerNode.measureInWindow((_sx: number, scrollY: number, _sw: number, scrollHeight: number) => {
+        if (!scrollHeight) return;
+        UIManager.measureInWindow(inputHandle, (_ix: number, inputY: number, _iw: number, inputHeight: number) => {
+          if (!inputHeight) return;
+          const inputCenter = inputY + inputHeight / 2;
+          const visibleCenter = scrollY + scrollHeight / 2;
+          const delta = inputCenter - visibleCenter;
+          if (Math.abs(delta) > 10) {
+            plannerFormScrollRef.current?.scrollTo({
+              y: Math.max(0, plannerScrollOffsetRef.current + delta),
+              animated: true,
+            });
+          }
+        });
+      });
+      return;
+    }
+
+    const keyboardTop = plannerKeyboardTopRef.current;
+    if (keyboardTop == null || typeof UIManager?.measureInWindow !== 'function') return;
     UIManager.measureInWindow(inputHandle, (_x, y, _width, inputHeight) => {
       const bottom = y + inputHeight;
-      const clearance = 16;
+      const clearance = 96;
       if (bottom > keyboardTop - clearance) {
         plannerFormScrollRef.current?.scrollTo({
-          y: plannerScrollOffsetRef.current + bottom - keyboardTop + clearance,
+          y: Math.max(0, plannerScrollOffsetRef.current + bottom - keyboardTop + clearance),
           animated: true,
         });
       }
@@ -1478,33 +1539,150 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
   }, []);
 
   const handlePlannerInputFocus = useCallback((event: any) => {
-    plannerFocusedInputRef.current = event?.nativeEvent?.target ?? null;
-    if (plannerFocusedInputRef.current != null) {
-      plannerFormScrollRef.current?.getScrollResponder?.()
-        ?.scrollResponderScrollNativeHandleToKeyboard?.(plannerFocusedInputRef.current, true);
+    if (Platform.OS === 'web') {
+      webFocusedInputRef.current = event?.target ?? null;
     }
+    const nativeTarget = event?.nativeEvent?.target;
+    plannerFocusedInputRef.current = typeof nativeTarget === 'number' ? nativeTarget : null;
+    if (plannerScrollTimerRef.current) clearTimeout(plannerScrollTimerRef.current);
     requestAnimationFrame(scrollFocusedPlannerInputIntoView);
+    plannerScrollTimerRef.current = setTimeout(() => {
+      scrollFocusedPlannerInputIntoView();
+    }, Platform.OS === 'web' ? 180 : 140);
   }, [scrollFocusedPlannerInputIntoView]);
 
   useEffect(() => {
-    const showSubscription = Keyboard.addListener('keyboardDidShow', (event) => {
+    if (Platform.OS === 'web') return;
+    const handleShow = (event: any) => {
       setPlannerKeyboardVisible(true);
-      plannerKeyboardTopRef.current = event.endCoordinates?.screenY ?? null;
+      plannerKeyboardTopRef.current = event?.endCoordinates?.screenY ?? null;
+      if (plannerScrollTimerRef.current) clearTimeout(plannerScrollTimerRef.current);
       requestAnimationFrame(scrollFocusedPlannerInputIntoView);
-    });
-    const hideSubscription = Keyboard.addListener('keyboardDidHide', () => {
+      plannerScrollTimerRef.current = setTimeout(scrollFocusedPlannerInputIntoView, 120);
+    };
+    const handleHide = () => {
       setPlannerKeyboardVisible(false);
       plannerKeyboardTopRef.current = null;
-    });
+    };
+    const subscriptions = [
+      Keyboard.addListener('keyboardWillShow', handleShow),
+      Keyboard.addListener('keyboardDidShow', handleShow),
+      Keyboard.addListener('keyboardWillHide', handleHide),
+      Keyboard.addListener('keyboardDidHide', handleHide),
+    ];
     return () => {
-      showSubscription.remove();
-      hideSubscription.remove();
+      subscriptions.forEach((sub) => sub.remove());
+      if (plannerScrollTimerRef.current) clearTimeout(plannerScrollTimerRef.current);
     };
   }, [scrollFocusedPlannerInputIntoView]);
 
   // Bottom sheet state
   const [sheetOpen, setSheetOpen] = useState(false);
   const [sheetMounted, setSheetMounted] = useState(false);
+
+  useEffect(() => {
+    if (Platform.OS !== 'web' || typeof window === 'undefined' || typeof document === 'undefined') {
+      return;
+    }
+    if (!sheetMounted) {
+      webViewportBaselineHeightRef.current = null;
+      webViewportWidthRef.current = null;
+      return;
+    }
+
+    const docEl = document.documentElement;
+    const body = document.body;
+    const prevDocOverflow = docEl.style.overflow;
+    const prevBodyOverflow = body.style.overflow;
+    const prevBodyOverscroll = body.style.overscrollBehavior;
+    docEl.style.overflow = 'hidden';
+    body.style.overflow = 'hidden';
+    body.style.overscrollBehavior = 'none';
+
+    const viewportMeta = document.querySelector('meta[name="viewport"]');
+    const prevViewportContent = viewportMeta?.getAttribute('content') ?? null;
+    if (viewportMeta && prevViewportContent && !prevViewportContent.includes('interactive-widget')) {
+      viewportMeta.setAttribute('content', `${prevViewportContent}, interactive-widget=resizes-content`);
+    }
+
+    const vv = window.visualViewport;
+    webViewportBaselineHeightRef.current = vv ? vv.height : window.innerHeight;
+    webViewportWidthRef.current = window.innerWidth;
+
+    const updateViewportMetrics = () => {
+      const currentVv = window.visualViewport;
+      const layoutW = window.innerWidth;
+      const layoutH = window.innerHeight;
+      const visibleH = currentVv ? currentVv.height : layoutH;
+      const offsetTop = currentVv ? currentVv.offsetTop : 0;
+      const scale = currentVv?.scale ?? 1;
+      if (Math.abs(scale - 1) > 0.05) return;
+
+      if (webViewportWidthRef.current !== layoutW) {
+        webViewportWidthRef.current = layoutW;
+        webViewportBaselineHeightRef.current = visibleH;
+      } else if (webViewportBaselineHeightRef.current == null || visibleH > webViewportBaselineHeightRef.current) {
+        webViewportBaselineHeightRef.current = visibleH;
+      }
+
+      const inset = currentVv ? Math.max(0, Math.round(layoutH - visibleH - offsetTop)) : 0;
+      const heightDrop = webViewportBaselineHeightRef.current
+        ? Math.max(0, Math.round(webViewportBaselineHeightRef.current - visibleH))
+        : 0;
+      const keyboardOpen = inset > 80 || heightDrop > 100;
+
+      setWebKeyboardInset(inset);
+      setWebViewportHeight(Math.round(visibleH));
+      setPlannerKeyboardVisible(keyboardOpen);
+
+      if (keyboardOpen && webFocusedInputRef.current) {
+        if (plannerScrollTimerRef.current) clearTimeout(plannerScrollTimerRef.current);
+        plannerScrollTimerRef.current = setTimeout(() => {
+          scrollFocusedPlannerInputIntoView();
+        }, 90);
+      }
+    };
+
+    const handleWebFocusIn = (event: any) => {
+      const target = event?.target;
+      if (target && typeof target.scrollIntoView === 'function') {
+        const tag = typeof target.tagName === 'string' ? target.tagName.toUpperCase() : '';
+        if (tag === 'INPUT' || tag === 'TEXTAREA') {
+          webFocusedInputRef.current = target;
+          if (plannerScrollTimerRef.current) clearTimeout(plannerScrollTimerRef.current);
+          plannerScrollTimerRef.current = setTimeout(() => {
+            scrollFocusedPlannerInputIntoView();
+          }, 160);
+        }
+      }
+    };
+
+    updateViewportMetrics();
+    vv?.addEventListener?.('resize', updateViewportMetrics);
+    vv?.addEventListener?.('scroll', updateViewportMetrics);
+    window.addEventListener?.('resize', updateViewportMetrics);
+    document.addEventListener?.('focusin', handleWebFocusIn);
+
+    return () => {
+      vv?.removeEventListener?.('resize', updateViewportMetrics);
+      vv?.removeEventListener?.('scroll', updateViewportMetrics);
+      if (typeof window !== 'undefined') {
+        window.removeEventListener?.('resize', updateViewportMetrics);
+      }
+      if (typeof document !== 'undefined') {
+        document.removeEventListener?.('focusin', handleWebFocusIn);
+      }
+      docEl.style.overflow = prevDocOverflow;
+      body.style.overflow = prevBodyOverflow;
+      body.style.overscrollBehavior = prevBodyOverscroll;
+      if (viewportMeta && prevViewportContent !== null) {
+        viewportMeta.setAttribute('content', prevViewportContent);
+      }
+      setWebKeyboardInset(0);
+      setWebViewportHeight(null);
+      setPlannerKeyboardVisible(false);
+    };
+  }, [scrollFocusedPlannerInputIntoView, sheetMounted]);
   const [sheetMode, setSheetMode] = useState('plans'); // 'plans' | 'form' | 'detail'
   const [editingPlanId, setEditingPlanId] = useState(null);
   const [viewingPlanId, setViewingPlanId] = useState(null);
@@ -1788,6 +1966,12 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
 
   const closeBottomSheet = useCallback(() => {
     setSheetOpen(false);
+    plannerFocusedInputRef.current = null;
+    webFocusedInputRef.current = null;
+    if (plannerScrollTimerRef.current) {
+      clearTimeout(plannerScrollTimerRef.current);
+      plannerScrollTimerRef.current = null;
+    }
     Keyboard.dismiss();
     Animated.parallel([
       Animated.timing(sheetBackdropOpacity, {
@@ -2516,8 +2700,13 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
       { id: 'custom', label: 'Custom' },
     ];
 
+    const scheduleCardSurfaceStyle = {
+      backgroundColor: isDark ? theme.bgSurface : '#FFFFFF',
+      borderColor: isDark ? theme.borderDefault : '#E2E8F0',
+    };
+
     return (
-      <View style={[styles.formCard, { backgroundColor: theme.bgSurface, borderColor: theme.borderDefault }]}>
+      <View style={[styles.formCard, scheduleCardSurfaceStyle]}>
         {includeVacationPresets && (
           <View>
             <Text style={[styles.formLabel, { color: theme.textMuted }]}>DATES</Text>
@@ -2620,8 +2809,13 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
 
   const renderWhereSection = (mode) => {
     const isInPerson = formWhereMode === 'in_person';
+    const scheduleCardSurfaceStyle = {
+      backgroundColor: isDark ? theme.bgSurface : '#FFFFFF',
+      borderColor: isDark ? theme.borderDefault : '#E2E8F0',
+    };
+
     return (
-      <View style={[styles.formCard, { backgroundColor: theme.bgSurface, borderColor: theme.borderDefault }]}>
+      <View style={[styles.formCard, scheduleCardSurfaceStyle]}>
         <View>
           <Text style={[styles.formLabel, { color: theme.textMuted }]}>WHERE</Text>
           <View style={{ flexDirection: 'row', gap: 8 }}>
@@ -2732,7 +2926,7 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
 
       return (
         <>
-          <View style={[styles.sheetHeader, { borderBottomColor: theme.borderSubtle }]}>
+          <View style={[styles.sheetHeader, { borderBottomColor: theme.borderSubtle, flexShrink: 0 }]}>
             <View style={{ flex: 1 }}>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                 <Text style={{ fontSize: isSm ? 20 : 18, fontWeight: '800', color: theme.textPrimary }}>
@@ -2757,7 +2951,7 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
             </TouchableOpacity>
           </View>
 
-          <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: isSm ? 24 : 20, paddingVertical: 16, gap: 12 }}>
+          <ScrollView style={[{ flex: 1, minHeight: 0 }, WEB_FORM_SCROLL_STYLE]} contentContainerStyle={{ paddingHorizontal: isSm ? 24 : 20, paddingVertical: 16, gap: 12 }}>
             {dayPlans.length > 0 ? (
               dayPlans.map((p) => renderPlanCard(p, selectedDate))
             ) : (
@@ -2767,7 +2961,7 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
             )}
           </ScrollView>
 
-          <View style={[styles.sheetFooter, { borderTopColor: theme.borderSubtle, backgroundColor: theme.bgSurface }]}>
+          <View style={[styles.sheetFooter, { borderTopColor: theme.borderSubtle, backgroundColor: theme.bgSurface, flexShrink: 0, paddingBottom: Math.max(14, insets.bottom) }]}>
             <TouchableOpacity
               activeOpacity={0.9}
               onPress={() => openNewPlanFormForDate(selectedDate, 'task')}
@@ -2796,8 +2990,8 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
 
       return (
         <>
-          {/* Form Header + 5 Category Tabs */}
-          <View style={[styles.formSheetHeader, { borderBottomColor: theme.borderSubtle }]}>
+          {/* Pinned Header + 5 Category Tabs */}
+          <View style={[styles.formSheetHeader, { borderBottomColor: theme.borderSubtle, flexShrink: 0 }]}>
             <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12, gap: 8 }}>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1 }}>
                 {!isEditing && hasPlansOnDate && (
@@ -2872,18 +3066,28 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
           </View>
 
           {/* Scrollable Form Fields */}
-          <ScrollView
-            ref={plannerFormScrollRef}
-            style={{ flex: 1 }}
-            keyboardShouldPersistTaps="handled"
-            automaticallyAdjustKeyboardInsets
-            onFocusCapture={handlePlannerInputFocus}
-            onScroll={(event) => {
-              plannerScrollOffsetRef.current = event.nativeEvent.contentOffset.y;
-            }}
-            scrollEventThrottle={16}
-            contentContainerStyle={{ paddingHorizontal: isSm ? 24 : 20, paddingVertical: 16, gap: 16 }}
+          <View
+            ref={plannerFormScrollContainerRef}
+            style={styles.formScrollContainer}
+            onFocus={Platform.OS === 'web' ? handlePlannerInputFocus : undefined}
           >
+            <ScrollView
+              ref={plannerFormScrollRef}
+              style={[styles.formScrollView, WEB_FORM_SCROLL_STYLE]}
+              keyboardShouldPersistTaps="handled"
+              onFocus={handlePlannerInputFocus}
+              onFocusCapture={handlePlannerInputFocus}
+              onScroll={(event) => {
+                plannerScrollOffsetRef.current = event.nativeEvent.contentOffset.y;
+              }}
+              scrollEventThrottle={16}
+              contentContainerStyle={{
+                paddingHorizontal: isSm ? 24 : 20,
+                paddingTop: 16,
+                paddingBottom: plannerKeyboardVisible ? 36 : 24,
+                gap: 16,
+              }}
+            >
             <Text style={{ textAlign: 'center', fontSize: isSm ? 24 : 20, fontWeight: '800', color: theme.textPrimary }}>
               {isEditing ? `Edit ${cat.singular}` : `New ${cat.singular}`}
             </Text>
@@ -3093,7 +3297,7 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
                   </View>
                 </View>
 
-                <View style={[styles.formCard, { backgroundColor: theme.bgSurface, borderColor: theme.borderDefault }]}>
+                <View style={[styles.formCard, { backgroundColor: isDark ? theme.bgSurface : '#FFFFFF', borderColor: isDark ? theme.borderDefault : '#E2E8F0' }]}>
                   <Text style={[styles.formLabel, { color: theme.textMuted }]}>WHEN</Text>
 
                   <GeminiPlannerSchedule
@@ -3246,7 +3450,7 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
                   </TouchableOpacity>
                 </View>
 
-                <View style={[styles.formCard, { backgroundColor: theme.bgSurface, borderColor: theme.borderDefault }]}>
+                <View style={[styles.formCard, { backgroundColor: isDark ? theme.bgSurface : '#FFFFFF', borderColor: isDark ? theme.borderDefault : '#E2E8F0' }]}>
                   <Text style={[styles.formLabel, { color: theme.textMuted }]}>DATE &amp; TIME</Text>
                   <GeminiPlannerSchedule
                     pickerOnly
@@ -3282,9 +3486,23 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
                 </View>
               </>
             )}
-            {/* Final action section: it belongs to the form content and must
-                scroll with the fields instead of covering them. */}
-            <View style={{ flexDirection: 'row', gap: 10, paddingTop: 8, paddingBottom: 16 }}>
+            </ScrollView>
+          </View>
+
+          {/* Sticky Footer Action Bar */}
+          <View
+            style={[
+              styles.sheetFooter,
+              {
+                borderTopColor: theme.borderSubtle,
+                backgroundColor: theme.bgSurface,
+                flexShrink: 0,
+                flexDirection: 'row',
+                gap: 10,
+                paddingBottom: Math.max(14, plannerKeyboardVisible ? 12 : insets.bottom),
+              },
+            ]}
+          >
             <TouchableOpacity
               activeOpacity={0.9}
               onPress={handleFormSubmit}
@@ -3306,8 +3524,7 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
             >
               <Text style={{ fontSize: 14, fontWeight: '700', color: theme.blueSoftText }}>Cancel</Text>
             </TouchableOpacity>
-            </View>
-          </ScrollView>
+          </View>
         </>
       );
     }
@@ -3373,7 +3590,7 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
 
     return (
       <>
-        <View style={[styles.sheetHeader, { borderBottomColor: theme.borderSubtle, alignItems: 'center' }]}>
+        <View style={[styles.sheetHeader, { borderBottomColor: theme.borderSubtle, alignItems: 'center', flexShrink: 0 }]}>
           <TouchableOpacity
             onPress={() => {
               setSheetMode('plans');
@@ -3394,7 +3611,7 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
           </TouchableOpacity>
         </View>
 
-        <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: isSm ? 24 : 20, paddingVertical: 20, gap: 20 }}>
+        <ScrollView style={[{ flex: 1, minHeight: 0 }, WEB_FORM_SCROLL_STYLE]} contentContainerStyle={{ paddingHorizontal: isSm ? 24 : 20, paddingVertical: 20, gap: 20 }}>
           <View>
             <View style={[styles.detailCatPill, { backgroundColor: pillBg }]}>
               <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: cat.dotBg }} />
@@ -3501,7 +3718,7 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
           )}
         </ScrollView>
 
-        <View style={[styles.sheetFooter, { borderTopColor: theme.borderSubtle, flexDirection: 'row', gap: 12 }]}>
+        <View style={[styles.sheetFooter, { borderTopColor: theme.borderSubtle, backgroundColor: theme.bgSurface, flexShrink: 0, flexDirection: 'row', gap: 12, paddingBottom: Math.max(14, insets.bottom) }]}>
           <TouchableOpacity
             activeOpacity={0.85}
             onPress={() => setPendingDeleteId(plan.id)}
@@ -4359,11 +4576,14 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
       {/* =================================================================== */}
       <Modal visible={sheetMounted} transparent animationType="none" onRequestClose={closeBottomSheet}>
         <KeyboardAvoidingView
-          // RN Modal uses a separate Android Dialog window. Keep one explicit
-          // height adjustment for that window; the sheet itself then fills the
-          // resized space without an extra inset or independently moving footer.
           behavior={Platform.OS === 'ios' ? 'padding' : Platform.OS === 'android' ? 'height' : undefined}
-          style={{ flex: 1, justifyContent: 'flex-end', alignItems: 'center' }}
+          style={[
+            { flex: 1, justifyContent: 'flex-end', alignItems: 'center' },
+            Platform.OS === 'web' && [
+              { paddingBottom: webKeyboardInset },
+              WEB_KEYBOARD_WRAPPER_TRANSITION,
+            ],
+          ]}
         >
           <Animated.View
             style={[
@@ -4377,9 +4597,23 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
           <Animated.View
             style={[
               styles.bottomSheetPanel,
+              Platform.OS === 'web'
+                ? [
+                    {
+                      height: webViewportHeight
+                        ? Math.round(webViewportHeight * (plannerKeyboardVisible ? 0.96 : 0.9))
+                        : '90%',
+                      maxHeight: webViewportHeight
+                        ? Math.round(webViewportHeight * (plannerKeyboardVisible ? 0.96 : 0.9))
+                        : ('90dvh' as any),
+                    },
+                    WEB_SHEET_PANEL_TRANSITION,
+                  ]
+                : {
+                    height: '92%',
+                    maxHeight: '100%',
+                  },
               {
-                height: plannerKeyboardVisible ? '100%' : '90%',
-                maxHeight: '100%',
                 backgroundColor: theme.bgSurface,
                 borderTopColor: theme.borderDefault,
                 transform: [{ translateY: sheetTranslateY }],
@@ -4387,7 +4621,7 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
             ]}
           >
             {/* Drag Handle Pill */}
-            <View style={{ paddingTop: 12, paddingBottom: 4, alignItems: 'center' }}>
+            <View style={{ paddingTop: 12, paddingBottom: 4, alignItems: 'center', flexShrink: 0 }}>
               <View style={{ width: 44, height: 6, borderRadius: 999, backgroundColor: theme.dragHandle }} />
             </View>
 
@@ -5244,11 +5478,21 @@ const styles = StyleSheet.create({
     paddingTop: 4,
     paddingBottom: 12,
     borderBottomWidth: 1,
+    flexShrink: 0,
+  },
+  formScrollContainer: {
+    flex: 1,
+    minHeight: 0,
+  },
+  formScrollView: {
+    flex: 1,
+    minHeight: 0,
   },
   sheetFooter: {
     paddingHorizontal: 20,
     paddingVertical: 14,
     borderTopWidth: 1,
+    flexShrink: 0,
   },
   iconBtnSmall: {
     padding: 8,

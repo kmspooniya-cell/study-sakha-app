@@ -18,7 +18,7 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import Svg, { Circle, Path, Rect } from 'react-native-svg';
 import { DateTimePickerAndroid } from '@react-native-community/datetimepicker';
 import { WebDatePicker } from './NativeSchedulePickers';
 import { MaterialDatePickerModal, MaterialTimePickerModal, type SchedulePickerTarget } from './MaterialSchedulePickers';
@@ -245,13 +245,72 @@ const AllDayToggle: React.FC<AllDayToggleProps> = ({ value, onToggle }) => {
 };
 /* eslint-enable react-hooks/refs */
 
+const ScheduleSunIcon: React.FC<{ size?: number; color?: string }> = ({ size = 18, color = '#94A3B8' }) => (
+  <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+    <Circle cx="12" cy="12" r="4" stroke={color} strokeWidth={1.75} />
+    <Path
+      d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32l1.41 1.41M2 12h2m16 0h2M4.93 19.07l1.41-1.41m11.32-11.32l1.41-1.41"
+      stroke={color}
+      strokeWidth={1.75}
+      strokeLinecap="round"
+    />
+  </Svg>
+);
+
+const ScheduleCalendarIcon: React.FC<{ size?: number; color?: string }> = ({ size = 15, color = '#94A3B8' }) => (
+  <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+    <Rect x="3" y="4" width="18" height="18" rx="2.5" stroke={color} strokeWidth={1.75} />
+    <Path d="M16 2v4M8 2v4M3 10h18" stroke={color} strokeWidth={1.75} strokeLinecap="round" />
+  </Svg>
+);
+
+const ScheduleClockIcon: React.FC<{ size?: number; color?: string }> = ({ size = 15, color = '#94A3B8' }) => (
+  <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+    <Circle cx="12" cy="12" r="9" stroke={color} strokeWidth={1.75} />
+    <Path d="M12 7v5l3.2 2" stroke={color} strokeWidth={1.75} strokeLinecap="round" strokeLinejoin="round" />
+  </Svg>
+);
+
+const ScheduleRepeatIcon: React.FC<{ size?: number; color?: string }> = ({ size = 18, color = '#94A3B8' }) => (
+  <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+    <Path
+      d="M17 2l4 4-4 4M3 11V9a4 4 0 014-4h14M7 22l-4-4 4-4M21 13v2a4 4 0 01-4 4H3"
+      stroke={color}
+      strokeWidth={1.75}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    />
+  </Svg>
+);
+
+const ScheduleChevronRightIcon: React.FC<{ size?: number; color?: string }> = ({ size = 15, color = '#94A3B8' }) => (
+  <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+    <Path d="M9 18l6-6-6-6" stroke={color} strokeWidth={1.75} strokeLinecap="round" strokeLinejoin="round" />
+  </Svg>
+);
+
+const ScheduleCheckIcon: React.FC<{ size?: number; color?: string }> = ({ size = 18, color = '#94A3B8' }) => (
+  <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+    <Path d="M5 13l4 4L19 7" stroke={color} strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" />
+  </Svg>
+);
+
 // ============================================================================
 // 5. MAIN SCHEDULE SECTION COMPONENT
 // ============================================================================
 
 const StudySakhaScheduleSection = forwardRef<StudySakhaScheduleRef, StudySakhaScheduleProps>(
   ({ initialDate, initialValues, syncKey, availableContentWidth, onChange, pickerOnly = false }, ref) => {
-    const { colors } = useTheme();
+    const themeContext = useTheme() as Partial<ReturnType<typeof useTheme>> | undefined;
+    const isDark = themeContext?.scheme === 'dark';
+    const colors = themeContext?.colors;
+    const primaryTextColor = isDark ? (colors?.textPrimary ?? '#F1F5F9') : '#334155';
+    const sectionLabelColor = isDark ? (colors?.textSecondary ?? '#CBD5E1') : '#64748B';
+    const microLabelColor = isDark ? (colors?.textMuted ?? '#94A3B8') : '#94A3B8';
+    const iconColor = isDark ? (colors?.textMuted ?? '#94A3B8') : '#94A3B8';
+    const tileBgColor = isDark ? (colors?.surfaceAlt ?? '#1B222E') : '#F1F4F8';
+    const dividerColor = isDark ? (colors?.borderSubtle ?? '#1E2634') : '#F1F5F9';
+    const compactTiles = typeof availableContentWidth === 'number' && availableContentWidth > 0 && availableContentWidth < 340;
     const today = useMemo(() => {
       const n = new Date();
       return makeDate(n.getFullYear(), n.getMonth(), n.getDate());
@@ -575,77 +634,132 @@ const StudySakhaScheduleSection = forwardRef<StudySakhaScheduleRef, StudySakhaSc
     return (
       <View style={styles.wrapper}>
         {/* ================================================================ */}
-        {/* MAIN SCHEDULE CARD (Exact Screenshot 2 Layout)                   */}
+        {/* MAIN SCHEDULE CONTENT (Single outer card provided by parent)     */}
         {/* ================================================================ */}
-        <View style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+        <View style={styles.cardInner}>
           {/* ROW 1: All day + Green Toggle Switch */}
-          {!pickerOnly ? <View style={styles.allDayRow}>
-            <View style={styles.rowLeftGroup}>
-              <Ionicons name="sunny-outline" size={20} color="#94a3b8" />
-              <Text style={[styles.rowLabel, { color: colors.text } ]}>All day</Text>
-            </View>
-            <AllDayToggle value={allDay} onToggle={() => setAllDay((prev) => !prev)} />
-          </View> : null}
+          {!pickerOnly ? (
+            <>
+              <View style={styles.allDayRow}>
+                <View style={styles.rowLeftGroup}>
+                  <ScheduleSunIcon size={18} color={iconColor} />
+                  <Text style={[styles.rowLabel, { color: primaryTextColor }]}>All day</Text>
+                </View>
+                <AllDayToggle value={allDay} onToggle={() => setAllDay((prev) => !prev)} />
+              </View>
+              <View style={[styles.sectionDivider, { backgroundColor: dividerColor }]} />
+            </>
+          ) : null}
 
-          <View style={styles.scheduleSection}>
-            <Text style={[styles.scheduleHeading, { color: colors.text }]}>Start</Text>
-            <View style={styles.pickerBoxesRow}>
-              <TouchableOpacity activeOpacity={0.75} onPress={() => openScheduleDatePicker('start')} style={[styles.pickerBox, { backgroundColor: colors.surfaceAlt }, allDay && styles.pickerBoxFull]}>
-                <Text style={[styles.pickerMicroLabel, { color: colors.textMuted }]}>DATE</Text>
+          <View style={[styles.scheduleSection, pickerOnly && styles.scheduleSectionFirst]}>
+            <Text style={[styles.scheduleHeading, { color: sectionLabelColor }]}>Start</Text>
+            <View style={[styles.pickerBoxesRow, compactTiles && styles.pickerBoxesRowCompact]}>
+              <TouchableOpacity
+                activeOpacity={0.75}
+                onPress={() => openScheduleDatePicker('start')}
+                style={[styles.pickerBox, { backgroundColor: tileBgColor }, allDay && styles.pickerBoxFull]}
+              >
+                <Text style={[styles.pickerMicroLabel, { color: microLabelColor }]}>DATE</Text>
                 <View style={styles.pickerValueLine}>
-                  <Ionicons name="calendar-outline" size={16} color={colors.textSecondary} />
-                  <Text numberOfLines={1} style={[styles.pickerValue, { color: colors.text }]}>{formatPickerDateLabel(startDate)}</Text>
+                  <ScheduleCalendarIcon size={15} color={iconColor} />
+                  <Text
+                    numberOfLines={1}
+                    adjustsFontSizeToFit
+                    minimumFontScale={0.88}
+                    style={[styles.pickerValue, { color: primaryTextColor }]}
+                  >
+                    {formatPickerDateLabel(startDate)}
+                  </Text>
                 </View>
               </TouchableOpacity>
-              {!allDay && <TouchableOpacity activeOpacity={0.75} onPress={() => openScheduleTimePicker('start')} style={[styles.pickerBox, { backgroundColor: colors.surfaceAlt }]}>
-                <Text style={[styles.pickerMicroLabel, { color: colors.textMuted }]}>TIME</Text>
-                <View style={styles.pickerValueLine}>
-                  <Ionicons name="time-outline" size={16} color={colors.textSecondary} />
-                  <Text numberOfLines={1} style={[styles.pickerValue, { color: colors.text }]}>{formatPickerTimeLabel(startMin)}</Text>
-                </View>
-              </TouchableOpacity>}
+              {!allDay && (
+                <TouchableOpacity
+                  activeOpacity={0.75}
+                  onPress={() => openScheduleTimePicker('start')}
+                  style={[styles.pickerBox, { backgroundColor: tileBgColor }]}
+                >
+                  <Text style={[styles.pickerMicroLabel, { color: microLabelColor }]}>TIME</Text>
+                  <View style={styles.pickerValueLine}>
+                    <ScheduleClockIcon size={15} color={iconColor} />
+                    <Text
+                      numberOfLines={1}
+                      adjustsFontSizeToFit
+                      minimumFontScale={0.88}
+                      style={[styles.pickerValue, { color: primaryTextColor }]}
+                    >
+                      {formatPickerTimeLabel(startMin)}
+                    </Text>
+                  </View>
+                </TouchableOpacity>
+              )}
             </View>
           </View>
 
-          <View style={styles.sectionDivider} />
+          <View style={[styles.sectionDivider, { backgroundColor: dividerColor }]} />
 
-          <View style={styles.scheduleSection}>
-            <Text style={[styles.scheduleHeading, { color: colors.text }]}>End</Text>
-            <View style={styles.pickerBoxesRow}>
-              <TouchableOpacity activeOpacity={0.75} onPress={() => openScheduleDatePicker('end')} style={[styles.pickerBox, { backgroundColor: colors.surfaceAlt }, allDay && styles.pickerBoxFull]}>
-                <Text style={[styles.pickerMicroLabel, { color: colors.textMuted }]}>DATE</Text>
+          <View style={[styles.scheduleSection, pickerOnly && styles.scheduleSectionLast]}>
+            <Text style={[styles.scheduleHeading, { color: sectionLabelColor }]}>End</Text>
+            <View style={[styles.pickerBoxesRow, compactTiles && styles.pickerBoxesRowCompact]}>
+              <TouchableOpacity
+                activeOpacity={0.75}
+                onPress={() => openScheduleDatePicker('end')}
+                style={[styles.pickerBox, { backgroundColor: tileBgColor }, allDay && styles.pickerBoxFull]}
+              >
+                <Text style={[styles.pickerMicroLabel, { color: microLabelColor }]}>DATE</Text>
                 <View style={styles.pickerValueLine}>
-                  <Ionicons name="calendar-outline" size={16} color={colors.textSecondary} />
-                  <Text numberOfLines={1} style={[styles.pickerValue, { color: colors.text }]}>{formatPickerDateLabel(endDate)}</Text>
+                  <ScheduleCalendarIcon size={15} color={iconColor} />
+                  <Text
+                    numberOfLines={1}
+                    adjustsFontSizeToFit
+                    minimumFontScale={0.88}
+                    style={[styles.pickerValue, { color: primaryTextColor }]}
+                  >
+                    {formatPickerDateLabel(endDate)}
+                  </Text>
                 </View>
               </TouchableOpacity>
-              {!allDay && <TouchableOpacity activeOpacity={0.75} onPress={() => openScheduleTimePicker('end')} style={[styles.pickerBox, { backgroundColor: colors.surfaceAlt }]}>
-                <Text style={[styles.pickerMicroLabel, { color: colors.textMuted }]}>TIME</Text>
-                <View style={styles.pickerValueLine}>
-                  <Ionicons name="time-outline" size={16} color={colors.textSecondary} />
-                  <Text numberOfLines={1} style={[styles.pickerValue, { color: colors.text }]}>{formatPickerTimeLabel(endMin)}</Text>
-                </View>
-              </TouchableOpacity>}
+              {!allDay && (
+                <TouchableOpacity
+                  activeOpacity={0.75}
+                  onPress={() => openScheduleTimePicker('end')}
+                  style={[styles.pickerBox, { backgroundColor: tileBgColor }]}
+                >
+                  <Text style={[styles.pickerMicroLabel, { color: microLabelColor }]}>TIME</Text>
+                  <View style={styles.pickerValueLine}>
+                    <ScheduleClockIcon size={15} color={iconColor} />
+                    <Text
+                      numberOfLines={1}
+                      adjustsFontSizeToFit
+                      minimumFontScale={0.88}
+                      style={[styles.pickerValue, { color: primaryTextColor }]}
+                    >
+                      {formatPickerTimeLabel(endMin)}
+                    </Text>
+                  </View>
+                </TouchableOpacity>
+              )}
             </View>
           </View>
 
           {/* ROW 4 & 5: Repeat + Repeat end */}
           {!pickerOnly ? <>
-            <View style={styles.sectionDivider} />
+            <View style={[styles.sectionDivider, { backgroundColor: dividerColor }]} />
             <View style={styles.repeatBlock}>
             <TouchableOpacity
               activeOpacity={0.65}
               onPress={() => setRepeatMenuVisible(true)}
-              style={styles.repeatRow}
+              style={[styles.repeatRow, isRepeating && styles.repeatRowWithEnd]}
             >
               <View style={styles.rowLeftGroup}>
-                <Ionicons name="repeat-outline" size={20} color={colors.textMuted} />
-                <Text style={[styles.repeatRowLabel, { color: colors.text }]}>Repeat</Text>
+                <ScheduleRepeatIcon size={18} color={iconColor} />
+                <Text style={[styles.repeatRowLabel, { color: primaryTextColor }]}>Repeat</Text>
               </View>
 
               <View style={styles.rowRightChevron}>
-                <Text style={[styles.repeatValueText, isRepeating && styles.repeatValueTextActive]}>{repeatDisplayLabel}</Text>
-                <Ionicons name="chevron-forward" size={16} color={colors.textMuted} />
+                <Text style={[styles.repeatValueText, { color: sectionLabelColor }, isRepeating && styles.repeatValueTextActive]}>
+                  {repeatDisplayLabel}
+                </Text>
+                <ScheduleChevronRightIcon size={15} color={iconColor} />
               </View>
             </TouchableOpacity>
 
@@ -656,12 +770,12 @@ const StudySakhaScheduleSection = forwardRef<StudySakhaScheduleRef, StudySakhaSc
                 onPress={handleOpenRepeatEnd}
                 style={styles.repeatEndRow}
               >
-                  <Text style={styles.repeatRowLabel}>Repeat end</Text>
+                  <Text style={[styles.repeatRowLabel, { color: primaryTextColor }]}>Repeat end</Text>
                 <View style={styles.rowRightChevron}>
-                  <Text style={styles.repeatValueText}>
+                  <Text style={[styles.repeatValueText, { color: sectionLabelColor }]}>
                     {repeatEndType === 'never' ? 'Never' : formatRepeatEndDate(repeatEndDate)}
                   </Text>
-                  <Ionicons name="chevron-forward" size={16} color="#94a3b8" />
+                  <ScheduleChevronRightIcon size={15} color={iconColor} />
                 </View>
               </TouchableOpacity>
             )}
@@ -701,7 +815,7 @@ const StudySakhaScheduleSection = forwardRef<StudySakhaScheduleRef, StudySakhaSc
                   >
                     <View style={styles.repeatCheckSlot}>
                       {selected && (
-                        <Ionicons name="checkmark" size={20} color="#94a3b8" />
+                        <ScheduleCheckIcon size={18} color="#94a3b8" />
                       )}
                     </View>
                     <Text style={styles.repeatMenuText}>{opt.label}</Text>
@@ -868,50 +982,33 @@ const styles = StyleSheet.create({
     width: '100%',
   },
 
-  // Main Card
-  card: {
-    borderRadius: 20,
-    borderWidth: 1,
-    borderColor: '#e5e7eb',
-    backgroundColor: '#ffffff',
-    paddingHorizontal: 16,
-    paddingVertical: 0,
-    ...Platform.select({
-      ios: {
-        shadowColor: '#0f172a',
-        shadowOffset: { width: 0, height: 1 },
-        shadowOpacity: 0.04,
-        shadowRadius: 4,
-      },
-      android: {
-        elevation: 1,
-      },
-    }),
+  // Flat inner container (parent card supplies the single outer border & padding)
+  cardInner: {
+    width: '100%',
   },
 
   // Row 1: All day
   allDayRow: {
-    paddingVertical: 14,
+    paddingTop: 0,
+    paddingBottom: 14,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    borderBottomWidth: 1,
-    borderBottomColor: '#f3f4f6',
   },
   rowLeftGroup: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 14,
+    gap: 12,
   },
   rowLabel: {
-    fontSize: 17,
-    fontWeight: '700',
-    color: '#1e1e1e',
-  },
-  rowValue: {
     fontSize: 15,
     fontWeight: '400',
-    color: '#475569',
+    color: '#334155',
+  },
+  rowValue: {
+    fontSize: 14,
+    fontWeight: '400',
+    color: '#334155',
     fontVariant: ['tabular-nums'],
   },
 
@@ -941,26 +1038,41 @@ const styles = StyleSheet.create({
     }),
   },
 
-  scheduleSection: { paddingVertical: 14, gap: 12 },
-  scheduleHeading: { fontSize: 17, fontWeight: '700', color: '#1e1e1e' },
+  scheduleSection: { paddingVertical: 14, gap: 10 },
+  scheduleSectionFirst: { paddingTop: 0 },
+  scheduleSectionLast: { paddingBottom: 0 },
+  scheduleHeading: { fontSize: 13, fontWeight: '500', color: '#64748B' },
   pickerBoxesRow: { flexDirection: 'row', gap: 10 },
-  pickerBox: { flex: 1, minWidth: 0, backgroundColor: '#f3f4f6', borderRadius: 16, paddingHorizontal: 13, paddingVertical: 12, gap: 6 },
+  pickerBoxesRowCompact: { gap: 8 },
+  pickerBox: { flex: 1, minWidth: 0, backgroundColor: '#F1F4F8', borderRadius: 12, paddingHorizontal: 11, paddingVertical: 11, gap: 6 },
   pickerBoxFull: { flexBasis: 0 },
-  pickerMicroLabel: { color: '#6b7280', fontSize: 11.5, fontWeight: '500', letterSpacing: 0.5 },
-  pickerValueLine: { flexDirection: 'row', alignItems: 'center', gap: 7 },
-  pickerValue: { flex: 1, minWidth: 0, color: '#1e1e1e', fontSize: 15, fontWeight: '700' },
-  sectionDivider: { height: 1, backgroundColor: '#f3f4f6' },
+  pickerMicroLabel: { color: '#94A3B8', fontSize: 10.5, fontWeight: '500', textTransform: 'uppercase', letterSpacing: 0.55 },
+  pickerValueLine: { flexDirection: 'row', alignItems: 'center', gap: 6, minWidth: 0 },
+  pickerValue: {
+    flex: 1,
+    minWidth: 0,
+    color: '#334155',
+    fontSize: 14,
+    fontWeight: '400',
+    fontVariant: ['tabular-nums'],
+    ...(Platform.OS === 'web' ? ({ whiteSpace: 'nowrap' } as Record<string, string>) : {}),
+  },
+  sectionDivider: { height: 1, backgroundColor: '#F1F5F9' },
 
   // Row 4 & 5: Repeat & Repeat End
   repeatBlock: {
     paddingVertical: 0,
   },
-  repeatRowLabel: { fontSize: 15.5, fontWeight: '500', color: '#1e1e1e' },
+  repeatRowLabel: { fontSize: 15, fontWeight: '400', color: '#334155' },
   repeatRow: {
-    paddingVertical: 13,
+    paddingTop: 14,
+    paddingBottom: 0,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+  },
+  repeatRowWithEnd: {
+    paddingBottom: 10,
   },
   repeatSubLabel: {
     fontSize: 13,
@@ -973,15 +1085,16 @@ const styles = StyleSheet.create({
     gap: 5,
   },
   repeatValueText: {
-    fontSize: 15,
+    fontSize: 14,
     fontWeight: '400',
-    color: '#64748b',
+    color: '#64748B',
     fontVariant: ['tabular-nums'],
   },
-  repeatValueTextActive: { color: '#00897b', fontWeight: '600' },
+  repeatValueTextActive: { color: '#00897b', fontWeight: '500' },
   repeatEndRow: {
-    paddingVertical: 12,
-    paddingLeft: 34,
+    paddingTop: 6,
+    paddingBottom: 0,
+    paddingLeft: 30,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
