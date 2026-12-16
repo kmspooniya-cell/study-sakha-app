@@ -2,11 +2,17 @@ import React from 'react';
 import { ActivityIndicator, Pressable, Text, TextInput, View } from 'react-native';
 import { ChevronLeft, MoreVertical, Plus, Search, X } from 'lucide-react-native';
 import { useTheme } from '../../lib/theme';
+import { GroupAvatar } from '../../src/features/groups/components/GroupAvatar';
+import type { BitmojiId, GroupIconType } from '../../src/features/groups/types/groupCreator';
 
 export interface GroupChatHeaderProps {
   groupName: string;
   shortName: string;
   accentHex: string;
+  iconType?: GroupIconType;
+  bitmojiId?: BitmojiId | null;
+  auraIndex?: number;
+  imageUri?: string | null;
   membersCount?: number;
   memberLimit?: number;
   liveMemberCount: number;
@@ -26,6 +32,10 @@ export const GroupChatHeader = React.memo(function GroupChatHeader({
   groupName,
   shortName,
   accentHex,
+  iconType,
+  bitmojiId,
+  auraIndex,
+  imageUri,
   membersCount,
   memberLimit,
   liveMemberCount,
@@ -40,7 +50,7 @@ export const GroupChatHeader = React.memo(function GroupChatHeader({
   onToggleSearch,
   onChangeSearchQuery,
 }: GroupChatHeaderProps) {
-  const { colors, f } = useTheme();
+  const { colors, scheme, f } = useTheme();
 
   return (
     <View
@@ -79,21 +89,18 @@ export const GroupChatHeader = React.memo(function GroupChatHeader({
           <ChevronLeft size={22} color={colors.textPrimary} />
         </Pressable>
 
-        <View
-          style={{
-            width: 38,
-            height: 38,
-            borderRadius: 19,
-            backgroundColor: accentHex,
-            alignItems: 'center',
-            justifyContent: 'center',
-            flexShrink: 0,
-          }}
-        >
-          <Text style={{ color: '#FFFFFF', fontWeight: '700', fontSize: f(13.5) }}>
-            {shortName}
-          </Text>
-        </View>
+        <GroupAvatar
+          iconType={iconType ?? 'initials'}
+          bitmojiId={bitmojiId}
+          auraIndex={auraIndex}
+          imageUri={imageUri}
+          initials={shortName}
+          fallbackBg={accentHex}
+          size={38}
+          borderRadius={12}
+          isDark={scheme === 'dark'}
+          uidPrefix="detail_header"
+        />
 
         <View style={{ flex: 1, minWidth: 0 }}>
           <Text

@@ -109,6 +109,15 @@ import {
 import { FocusSessionSetupModal } from '../components/FocusSessionSetupModal';
 import type { FocusSessionSetup } from '../components/FocusSessionSetupModal';
 import { SmartStudyRoomScreen } from '../screens/SmartStudyRoomScreen';
+import { CreateGroupFab } from '../src/features/groups/components/CreateGroupFab';
+import { CreateGroupModal } from '../src/features/groups/components/CreateGroupModal';
+import { GroupAvatar } from '../src/features/groups/components/GroupAvatar';
+import {
+  BITMOJI_AURAS,
+  type BitmojiId,
+  type CreateGroupPayload,
+  type GroupIconType,
+} from '../src/features/groups/types/groupCreator';
 import type { AppNavigation, AppRoute } from '../lib/navigation';
 import { useTheme } from '../lib/theme';
 import { SSDSSurface, SSDSText, useSSDSTheme } from '../lib/ssds';
@@ -241,11 +250,35 @@ interface GroupItem {
   unreadCount: number;
   activeRoomLabel: string;
   accentHex: string;
+  iconType?: GroupIconType;
+  bitmojiId?: BitmojiId | null;
+  auraIndex?: number;
+  imageUri?: string | null;
+  hasPassword?: boolean;
+  category?: string;
   treeLevel: number;
   treeXp: number;
   matchReason: string;
   dataSource?: 'backend' | 'fixture';
 }
+
+interface PersistedGroupCreatorMeta {
+  shortName: string;
+  description: string;
+  exam: string;
+  subject: string;
+  category: string;
+  dailyTargetHours: number;
+  memberLimit: number;
+  hasPassword: boolean;
+  iconType: GroupIconType;
+  bitmojiId: BitmojiId | null;
+  auraIndex: number;
+  imageUri: string | null;
+  accentHex: string;
+}
+
+const GROUP_CREATOR_META_STORAGE_PREFIX = 'sakha-group-creator-meta-v1';
 
 interface StudyRoom {
   id: GroupRoomId;
@@ -1613,18 +1646,7 @@ export default function StudySakhaGroupsRN() {
   const [notifications, setNotifications] = useState<GroupNotification[]>([]);
   const [notifFilter, setNotifFilter] = useState('All');
   const [showCreateModal, setShowCreateModal] = useState(false);
-  const [createStep, setCreateStep] = useState(1);
-  const [newGroupForm, setNewGroupForm] = useState({
-    name: '',
-    description: '',
-    exam: 'RAS',
-    type: 'General Study' as 'General Study' | 'Cam Study',
-    dailyTargetHours: 6,
-    memberLimit: 50,
-    privacy: 'Public' as 'Public' | 'Private',
-    joinMethod: 'Open Join' as GroupItem['joinMethod'],
-    language: 'Bilingual',
-  });
+  const groupCreatorMetaRef = useRef<Record<string, PersistedGroupCreatorMeta>>({});
   const [joinModalGroup, setJoinModalGroup] = useState<GroupItem | null>(null);
   const [showSettingsModal, setShowSettingsModal] = useState(false);
   const [settingsTab, setSettingsTab] = useState<'general' | 'privacy' | 'log'>('general');
@@ -1803,6 +1825,20 @@ export default function StudySakhaGroupsRN() {
       setGroupMembershipLoadError(null);
     }
     try {
+      const metaKey = `${GROUP_CREATOR_META_STORAGE_PREFIX}:${roomUser.id}`;
+      let savedMetaMap = groupCreatorMetaRef.current;
+      try {
+        const rawMeta = await AsyncStorage.getItem(metaKey);
+        if (rawMeta) {
+          const parsed = JSON.parse(rawMeta) as Record<string, PersistedGroupCreatorMeta>;
+          if (parsed && typeof parsed === 'object') {
+            savedMetaMap = { ...parsed, ...savedMetaMap };
+            groupCreatorMetaRef.current = savedMetaMap;
+          }
+        }
+      } catch {
+        // Ignore malformed local visual cache
+      }
       const discoverable = await listDiscoverableStudyGroups(roomUser.id);
       if (requestId !== groupMembershipRequest.current) return;
       setGroupMembershipLoadError(null);
@@ -1810,26 +1846,33 @@ export default function StudySakhaGroupsRN() {
         const previousById = new Map(current.map((group) => [group.id, group]));
         return discoverable.map((group) => {
           const prev = previousById.get(group.id);
+          const meta = savedMetaMap[group.id];
           return {
             id: group.id,
             name: group.name,
-            shortName: prev?.shortName ?? group.name.slice(0, 2).toUpperCase(),
-            description: prev?.description ?? (group.privacy === 'Public'
+            shortName: prev?.shortName ?? meta?.shortName ?? group.name.slice(0, 2).toUpperCase(),
+            description: prev?.description ?? meta?.description ?? (group.privacy === 'Public'
               ? 'Public Study Sakha group open for collaborative exam preparation.'
               : 'Private Study Sakha group.'),
-            exam: prev?.exam ?? 'General',
-            subject: prev?.subject ?? 'General Study',
+            exam: prev?.exam ?? meta?.exam ?? 'General',
+            subject: prev?.subject ?? meta?.subject ?? 'General Study',
+            category: prev?.category ?? meta?.category,
             type: prev?.type ?? 'General Study',
             privacy: group.privacy,
             joinMethod: group.joinMethod,
+            hasPassword: prev?.hasPassword ?? meta?.hasPassword ?? group.joinMethod === 'Password Protected',
             language: prev?.language ?? 'Bilingual',
             membersCount: group.memberCount,
-            memberLimit: prev?.memberLimit,
-            dailyTargetHours: prev?.dailyTargetHours,
+            memberLimit: prev?.memberLimit ?? meta?.memberLimit,
+            dailyTargetHours: prev?.dailyTargetHours ?? meta?.dailyTargetHours,
+            iconType: prev?.iconType ?? meta?.iconType,
+            bitmojiId: prev?.bitmojiId ?? meta?.bitmojiId,
+            auraIndex: prev?.auraIndex ?? meta?.auraIndex,
+            imageUri: prev?.imageUri ?? meta?.imageUri,
             joined: group.isMember,
             unreadCount: prev?.unreadCount ?? 0,
             activeRoomLabel: prev?.activeRoomLabel ?? 'Silent Focus Hall',
-            accentHex: prev?.accentHex ?? '#2563EB',
+            accentHex: prev?.accentHex ?? meta?.accentHex ?? '#2563EB',
             treeLevel: prev?.treeLevel ?? 1,
             treeXp: prev?.treeXp ?? 0,
             matchReason: group.isMember
@@ -2257,25 +2300,47 @@ export default function StudySakhaGroupsRN() {
     }
   };
 
-  const handleCreateGroup = async () => {
+  const handleCreateGroup = async (payload: CreateGroupPayload) => {
+    const hasPassword = payload.password.trim().length > 0;
+    const mappedPrivacy: GroupItem['privacy'] =
+      payload.joinMethod === 'approval' ? 'Private' : 'Public';
+    const mappedJoinMethod: GroupItem['joinMethod'] =
+      payload.joinMethod === 'approval'
+        ? 'Leader Approval'
+        : hasPassword
+        ? 'Password Protected'
+        : 'Open Join';
+    const examLabel = payload.category.split('·')[0]?.trim() || payload.category;
+    const accentHex =
+      payload.iconType === 'bitmoji'
+        ? BITMOJI_AURAS[payload.auraIndex]?.dot ?? '#2B6E63'
+        : '#2B6E63';
+
     const created: GroupItem = {
       id: `grp-${Date.now()}`,
-      name: newGroupForm.name.trim() || 'RAS 2026 Focus Circle',
-      shortName: (newGroupForm.name.trim() || 'RF').slice(0, 2).toUpperCase(),
+      name: payload.name.trim(),
+      shortName: payload.initials,
       description:
-        newGroupForm.description.trim() || 'Collaborative exam preparation group on Study Sakha.',
-      exam: newGroupForm.exam,
-      subject: 'General Preparation',
-      type: newGroupForm.type,
-      privacy: newGroupForm.privacy,
-      joinMethod: newGroupForm.joinMethod,
-      language: newGroupForm.language,
-      memberLimit: newGroupForm.memberLimit,
-      dailyTargetHours: newGroupForm.dailyTargetHours,
+        payload.intro.trim() || 'Collaborative exam preparation group on Study Sakha.',
+      exam: examLabel,
+      subject: payload.category,
+      category: payload.category,
+      type: 'General Study',
+      privacy: mappedPrivacy,
+      joinMethod: mappedJoinMethod,
+      hasPassword,
+      language: 'Bilingual',
+      membersCount: 1,
+      memberLimit: payload.capacity,
+      dailyTargetHours: payload.dailyGoal,
+      iconType: payload.iconType,
+      bitmojiId: payload.bitmojiId,
+      auraIndex: payload.auraIndex,
+      imageUri: payload.imageUri,
       joined: true,
       unreadCount: 0,
       activeRoomLabel: 'Ready to start first session',
-      accentHex: newGroupForm.type === 'Cam Study' ? '#0D9488' : '#2563EB',
+      accentHex,
       treeLevel: 1,
       treeXp: 15,
       matchReason: 'Created by You',
@@ -2290,14 +2355,39 @@ export default function StudySakhaGroupsRN() {
       });
     } catch (error) {
       showToast(error instanceof Error ? error.message : 'Could not create this group.');
-      return;
+      throw error;
     }
+
+    const metaRecord: PersistedGroupCreatorMeta = {
+      shortName: created.shortName,
+      description: created.description,
+      exam: created.exam,
+      subject: created.subject,
+      category: payload.category,
+      dailyTargetHours: payload.dailyGoal,
+      memberLimit: payload.capacity,
+      hasPassword,
+      iconType: payload.iconType,
+      bitmojiId: payload.bitmojiId,
+      auraIndex: payload.auraIndex,
+      imageUri: payload.imageUri,
+      accentHex,
+    };
+    groupCreatorMetaRef.current = {
+      ...groupCreatorMetaRef.current,
+      [created.id]: metaRecord,
+    };
+    if (roomUser?.id) {
+      void AsyncStorage.setItem(
+        `${GROUP_CREATOR_META_STORAGE_PREFIX}:${roomUser.id}`,
+        JSON.stringify(groupCreatorMetaRef.current)
+      ).catch(() => {});
+    }
+
     groupMembershipRequest.current += 1;
     setGroups((prev) => [created, ...prev]);
     setShowCreateModal(false);
-    setCreateStep(1);
-    handleOpenGroupDetail(created);
-    showToast(`Created "${created.name}" successfully!`);
+    showToast(`"${created.name}" created successfully!`);
   };
 
   const persistRoomUpdate = useCallback((sessionId: string, update: Parameters<typeof updateRoomSession>[1]) => {
@@ -3447,9 +3537,18 @@ export default function StudySakhaGroupsRN() {
         {/* Top Row */}
         <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', gap: 10 }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1 }}>
-            <View style={[styles.groupAvatar, { backgroundColor: g.accentHex }]}>
-              <Text style={styles.groupAvatarText}>{g.shortName}</Text>
-            </View>
+            <GroupAvatar
+              iconType={g.iconType ?? 'initials'}
+              bitmojiId={g.bitmojiId}
+              auraIndex={g.auraIndex}
+              imageUri={g.imageUri}
+              initials={g.shortName}
+              fallbackBg={g.accentHex}
+              size={44}
+              borderRadius={16}
+              isDark={scheme === 'dark'}
+              uidPrefix={`card_${g.id}`}
+            />
             <View style={{ flex: 1 }}>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
                 <Text numberOfLines={1} style={[styles.cardTitle, { color: theme.textPrimary, flexShrink: 1 }]}>
@@ -3550,15 +3649,31 @@ export default function StudySakhaGroupsRN() {
         },
       ]}
     >
-      <View style={[styles.groupAvatar, { backgroundColor: group.accentHex }]}>
-        <Text style={styles.groupAvatarText}>{group.shortName}</Text>
-      </View>
+      <GroupAvatar
+        iconType={group.iconType ?? 'initials'}
+        bitmojiId={group.bitmojiId}
+        auraIndex={group.auraIndex}
+        imageUri={group.imageUri}
+        initials={group.shortName}
+        fallbackBg={group.accentHex}
+        size={50}
+        borderRadius={16}
+        isDark={scheme === 'dark'}
+        uidPrefix={`list_${group.id}`}
+      />
       <View style={{ flex: 1, minWidth: 0 }}>
-        <Text numberOfLines={1} style={{ color: theme.textPrimary, fontSize: 15, fontWeight: '700' }}>
-          {group.name}
-        </Text>
-        <Text style={{ color: theme.textSecondary, fontSize: 12, marginTop: 4 }}>
-          {group.membersCount ?? 0} members
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+          <Text numberOfLines={1} style={{ color: theme.textPrimary, fontSize: 15, fontWeight: '700', flexShrink: 1 }}>
+            {group.name}
+          </Text>
+          {(group.hasPassword || group.joinMethod === 'Password Protected') && (
+            <Lock size={13} color={theme.textMuted} accessibilityLabel="Password protected" />
+          )}
+        </View>
+        <Text numberOfLines={1} style={{ color: theme.textSecondary, fontSize: 12, marginTop: 4 }}>
+          {group.membersCount ?? 0}
+          {group.memberLimit !== undefined ? `/${group.memberLimit}` : ''} members
+          {group.dailyTargetHours !== undefined ? ` • ${group.dailyTargetHours}h/day` : ''}
         </Text>
       </View>
       <ChevronRight size={20} strokeWidth={1.9} color={theme.textMuted} />
@@ -3573,15 +3688,31 @@ export default function StudySakhaGroupsRN() {
         accessibilityLabel={`Open ${group.name}`}
         style={{ flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 72 }}
       >
-        <View style={[styles.groupAvatar, { backgroundColor: group.accentHex }]}>
-          <Text style={styles.groupAvatarText}>{group.shortName}</Text>
-        </View>
+        <GroupAvatar
+          iconType={group.iconType ?? 'initials'}
+          bitmojiId={group.bitmojiId}
+          auraIndex={group.auraIndex}
+          imageUri={group.imageUri}
+          initials={group.shortName}
+          fallbackBg={group.accentHex}
+          size={50}
+          borderRadius={16}
+          isDark={scheme === 'dark'}
+          uidPrefix={`explore_${group.id}`}
+        />
         <View style={{ flex: 1, minWidth: 0 }}>
-          <Text numberOfLines={1} style={{ color: theme.textPrimary, fontSize: 15, fontWeight: '700' }}>
-            {group.name}
-          </Text>
-          <Text style={{ color: theme.textSecondary, fontSize: 12, marginTop: 4 }}>
-            {group.membersCount ?? 0} members
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+            <Text numberOfLines={1} style={{ color: theme.textPrimary, fontSize: 15, fontWeight: '700', flexShrink: 1 }}>
+              {group.name}
+            </Text>
+            {(group.hasPassword || group.joinMethod === 'Password Protected') && (
+              <Lock size={13} color={theme.textMuted} accessibilityLabel="Password protected" />
+            )}
+          </View>
+          <Text numberOfLines={1} style={{ color: theme.textSecondary, fontSize: 12, marginTop: 4 }}>
+            {group.membersCount ?? 0}
+            {group.memberLimit !== undefined ? `/${group.memberLimit}` : ''} members
+            {group.dailyTargetHours !== undefined ? ` • ${group.dailyTargetHours}h/day` : ''}
           </Text>
         </View>
       </Pressable>
@@ -3867,6 +3998,10 @@ export default function StudySakhaGroupsRN() {
           groupName={selectedGroup.name}
           shortName={selectedGroup.shortName}
           accentHex={selectedGroup.accentHex}
+          iconType={selectedGroup.iconType}
+          bitmojiId={selectedGroup.bitmojiId}
+          auraIndex={selectedGroup.auraIndex}
+          imageUri={selectedGroup.imageUri}
           membersCount={selectedGroup.membersCount}
           memberLimit={selectedGroup.memberLimit}
           liveMemberCount={liveMemberCount}
@@ -5773,24 +5908,11 @@ export default function StudySakhaGroupsRN() {
         )}
 
         {activeScreen === 'main' && (
-          <Pressable
-            onPress={() => {
-              setCreateStep(1);
-              setShowCreateModal(true);
-            }}
-            accessibilityRole="button"
-            accessibilityLabel="Create study group"
-            style={({ pressed }) => [
-              styles.floatingCreateButton,
-              {
-                backgroundColor: theme.primary,
-                opacity: pressed ? 0.82 : 1,
-                bottom: 16,
-              },
-            ]}
-          >
-            <Plus size={24} strokeWidth={2} color="#FFFFFF" />
-          </Pressable>
+          <CreateGroupFab
+            onPress={() => setShowCreateModal(true)}
+            isDark={scheme === 'dark'}
+            bottomOffset={20}
+          />
         )}
 
         <Modal
@@ -6567,149 +6689,12 @@ export default function StudySakhaGroupsRN() {
       ) : null}
 
       {/* CREATE GROUP MULTI-STEP MODAL */}
-      <Modal visible={showCreateModal} transparent animationType="slide" onRequestClose={() => setShowCreateModal(false)}>
-        <View style={[styles.modalBackdrop, { backgroundColor: theme.overlay }]}>
-          <View style={[styles.modalSheet, { backgroundColor: theme.surface, borderColor: theme.border }]}>
-            <View style={styles.modalHeader}>
-              <View>
-                <Text style={[styles.modalTitle, { color: theme.textPrimary }]}>Create Study Group</Text>
-                <Text style={{ fontSize: 11, color: theme.textSecondary }}>Step {createStep} of 3</Text>
-              </View>
-              <Pressable onPress={() => setShowCreateModal(false)} style={styles.iconBtn}>
-                <X size={18} color={theme.textSecondary} />
-              </Pressable>
-            </View>
-            <View style={[styles.progressTrack, { backgroundColor: theme.surfaceElevated, marginVertical: 12 }]}>
-              <View style={[styles.progressFill, { width: `${(createStep / 3) * 100}%`, backgroundColor: theme.primary }]} />
-            </View>
-
-            {createStep === 1 && (
-              <View style={{ gap: 10 }}>
-                <TextInput
-                  value={newGroupForm.name}
-                  onChangeText={(t) => setNewGroupForm({ ...newGroupForm, name: t })}
-                  placeholder="Group Name (e.g., RAS Prelims 2026 Circle)"
-                  placeholderTextColor={theme.textMuted}
-                  style={[styles.input, { backgroundColor: theme.surfaceElevated, borderColor: theme.border, color: theme.textPrimary }]}
-                />
-                <TextInput
-                  multiline
-                  numberOfLines={2}
-                  value={newGroupForm.description}
-                  onChangeText={(t) => setNewGroupForm({ ...newGroupForm, description: t })}
-                  placeholder="Target syllabus & daily rules..."
-                  placeholderTextColor={theme.textMuted}
-                  style={[styles.input, { backgroundColor: theme.surfaceElevated, borderColor: theme.border, color: theme.textPrimary, minHeight: 60 }]}
-                />
-                <Text style={{ fontSize: 12, fontWeight: '600', color: theme.textSecondary }}>Group Type</Text>
-                <View style={{ flexDirection: 'row', gap: 8 }}>
-                  {(['General Study', 'Cam Study'] as const).map((t) => (
-                    <Pressable
-                      key={t}
-                      onPress={() => setNewGroupForm({ ...newGroupForm, type: t })}
-                      style={{
-                        flex: 1,
-                        padding: 10,
-                        borderRadius: 10,
-                        borderWidth: 1,
-                        borderColor: newGroupForm.type === t ? theme.primary : theme.border,
-                        backgroundColor: newGroupForm.type === t ? theme.primarySoft : theme.surfaceElevated,
-                      }}
-                    >
-                      <Text style={{ fontSize: 12, fontWeight: '700', color: theme.textPrimary }}>{t}</Text>
-                    </Pressable>
-                  ))}
-                </View>
-              </View>
-            )}
-
-            {createStep === 2 && (
-              <View style={{ gap: 12 }}>
-                <View style={styles.spaceBetweenRowTight}>
-                  <Text style={{ fontSize: 13, fontWeight: '600', color: theme.textPrimary }}>Daily Study Target</Text>
-                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-                    <Pressable
-                      onPress={() => setNewGroupForm((f) => ({ ...f, dailyTargetHours: Math.max(1, f.dailyTargetHours - 1) }))}
-                      style={[styles.miniChip, { backgroundColor: theme.surfaceElevated, borderColor: theme.border }]}
-                    >
-                      <Text style={{ fontWeight: '800', color: theme.textPrimary }}>-</Text>
-                    </Pressable>
-                    <Text style={[styles.tabularText, { fontWeight: '800', color: theme.primary }]}>{newGroupForm.dailyTargetHours} hrs</Text>
-                    <Pressable
-                      onPress={() => setNewGroupForm((f) => ({ ...f, dailyTargetHours: Math.min(12, f.dailyTargetHours + 1) }))}
-                      style={[styles.miniChip, { backgroundColor: theme.surfaceElevated, borderColor: theme.border }]}
-                    >
-                      <Text style={{ fontWeight: '800', color: theme.textPrimary }}>+</Text>
-                    </Pressable>
-                  </View>
-                </View>
-                <Text style={{ fontSize: 12, fontWeight: '600', color: theme.textSecondary }}>Member Limit</Text>
-                <View style={{ flexDirection: 'row', gap: 8 }}>
-                  {[15, 25, 50, 100].map((lim) => (
-                    <Pressable
-                      key={lim}
-                      onPress={() => setNewGroupForm({ ...newGroupForm, memberLimit: lim })}
-                      style={[
-                        styles.miniChip,
-                        {
-                          flex: 1,
-                          alignItems: 'center',
-                          backgroundColor: newGroupForm.memberLimit === lim ? theme.primary : theme.surfaceElevated,
-                          borderColor: theme.border,
-                        },
-                      ]}
-                    >
-                      <Text style={{ fontSize: 12, fontWeight: '700', color: newGroupForm.memberLimit === lim ? '#FFFFFF' : theme.textPrimary }}>
-                        {lim}
-                      </Text>
-                    </Pressable>
-                  ))}
-                </View>
-              </View>
-            )}
-
-            {createStep === 3 && (
-              <View style={{ gap: 12 }}>
-                <Text style={{ fontSize: 12, fontWeight: '600', color: theme.textSecondary }}>Join Method</Text>
-                <View style={{ gap: 6 }}>
-                  {(['Open Join', 'Password Protected', 'Answer-based Entry', 'Leader Approval'] as const).map((jm) => (
-                    <Pressable
-                      key={jm}
-                      onPress={() => setNewGroupForm({ ...newGroupForm, joinMethod: jm })}
-                      style={{
-                        padding: 10,
-                        borderRadius: 10,
-                        borderWidth: 1,
-                        borderColor: newGroupForm.joinMethod === jm ? theme.teal : theme.border,
-                        backgroundColor: newGroupForm.joinMethod === jm ? theme.tealSoft : theme.surfaceElevated,
-                      }}
-                    >
-                      <Text style={{ fontSize: 12, fontWeight: '700', color: theme.textPrimary }}>{jm}</Text>
-                    </Pressable>
-                  ))}
-                </View>
-              </View>
-            )}
-
-            <View style={styles.modalFooter}>
-              {createStep > 1 && (
-                <Pressable onPress={() => setCreateStep(createStep - 1)} style={[styles.secondaryBtn, { backgroundColor: theme.surfaceElevated }]}>
-                  <Text style={{ fontSize: 12, fontWeight: '600', color: theme.textPrimary }}>Back</Text>
-                </Pressable>
-              )}
-              {createStep < 3 ? (
-                <Pressable onPress={() => setCreateStep(createStep + 1)} style={[styles.primaryBtn, { backgroundColor: theme.primary }]}>
-                  <Text style={styles.primaryBtnText}>Continue</Text>
-                </Pressable>
-              ) : (
-                <Pressable onPress={handleCreateGroup} style={[styles.primaryBtn, { backgroundColor: theme.teal }]}>
-                  <Text style={styles.primaryBtnText}>Launch Group</Text>
-                </Pressable>
-              )}
-            </View>
-          </View>
-        </View>
-      </Modal>
+      <CreateGroupModal
+        visible={showCreateModal}
+        onClose={() => setShowCreateModal(false)}
+        onCreateGroup={handleCreateGroup}
+        isDark={scheme === 'dark'}
+      />
 
       {/* JOIN GROUP MODAL (PASSWORD / ANSWER / APPROVAL) */}
       <Modal visible={Boolean(joinModalGroup)} transparent animationType="fade" onRequestClose={() => setJoinModalGroup(null)}>
@@ -6956,7 +6941,7 @@ export default function StudySakhaGroupsRN() {
 const styles = StyleSheet.create({
   scrollContent: {
     padding: 16,
-    paddingBottom: 24,
+    paddingBottom: 96,
   },
   screenTitle: { fontSize: 22, fontWeight: '800', letterSpacing: -0.3 },
   groupsMainHeader: { minHeight: 56, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 4 },
@@ -6966,7 +6951,6 @@ const styles = StyleSheet.create({
   groupListRow: { minHeight: 76, flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 14, paddingVertical: 12, borderBottomWidth: 1 },
   exploreGroupRow: { minHeight: 76, flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 14, borderBottomWidth: 1 },
   exploreJoinButton: { minWidth: 70, minHeight: 40, paddingHorizontal: 12, borderRadius: 10, borderWidth: 1, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 6 },
-  floatingCreateButton: { position: 'absolute', right: 20, width: 56, height: 56, borderRadius: 28, alignItems: 'center', justifyContent: 'center', elevation: 5, shadowColor: '#000', shadowOpacity: 0.18, shadowRadius: 8, shadowOffset: { width: 0, height: 4 } },
   sectionTitle: { fontSize: 16, fontWeight: '700' },
   cardTitle: { fontSize: 14, fontWeight: '700' },
   tabularText: { fontVariant: ['tabular-nums'] },
