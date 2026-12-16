@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import {
+  AppState,
   BackHandler,
   ActivityIndicator,
   Animated,
@@ -170,6 +171,16 @@ import {
   subscribeGroupRoomFocus,
 } from '../lib/groupRoomFocusBridge';
 import type { GroupRoomFocusActivity } from '../lib/groupRoomFocusBridge';
+import {
+  clearBucketsForGroup,
+  createEmptyGroupChatState,
+  EMPTY_CHAT_MESSAGES,
+  ensureUserScopedChatState,
+  getGroupChatBucketKey,
+  mergeGroupMessages,
+  reconcileFetchedGroupMessages,
+  type GroupChatScopedState,
+} from '../lib/groupChatState';
 import { getRoomFocusStreak } from '../lib/groupRoomStats';
 import softRainAudio from '../assets/Sounds/calming_rain.mp3';
 import brownNoiseAudio from '../assets/Sounds/brown_noise.wav';
@@ -178,6 +189,7 @@ import libraryHumAudio from '../assets/Sounds/library_hum.wav';
 const EMPTY_ROOM_STUDY_LOGS: StudyRoomLog[] = [];
 const EMPTY_ROOM_STUDY_PROFILES: StudyRoomProfile[] = [];
 let studyGroupsSyncChannelSeq = 0;
+let groupChatChannelSeq = 0;
 
 /**
  * ============================================================================
@@ -1573,28 +1585,34 @@ export default function StudySakhaGroupsRN() {
   const focusLaunchRef = useRef(false);
   const returningToFocusRef = useRef(false);
 
-  // Chat State
+  // Chat State (strictly isolated by userId + groupId + channelId)
+  const currentUserId = roomUser?.id ?? null;
   const [activeChannel, setActiveChannel] = useState('general-chat');
-  const [messagesByChannel, setMessagesByChannel] = useState<Record<string, ChatMessageItem[]>>({});
+  const [chatStateRaw, setChatState] = useState<GroupChatScopedState>(() =>
+    createEmptyGroupChatState(currentUserId)
+  );
+  const chatState = useMemo(
+    () => ensureUserScopedChatState(chatStateRaw, currentUserId),
+    [chatStateRaw, currentUserId]
+  );
+  const [isScreenFocused, setIsScreenFocused] = useState(true);
   const [chatInput, setChatInput] = useState('');
   const chatListRef = useRef<FlatList<ChatMessageItem> | null>(null);
   const chatLoadRequestRef = useRef(0);
-  const [chatLoadingByChannel, setChatLoadingByChannel] = useState<Record<string, boolean>>({});
-  const [chatErrorByChannel, setChatErrorByChannel] = useState<Record<string, string | null>>({});
-  const [chatHasMoreByChannel, setChatHasMoreByChannel] = useState<Record<string, boolean>>({});
+  const chatLoadOlderRequestRef = useRef(0);
+  const selectedGroupIdRef = useRef(selectedGroupId);
+  const activeChannelRef = useRef(activeChannel);
+  const currentUserIdRef = useRef(currentUserId);
+  const activeScreenRef = useRef(activeScreen);
   const [chatRetryNonce, setChatRetryNonce] = useState(0);
-  const [chatLoadingOlder, setChatLoadingOlder] = useState(false);
   const [channelSelectorVisible, setChannelSelectorVisible] = useState(false);
   const [chatSearchOpen, setChatSearchOpen] = useState(false);
   const [chatSearchQuery, setChatSearchQuery] = useState('');
   const [actionSheetMessage, setActionSheetMessage] = useState<ChatMessageItem | null>(null);
   const [pendingAttachment, setPendingAttachment] = useState<ChatAttachment | null>(null);
-  const [unreadByChannel, setUnreadByChannel] = useState<Record<string, number>>({});
-  const [firstUnreadIdByChannel, setFirstUnreadIdByChannel] = useState<Record<string, string | null>>({});
   const cameFromChatRef = useRef(false);
   const [threadMessage, setThreadMessage] = useState<ChatMessageItem | null>(null);
   const [editingMessageId, setEditingMessageId] = useState<string | null>(null);
-  const [isSendingMessage, setIsSendingMessage] = useState(false);
   const [wallpaperStudioVisible, setWallpaperStudioVisible] = useState(false);
   const {
     wallpaperSettings,
@@ -1944,9 +1962,58 @@ export default function StudySakhaGroupsRN() {
     keyboardVisibleRef,
   } = chatKeyboardState;
 
+  useEffect(() => {
+    selectedGroupIdRef.current = selectedGroupId;
+    activeChannelRef.current = activeChannel;
+    currentUserIdRef.current = currentUserId;
+    activeScreenRef.current = activeScreen;
+  }, [activeChannel, activeScreen, currentUserId, selectedGroupId]);
+
+  const updateChatStateForUser = useCallback(
+    (
+      targetUserId: string | null,
+      updater: (prev: GroupChatScopedState) => GroupChatScopedState,
+    ) => {
+      setChatState((raw) => {
+        const scoped = ensureUserScopedChatState(raw, currentUserIdRef.current);
+        if (scoped.userId !== targetUserId) return scoped;
+        return updater(scoped);
+      });
+    },
+    [],
+  );
+
+  const resetEphemeralChatUi = useCallback(() => {
+    setActiveChannel('general-chat');
+    setThreadMessage(null);
+    setEditingMessageId(null);
+    setPendingAttachment(null);
+    setActionSheetMessage(null);
+    setChatSearchOpen(false);
+    setChatSearchQuery('');
+    setChannelSelectorVisible(false);
+    setChatInput('');
+  }, []);
+
+  // Reset in-memory chat state on logout / login / account switch
+  const prevUserIdRef = useRef<string | null>(currentUserId);
+  useEffect(() => {
+    if (prevUserIdRef.current === currentUserId) return;
+    prevUserIdRef.current = currentUserId;
+    chatLoadRequestRef.current += 1;
+    chatLoadOlderRequestRef.current += 1;
+    setChatState(createEmptyGroupChatState(currentUserId));
+    resetEphemeralChatUi();
+    setSelectedGroupId('');
+    setActiveScreen('main');
+    setDirectChatFriend(null);
+  }, [currentUserId, resetEphemeralChatUi]);
+
   // Draft persistence per group + channel
   useEffect(() => {
-    if (!selectedGroupId || !activeChannel) return;
+    if (activeScreen !== 'detail' || !selectedGroupId || !activeChannel) {
+      return;
+    }
     let active = true;
     const draftKey = `sakha-group-draft:${selectedGroupId}:${activeChannel}`;
     void AsyncStorage.getItem(draftKey)
@@ -1961,10 +2028,10 @@ export default function StudySakhaGroupsRN() {
     return () => {
       active = false;
     };
-  }, [activeChannel, selectedGroupId]);
+  }, [activeChannel, activeScreen, selectedGroupId]);
 
   useEffect(() => {
-    if (!selectedGroupId || !activeChannel) return;
+    if (activeScreen !== 'detail' || !selectedGroupId || !activeChannel) return;
     const draftKey = `sakha-group-draft:${selectedGroupId}:${activeChannel}`;
     const timer = setTimeout(() => {
       if (chatInput.trim()) {
@@ -1974,7 +2041,7 @@ export default function StudySakhaGroupsRN() {
       }
     }, 250);
     return () => clearTimeout(timer);
-  }, [activeChannel, chatInput, selectedGroupId]);
+  }, [activeChannel, activeScreen, chatInput, selectedGroupId]);
 
   const mapRowToMessage = useCallback(
     (row: StudyGroupChatMessageRecord): ChatMessageItem => {
@@ -2010,52 +2077,139 @@ export default function StudySakhaGroupsRN() {
     [roomUser?.id]
   );
 
-  const mergeMessages = useCallback((current: ChatMessageItem[], incoming: ChatMessageItem[]) => {
-    const byId = new Map<string, ChatMessageItem>();
-    [...current, ...incoming].forEach((message) => byId.set(message.id, message));
-    return [...byId.values()].sort((a, b) => {
-      const aTime = a.createdAt ? Date.parse(a.createdAt) : Number.MAX_SAFE_INTEGER;
-      const bTime = b.createdAt ? Date.parse(b.createdAt) : Number.MAX_SAFE_INTEGER;
-      return aTime - bTime;
-    });
-  }, []);
-
-  // Realtime & initial fetch for group chat messages
+  // Realtime & initial fetch for group chat messages (strictly scoped by groupId + channelId + userId)
   useEffect(() => {
-    if (!selectedGroupId || !activeChannel) return;
+    const shouldSubscribe =
+      activeScreen === 'detail' &&
+      isScreenFocused &&
+      Boolean(selectedGroupId) &&
+      Boolean(activeChannel);
+
+    if (!shouldSubscribe) {
+      chatLoadRequestRef.current += 1;
+      chatLoadOlderRequestRef.current += 1;
+      return;
+    }
+
+    const targetGroupId = selectedGroupId;
+    const targetChannelId = activeChannel;
+    const targetUserId = currentUserId;
+    const targetBucketKey = getGroupChatBucketKey(targetGroupId, targetChannelId);
+    if (!targetBucketKey) return;
+
     let active = true;
-    const requestId = ++chatLoadRequestRef.current;
+    let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+    let needsResyncOnSubscribe = false;
 
-    setChatLoadingByChannel((prev) => ({ ...prev, [activeChannel]: true }));
-    setChatErrorByChannel((prev) => ({ ...prev, [activeChannel]: null }));
+    const fetchLatestMessages = (showLoadingSkeleton: boolean) => {
+      const requestId = ++chatLoadRequestRef.current;
 
-    // Load initial messages for active channel. Merge with anything received or
-    // sent while the request was in flight; never replace newer local state.
-    void getStudyGroupMessages(selectedGroupId, activeChannel, 50)
-      .then((records) => {
-        if (!active || requestId !== chatLoadRequestRef.current) return;
-        const mapped = records.map(mapRowToMessage);
-        setMessagesByChannel((prev) => ({
-          ...prev,
-          [activeChannel]: mergeMessages(prev[activeChannel] || [], mapped),
-        }));
-        setChatHasMoreByChannel((prev) => ({ ...prev, [activeChannel]: records.length >= 50 }));
-        setChatLoadingByChannel((prev) => ({ ...prev, [activeChannel]: false }));
-      })
-      .catch((error: unknown) => {
-        if (!active || requestId !== chatLoadRequestRef.current) return;
-        setChatLoadingByChannel((prev) => ({ ...prev, [activeChannel]: false }));
-        setChatErrorByChannel((prev) => ({
-          ...prev,
-          [activeChannel]: error instanceof Error ? error.message : 'Could not load group messages.',
-        }));
-      });
+      updateChatStateForUser(targetUserId, (prev) => ({
+        ...prev,
+        loadingByBucket: {
+          ...prev.loadingByBucket,
+          [targetBucketKey]: showLoadingSkeleton || !prev.loadedByBucket[targetBucketKey],
+        },
+        errorByBucket: { ...prev.errorByBucket, [targetBucketKey]: null },
+      }));
 
-    if (!supabaseConfigured || typeof supabase.channel !== 'function') return;
+      void getStudyGroupMessages(targetGroupId, targetChannelId, 50)
+        .then((records) => {
+          if (
+            !active ||
+            requestId !== chatLoadRequestRef.current ||
+            selectedGroupIdRef.current !== targetGroupId ||
+            activeChannelRef.current !== targetChannelId ||
+            currentUserIdRef.current !== targetUserId ||
+            activeScreenRef.current !== 'detail'
+          ) {
+            return;
+          }
+          const scopedRecords = records.filter(
+            (row) =>
+              (!row.group_id || row.group_id === targetGroupId) &&
+              (!row.channel_id || row.channel_id === targetChannelId),
+          );
+          const mapped = scopedRecords.map(mapRowToMessage);
+          updateChatStateForUser(targetUserId, (prev) => ({
+            ...prev,
+            messagesByBucket: {
+              ...prev.messagesByBucket,
+              [targetBucketKey]: reconcileFetchedGroupMessages(
+                prev.messagesByBucket[targetBucketKey] || EMPTY_CHAT_MESSAGES,
+                mapped,
+                Boolean(prev.loadedOlderByBucket[targetBucketKey]),
+              ),
+            },
+            loadedByBucket: { ...prev.loadedByBucket, [targetBucketKey]: true },
+            loadingByBucket: { ...prev.loadingByBucket, [targetBucketKey]: false },
+            errorByBucket: { ...prev.errorByBucket, [targetBucketKey]: null },
+            hasMoreByBucket: { ...prev.hasMoreByBucket, [targetBucketKey]: scopedRecords.length >= 50 },
+          }));
+        })
+        .catch((error: unknown) => {
+          if (
+            !active ||
+            requestId !== chatLoadRequestRef.current ||
+            selectedGroupIdRef.current !== targetGroupId ||
+            activeChannelRef.current !== targetChannelId ||
+            currentUserIdRef.current !== targetUserId ||
+            activeScreenRef.current !== 'detail'
+          ) {
+            return;
+          }
+          updateChatStateForUser(targetUserId, (prev) => ({
+            ...prev,
+            loadedByBucket: { ...prev.loadedByBucket, [targetBucketKey]: true },
+            loadingByBucket: { ...prev.loadingByBucket, [targetBucketKey]: false },
+            errorByBucket: {
+              ...prev.errorByBucket,
+              [targetBucketKey]: error instanceof Error ? error.message : 'Could not load group messages.',
+            },
+          }));
+        });
+    };
 
-    // Register handlers before calling .subscribe()
-    const channelTopic = `group-chat:${selectedGroupId}:${activeChannel}`;
+    fetchLatestMessages(true);
+
+    let lastAppState = AppState.currentState;
+    const appStateSub = typeof AppState?.addEventListener === 'function'
+      ? AppState.addEventListener('change', (nextState) => {
+          const wasBackground = lastAppState === 'background' || lastAppState === 'inactive';
+          lastAppState = nextState;
+          if (active && wasBackground && nextState === 'active') {
+            fetchLatestMessages(false);
+          }
+        })
+      : undefined;
+
+    const handleWindowOnline = () => {
+      if (active) setChatRetryNonce((n) => n + 1);
+    };
+    if (Platform.OS === 'web' && typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+      window.addEventListener('online', handleWindowOnline);
+    }
+
+    if (!supabaseConfigured || typeof supabase.channel !== 'function') {
+      return () => {
+        active = false;
+        chatLoadRequestRef.current += 1;
+        appStateSub?.remove?.();
+        if (Platform.OS === 'web' && typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+          window.removeEventListener('online', handleWindowOnline);
+        }
+      };
+    }
+
+    // Register handlers before calling .subscribe(); unique sequence prevents async removeChannel topic collisions.
+    const channelTopic = `group-chat:${targetGroupId}:${targetChannelId}:${++groupChatChannelSeq}`;
     const channel = supabase.channel(channelTopic);
+
+    const isStaleRealtimeContext = () =>
+      !active ||
+      selectedGroupIdRef.current !== targetGroupId ||
+      currentUserIdRef.current !== targetUserId ||
+      activeScreenRef.current !== 'detail';
 
     channel.on(
       'postgres_changes',
@@ -2063,32 +2217,42 @@ export default function StudySakhaGroupsRN() {
         event: 'INSERT',
         schema: 'public',
         table: 'study_group_messages',
-        filter: `group_id=eq.${selectedGroupId}`,
+        filter: `group_id=eq.${targetGroupId}`,
       },
       (payload) => {
-        if (!active) return;
+        if (isStaleRealtimeContext()) return;
         const newRecord = payload.new as StudyGroupChatMessageRecord;
+        if (newRecord.group_id && newRecord.group_id !== targetGroupId) return;
+        const recordChannelId = newRecord.channel_id || targetChannelId;
+        const eventBucketKey = getGroupChatBucketKey(targetGroupId, recordChannelId);
+        if (!eventBucketKey) return;
         const mapped = mapRowToMessage(newRecord);
-        if (newRecord.channel_id !== activeChannel) {
-          if (newRecord.user_id !== roomUser?.id) {
-            setUnreadByChannel((prev) => ({
+        if (recordChannelId !== activeChannelRef.current) {
+          if (newRecord.user_id !== targetUserId) {
+            updateChatStateForUser(targetUserId, (prev) => ({
               ...prev,
-              [newRecord.channel_id]: (prev[newRecord.channel_id] ?? 0) + 1,
+              unreadByBucket: {
+                ...prev.unreadByBucket,
+                [eventBucketKey]: (prev.unreadByBucket[eventBucketKey] ?? 0) + 1,
+              },
+              firstUnreadIdByBucket: prev.firstUnreadIdByBucket[eventBucketKey]
+                ? prev.firstUnreadIdByBucket
+                : { ...prev.firstUnreadIdByBucket, [eventBucketKey]: mapped.id },
             }));
-            setFirstUnreadIdByChannel((prev) =>
-              prev[newRecord.channel_id] ? prev : { ...prev, [newRecord.channel_id]: mapped.id }
-            );
           }
           return;
         }
-        setMessagesByChannel((prev) => {
-          const currentList = prev[activeChannel] || [];
+        updateChatStateForUser(targetUserId, (prev) => {
+          const currentList = prev.messagesByBucket[eventBucketKey] || EMPTY_CHAT_MESSAGES;
           if (currentList.some((m) => m.id === mapped.id)) {
             return prev;
           }
           return {
             ...prev,
-            [activeChannel]: mergeMessages(currentList, [mapped]),
+            messagesByBucket: {
+              ...prev.messagesByBucket,
+              [eventBucketKey]: mergeGroupMessages(currentList, [mapped]),
+            },
           };
         });
       }
@@ -2100,16 +2264,24 @@ export default function StudySakhaGroupsRN() {
         event: 'UPDATE',
         schema: 'public',
         table: 'study_group_messages',
-        filter: `group_id=eq.${selectedGroupId}`,
+        filter: `group_id=eq.${targetGroupId}`,
       },
       (payload) => {
-        if (!active) return;
+        if (isStaleRealtimeContext()) return;
         const updatedRecord = payload.new as StudyGroupChatMessageRecord;
-        if (updatedRecord.channel_id !== activeChannel) return;
+        if (updatedRecord.group_id && updatedRecord.group_id !== targetGroupId) return;
+        const recordChannelId = updatedRecord.channel_id || targetChannelId;
+        if (recordChannelId !== targetChannelId) return;
         const mapped = mapRowToMessage(updatedRecord);
-        setMessagesByChannel((prev) => ({
+        updateChatStateForUser(targetUserId, (prev) => ({
           ...prev,
-          [activeChannel]: mergeMessages(prev[activeChannel] || [], [mapped]),
+          messagesByBucket: {
+            ...prev.messagesByBucket,
+            [targetBucketKey]: mergeGroupMessages(
+              prev.messagesByBucket[targetBucketKey] || EMPTY_CHAT_MESSAGES,
+              [mapped],
+            ),
+          },
         }));
       }
     );
@@ -2120,33 +2292,71 @@ export default function StudySakhaGroupsRN() {
         event: 'DELETE',
         schema: 'public',
         table: 'study_group_messages',
-        filter: `group_id=eq.${selectedGroupId}`,
+        filter: `group_id=eq.${targetGroupId}`,
       },
       (payload) => {
-        if (!active) return;
-        const deletedId = (payload.old as Partial<StudyGroupChatMessageRecord>).id;
+        if (isStaleRealtimeContext()) return;
+        const oldRecord = payload.old as Partial<StudyGroupChatMessageRecord>;
+        if (oldRecord.group_id && oldRecord.group_id !== targetGroupId) return;
+        const deletedId = oldRecord.id;
         if (!deletedId) return;
-        setMessagesByChannel((prev) => ({
+        updateChatStateForUser(targetUserId, (prev) => ({
           ...prev,
-          [activeChannel]: (prev[activeChannel] || []).filter((message) => message.id !== deletedId),
+          messagesByBucket: {
+            ...prev.messagesByBucket,
+            [targetBucketKey]: (prev.messagesByBucket[targetBucketKey] || EMPTY_CHAT_MESSAGES).filter(
+              (message) => message.id !== deletedId,
+            ),
+          },
         }));
       }
     );
 
-    channel.subscribe();
+    channel.subscribe((status) => {
+      if (!active) return;
+      if (status === 'SUBSCRIBED') {
+        if (needsResyncOnSubscribe) {
+          needsResyncOnSubscribe = false;
+          fetchLatestMessages(false);
+        }
+      } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') {
+        needsResyncOnSubscribe = true;
+        if ((status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') && !reconnectTimer) {
+          reconnectTimer = setTimeout(() => {
+            reconnectTimer = null;
+            if (active) setChatRetryNonce((n) => n + 1);
+          }, 3000);
+        }
+      }
+    });
 
     return () => {
       active = false;
+      chatLoadRequestRef.current += 1;
+      if (reconnectTimer) clearTimeout(reconnectTimer);
+      appStateSub?.remove?.();
+      if (Platform.OS === 'web' && typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+        window.removeEventListener('online', handleWindowOnline);
+      }
       if (typeof supabase.removeChannel === 'function') {
         void supabase.removeChannel(channel).catch(() => {});
       } else if (typeof channel.unsubscribe === 'function') {
         void channel.unsubscribe().catch(() => {});
       }
     };
-  }, [activeChannel, chatRetryNonce, mapRowToMessage, mergeMessages, roomUser?.id, selectedGroupId]);
+  }, [
+    activeChannel,
+    activeScreen,
+    chatRetryNonce,
+    currentUserId,
+    isScreenFocused,
+    mapRowToMessage,
+    selectedGroupId,
+    updateChatStateForUser,
+  ]);
 
   useEffect(() => {
-    if (!roomUser?.id) return;
+    if (!roomUser?.id || !selectedGroupId) return;
     let active = true;
     void getStudyRoomLogs(selectedGroupId).then(async (logs) => {
       const profiles = await getStudyRoomProfiles(
@@ -2177,6 +2387,13 @@ export default function StudySakhaGroupsRN() {
       active = false;
     };
   }, [roomLogRefresh, roomUser?.id, selectedGroupId]);
+
+  useFocusEffect(
+    useCallback(() => {
+      setIsScreenFocused(true);
+      return () => setIsScreenFocused(false);
+    }, [])
+  );
 
   useFocusEffect(
     useCallback(() => {
@@ -2232,7 +2449,10 @@ export default function StudySakhaGroupsRN() {
           return true;
         }
         if (activeScreen === 'main') navigation.popTo('DashboardRoot');
-        else setActiveScreen('main');
+        else {
+          resetEphemeralChatUi();
+          setActiveScreen('main');
+        }
         return true;
       });
       return () => subscription.remove();
@@ -2244,6 +2464,7 @@ export default function StudySakhaGroupsRN() {
       detailTab,
       navigation,
       refreshGroups,
+      resetEphemeralChatUi,
       selectionSheet,
       showGroupMenu,
       threadMessage,
@@ -2265,10 +2486,13 @@ export default function StudySakhaGroupsRN() {
   const unreadNotifCount = notifications.filter((n) => !n.read).length;
 
   const handleOpenGroupDetail = useCallback((group: GroupItem) => {
+    chatLoadRequestRef.current += 1;
+    chatLoadOlderRequestRef.current += 1;
+    resetEphemeralChatUi();
     setSelectedGroupId(group.id);
     setActiveScreen('detail');
     setDetailTab('live');
-  }, []);
+  }, [resetEphemeralChatUi]);
 
   // Join Group Flow
   const handleInitiateJoin = async (group: GroupItem) => {
@@ -2505,6 +2729,9 @@ export default function StudySakhaGroupsRN() {
           setInvitePreview(preview);
           if (preview.valid && preview.isMember && preview.groupId) {
             void refreshGroups({ silent: true });
+            chatLoadRequestRef.current += 1;
+            chatLoadOlderRequestRef.current += 1;
+            resetEphemeralChatUi();
             setSelectedGroupId(preview.groupId);
             setActiveScreen('detail');
             setDetailTab('live');
@@ -3044,49 +3271,117 @@ export default function StudySakhaGroupsRN() {
   };
 
   const handleLoadOlderMessages = useCallback(async () => {
-    if (!selectedGroupId || !activeChannel || chatLoadingOlder) return;
-    const current = messagesByChannel[activeChannel] ?? [];
+    const targetGroupId = selectedGroupId;
+    const targetChannelId = activeChannel;
+    const targetUserId = currentUserId;
+    const targetBucketKey = getGroupChatBucketKey(targetGroupId, targetChannelId);
+    if (!targetBucketKey || chatState.loadingOlderByBucket[targetBucketKey]) return;
+    const current = chatState.messagesByBucket[targetBucketKey] ?? EMPTY_CHAT_MESSAGES;
     const oldestCreatedAt = current[0]?.createdAt;
     if (!oldestCreatedAt) return;
-    setChatLoadingOlder(true);
+
+    const requestId = ++chatLoadOlderRequestRef.current;
+    updateChatStateForUser(targetUserId, (prev) => ({
+      ...prev,
+      loadingOlderByBucket: { ...prev.loadingOlderByBucket, [targetBucketKey]: true },
+    }));
     try {
-      const older = await getStudyGroupMessages(selectedGroupId, activeChannel, 50, oldestCreatedAt);
-      const mapped = older.map(mapRowToMessage);
-      setMessagesByChannel((prev) => ({
+      const older = await getStudyGroupMessages(targetGroupId, targetChannelId, 50, oldestCreatedAt);
+      if (
+        requestId !== chatLoadOlderRequestRef.current ||
+        currentUserIdRef.current !== targetUserId
+      ) {
+        return;
+      }
+      const scopedOlder = older.filter(
+        (row) =>
+          (!row.group_id || row.group_id === targetGroupId) &&
+          (!row.channel_id || row.channel_id === targetChannelId),
+      );
+      const mapped = scopedOlder.map(mapRowToMessage);
+      updateChatStateForUser(targetUserId, (prev) => ({
         ...prev,
-        [activeChannel]: mergeMessages(mapped, prev[activeChannel] ?? []),
+        messagesByBucket: {
+          ...prev.messagesByBucket,
+          [targetBucketKey]: mergeGroupMessages(
+            mapped,
+            prev.messagesByBucket[targetBucketKey] ?? EMPTY_CHAT_MESSAGES,
+          ),
+        },
+        hasMoreByBucket: { ...prev.hasMoreByBucket, [targetBucketKey]: scopedOlder.length >= 50 },
+        loadedOlderByBucket: { ...prev.loadedOlderByBucket, [targetBucketKey]: true },
       }));
-      setChatHasMoreByChannel((prev) => ({ ...prev, [activeChannel]: older.length >= 50 }));
     } catch (error) {
-      showToast(error instanceof Error ? error.message : 'Could not load older messages.');
+      if (
+        requestId === chatLoadOlderRequestRef.current &&
+        selectedGroupIdRef.current === targetGroupId &&
+        activeChannelRef.current === targetChannelId &&
+        currentUserIdRef.current === targetUserId
+      ) {
+        showToast(error instanceof Error ? error.message : 'Could not load older messages.');
+      }
     } finally {
-      setChatLoadingOlder(false);
+      updateChatStateForUser(targetUserId, (prev) => ({
+        ...prev,
+        loadingOlderByBucket: { ...prev.loadingOlderByBucket, [targetBucketKey]: false },
+      }));
     }
-  }, [activeChannel, chatLoadingOlder, mapRowToMessage, mergeMessages, messagesByChannel, selectedGroupId]);
+  }, [
+    activeChannel,
+    chatState.loadingOlderByBucket,
+    chatState.messagesByBucket,
+    currentUserId,
+    mapRowToMessage,
+    selectedGroupId,
+    showToast,
+    updateChatStateForUser,
+  ]);
 
   const handleSendMessage = async (retryText?: string, retryId?: string) => {
+    const targetGroupId = selectedGroupId;
+    const targetChannelId = activeChannel;
+    const targetUserId = currentUserId;
+    const targetBucketKey = getGroupChatBucketKey(targetGroupId, targetChannelId);
+    if (!targetBucketKey) return;
+
     const rawText = typeof retryText === 'string' ? retryText : chatInput;
     const textToSend = rawText.trim() || (pendingAttachment ? `Shared ${pendingAttachment.name}` : '');
-    if (!textToSend || isSendingMessage) return;
+    if (!textToSend || chatState.sendingByBucket[targetBucketKey]) return;
 
     if (editingMessageId && !retryId) {
-      setIsSendingMessage(true);
+      const targetEditingId = editingMessageId;
+      updateChatStateForUser(targetUserId, (prev) => ({
+        ...prev,
+        sendingByBucket: { ...prev.sendingByBucket, [targetBucketKey]: true },
+      }));
       try {
-        await updateStudyGroupMessage(editingMessageId, 'edit', textToSend);
-        setMessagesByChannel((prev) => ({
+        await updateStudyGroupMessage(targetEditingId, 'edit', textToSend);
+        updateChatStateForUser(targetUserId, (prev) => ({
           ...prev,
-          [activeChannel]: (prev[activeChannel] ?? []).map((message) =>
-            message.id === editingMessageId
-              ? { ...message, text: textToSend, edited: true }
-              : message
-          ),
+          messagesByBucket: {
+            ...prev.messagesByBucket,
+            [targetBucketKey]: (prev.messagesByBucket[targetBucketKey] ?? EMPTY_CHAT_MESSAGES).map((message) =>
+              message.id === targetEditingId
+                ? { ...message, text: textToSend, edited: true }
+                : message
+            ),
+          },
         }));
-        setChatInput('');
-        setEditingMessageId(null);
+        if (
+          selectedGroupIdRef.current === targetGroupId &&
+          activeChannelRef.current === targetChannelId &&
+          currentUserIdRef.current === targetUserId
+        ) {
+          setChatInput('');
+          setEditingMessageId(null);
+        }
       } catch (error) {
         showToast(error instanceof Error ? error.message : 'Could not edit message.');
       } finally {
-        setIsSendingMessage(false);
+        updateChatStateForUser(targetUserId, (prev) => ({
+          ...prev,
+          sendingByBucket: { ...prev.sendingByBucket, [targetBucketKey]: false },
+        }));
       }
       return;
     }
@@ -3105,9 +3400,7 @@ export default function StudySakhaGroupsRN() {
       setChatInput('');
       setPendingAttachment(null);
       setThreadMessage(null);
-      if (selectedGroupId && activeChannel) {
-        void AsyncStorage.removeItem(`sakha-group-draft:${selectedGroupId}:${activeChannel}`).catch(() => {});
-      }
+      void AsyncStorage.removeItem(`sakha-group-draft:${targetGroupId}:${targetChannelId}`).catch(() => {});
     }
 
     const optimisticMsg: ChatMessageItem = {
@@ -3125,19 +3418,24 @@ export default function StudySakhaGroupsRN() {
       replies: 0,
     };
 
-    setMessagesByChannel((prev) => {
-      const list = prev[activeChannel] || [];
+    updateChatStateForUser(targetUserId, (prev) => {
+      const list = prev.messagesByBucket[targetBucketKey] || EMPTY_CHAT_MESSAGES;
       const filtered = list.filter((m) => m.id !== tempId);
-      return { ...prev, [activeChannel]: [...filtered, optimisticMsg] };
+      return {
+        ...prev,
+        messagesByBucket: {
+          ...prev.messagesByBucket,
+          [targetBucketKey]: [...filtered, optimisticMsg],
+        },
+        sendingByBucket: { ...prev.sendingByBucket, [targetBucketKey]: true },
+      };
     });
 
-    setIsSendingMessage(true);
-
     try {
-      if (supabaseConfigured && roomUser?.id && selectedGroupId) {
+      if (supabaseConfigured && targetUserId && targetGroupId) {
         const record = await sendStudyGroupMessage({
-          groupId: selectedGroupId,
-          channelId: activeChannel,
+          groupId: targetGroupId,
+          channelId: targetChannelId,
           message: textToSend,
           senderName,
           senderInitials,
@@ -3165,14 +3463,22 @@ export default function StudySakhaGroupsRN() {
           replies: 0,
         };
 
-        setMessagesByChannel((prev) => {
-          const channelList = (prev[activeChannel] || []).filter((m) => m.id !== tempId);
+        updateChatStateForUser(targetUserId, (prev) => {
+          const channelList = (prev.messagesByBucket[targetBucketKey] || EMPTY_CHAT_MESSAGES).filter(
+            (m) => m.id !== tempId
+          );
           if (channelList.some((m) => m.id === confirmedMsg.id)) {
-            return { ...prev, [activeChannel]: channelList };
+            return {
+              ...prev,
+              messagesByBucket: { ...prev.messagesByBucket, [targetBucketKey]: channelList },
+            };
           }
           return {
             ...prev,
-            [activeChannel]: mergeMessages(channelList, [confirmedMsg]),
+            messagesByBucket: {
+              ...prev.messagesByBucket,
+              [targetBucketKey]: mergeGroupMessages(channelList, [confirmedMsg]),
+            },
           };
         });
       } else {
@@ -3180,17 +3486,28 @@ export default function StudySakhaGroupsRN() {
       }
     } catch (error) {
       showToast(error instanceof Error ? error.message : 'Could not send message.');
-      setMessagesByChannel((prev) => ({
+      updateChatStateForUser(targetUserId, (prev) => ({
         ...prev,
-        [activeChannel]: (prev[activeChannel] || []).map((m) =>
-          m.id === tempId ? { ...m, status: 'failed' } : m
-        ),
+        messagesByBucket: {
+          ...prev.messagesByBucket,
+          [targetBucketKey]: (prev.messagesByBucket[targetBucketKey] || EMPTY_CHAT_MESSAGES).map((m) =>
+            m.id === tempId ? { ...m, status: 'failed' } : m
+          ),
+        },
       }));
-      if (!retryText) {
+      if (
+        !retryText &&
+        selectedGroupIdRef.current === targetGroupId &&
+        activeChannelRef.current === targetChannelId &&
+        currentUserIdRef.current === targetUserId
+      ) {
         setChatInput(rawText);
       }
     } finally {
-      setIsSendingMessage(false);
+      updateChatStateForUser(targetUserId, (prev) => ({
+        ...prev,
+        sendingByBucket: { ...prev.sendingByBucket, [targetBucketKey]: false },
+      }));
     }
   };
 
@@ -3248,7 +3565,12 @@ export default function StudySakhaGroupsRN() {
 
   const handleSendVoiceNote = useCallback(
     async (audioUri: string, durationSec: number) => {
-      if (!selectedGroupId || !activeChannel || isSendingMessage) return;
+      const targetGroupId = selectedGroupId;
+      const targetChannelId = activeChannel;
+      const targetUserId = currentUserId;
+      const targetBucketKey = getGroupChatBucketKey(targetGroupId, targetChannelId);
+      if (!targetBucketKey || chatState.sendingByBucket[targetBucketKey]) return;
+
       const mins = Math.floor(durationSec / 60);
       const secs = durationSec % 60;
       const durationLabel = `${mins}:${secs < 10 ? '0' : ''}${secs}`;
@@ -3281,17 +3603,20 @@ export default function StudySakhaGroupsRN() {
         replies: 0,
       };
 
-      setMessagesByChannel((prev) => ({
+      updateChatStateForUser(targetUserId, (prev) => ({
         ...prev,
-        [activeChannel]: [...(prev[activeChannel] || []), optimisticMsg],
+        messagesByBucket: {
+          ...prev.messagesByBucket,
+          [targetBucketKey]: [...(prev.messagesByBucket[targetBucketKey] || EMPTY_CHAT_MESSAGES), optimisticMsg],
+        },
+        sendingByBucket: { ...prev.sendingByBucket, [targetBucketKey]: true },
       }));
-      setIsSendingMessage(true);
 
       try {
-        if (supabaseConfigured && roomUser?.id && selectedGroupId) {
+        if (supabaseConfigured && targetUserId && targetGroupId) {
           const record = await sendStudyGroupMessage({
-            groupId: selectedGroupId,
-            channelId: activeChannel,
+            groupId: targetGroupId,
+            channelId: targetChannelId,
             message: voiceText,
             senderName,
             senderInitials,
@@ -3299,7 +3624,13 @@ export default function StudySakhaGroupsRN() {
             replyToId: threadMessage?.id ?? null,
             attachment: { name: voiceAttachment.name, size: voiceAttachment.size },
           });
-          setThreadMessage(null);
+          if (
+            selectedGroupIdRef.current === targetGroupId &&
+            activeChannelRef.current === targetChannelId &&
+            currentUserIdRef.current === targetUserId
+          ) {
+            setThreadMessage(null);
+          }
           const createdAt = new Date(record.created_at);
           const confirmedMsg: ChatMessageItem = {
             id: record.id,
@@ -3316,36 +3647,54 @@ export default function StudySakhaGroupsRN() {
             reactions: [],
             replies: 0,
           };
-          setMessagesByChannel((prev) => {
-            const channelList = (prev[activeChannel] || []).filter((m) => m.id !== tempId);
+          updateChatStateForUser(targetUserId, (prev) => {
+            const channelList = (prev.messagesByBucket[targetBucketKey] || EMPTY_CHAT_MESSAGES).filter(
+              (m) => m.id !== tempId
+            );
             if (channelList.some((m) => m.id === confirmedMsg.id)) {
-              return { ...prev, [activeChannel]: channelList };
+              return {
+                ...prev,
+                messagesByBucket: { ...prev.messagesByBucket, [targetBucketKey]: channelList },
+              };
             }
-            return { ...prev, [activeChannel]: mergeMessages(channelList, [confirmedMsg]) };
+            return {
+              ...prev,
+              messagesByBucket: {
+                ...prev.messagesByBucket,
+                [targetBucketKey]: mergeGroupMessages(channelList, [confirmedMsg]),
+              },
+            };
           });
         } else {
           throw new Error('Connect Supabase before sending a voice note.');
         }
       } catch (error) {
         showToast(error instanceof Error ? error.message : 'Could not send voice note.');
-        setMessagesByChannel((prev) => ({
+        updateChatStateForUser(targetUserId, (prev) => ({
           ...prev,
-          [activeChannel]: (prev[activeChannel] || []).map((m) =>
-            m.id === tempId ? { ...m, status: 'failed' } : m
-          ),
+          messagesByBucket: {
+            ...prev.messagesByBucket,
+            [targetBucketKey]: (prev.messagesByBucket[targetBucketKey] || EMPTY_CHAT_MESSAGES).map((m) =>
+              m.id === tempId ? { ...m, status: 'failed' } : m
+            ),
+          },
         }));
       } finally {
-        setIsSendingMessage(false);
+        updateChatStateForUser(targetUserId, (prev) => ({
+          ...prev,
+          sendingByBucket: { ...prev.sendingByBucket, [targetBucketKey]: false },
+        }));
       }
     },
     [
       activeChannel,
-      isSendingMessage,
-      mergeMessages,
+      chatState.sendingByBucket,
+      currentUserId,
       roomUser,
       selectedGroupId,
       showToast,
       threadMessage,
+      updateChatStateForUser,
     ]
   );
 
@@ -3383,28 +3732,34 @@ export default function StudySakhaGroupsRN() {
   }, []);
 
   const handleReactWithEmoji = useCallback((msg: ChatMessageItem, emoji: string) => {
-    setMessagesByChannel((prev) => ({
+    const targetBucketKey = getGroupChatBucketKey(selectedGroupId, activeChannel);
+    const targetUserId = currentUserId;
+    if (!targetBucketKey) return;
+    updateChatStateForUser(targetUserId, (prev) => ({
       ...prev,
-      [activeChannel]: (prev[activeChannel] || []).map((m) => {
-        if (m.id !== msg.id) return m;
-        const existingIndex = m.reactions.findIndex((r) => r.emoji === emoji);
-        if (existingIndex >= 0) {
+      messagesByBucket: {
+        ...prev.messagesByBucket,
+        [targetBucketKey]: (prev.messagesByBucket[targetBucketKey] || EMPTY_CHAT_MESSAGES).map((m) => {
+          if (m.id !== msg.id) return m;
+          const existingIndex = m.reactions.findIndex((r) => r.emoji === emoji);
+          if (existingIndex >= 0) {
+            return {
+              ...m,
+              reactions: m.reactions.map((r, idx) =>
+                idx === existingIndex
+                  ? { ...r, reacted: !r.reacted, count: Math.max(0, r.count + (r.reacted ? -1 : 1)) }
+                  : r
+              ).filter((r) => r.count > 0),
+            };
+          }
           return {
             ...m,
-            reactions: m.reactions.map((r, idx) =>
-              idx === existingIndex
-                ? { ...r, reacted: !r.reacted, count: Math.max(0, r.count + (r.reacted ? -1 : 1)) }
-                : r
-            ).filter((r) => r.count > 0),
+            reactions: [...m.reactions, { emoji, count: 1, reacted: true }],
           };
-        }
-        return {
-          ...m,
-          reactions: [...m.reactions, { emoji, count: 1, reacted: true }],
-        };
-      }),
+        }),
+      },
     }));
-  }, [activeChannel]);
+  }, [activeChannel, currentUserId, selectedGroupId, updateChatStateForUser]);
 
   const handleSaveAttachmentToResources = useCallback((msg: ChatMessageItem) => {
     const attachment = msg.attachment;
@@ -3429,51 +3784,63 @@ export default function StudySakhaGroupsRN() {
   }, [selectedGroup]);
 
   const handlePollVote = (channelId: string, msgId: string, optionId: string) => {
-    setMessagesByChannel((prev) => ({
+    const targetBucketKey = getGroupChatBucketKey(selectedGroupId, channelId);
+    const targetUserId = currentUserId;
+    if (!targetBucketKey) return;
+    updateChatStateForUser(targetUserId, (prev) => ({
       ...prev,
-      [channelId]: prev[channelId].map((m) => {
-        if (m.id !== msgId || !m.poll) return m;
-        const previousVote = m.poll.votedId;
-        const nextVote = previousVote === optionId ? null : optionId;
-        return {
-          ...m,
-          poll: {
-            ...m.poll,
-            votedId: nextVote,
-            options: m.poll.options.map((o) =>
-              o.id === optionId
-                ? { ...o, votes: o.votes + (nextVote === optionId ? 1 : -1) }
-                : o.id === previousVote
-                  ? { ...o, votes: o.votes - 1 }
-                  : o
-            ),
-          },
-        };
-      }),
+      messagesByBucket: {
+        ...prev.messagesByBucket,
+        [targetBucketKey]: (prev.messagesByBucket[targetBucketKey] || EMPTY_CHAT_MESSAGES).map((m) => {
+          if (m.id !== msgId || !m.poll) return m;
+          const previousVote = m.poll.votedId;
+          const nextVote = previousVote === optionId ? null : optionId;
+          return {
+            ...m,
+            poll: {
+              ...m.poll,
+              votedId: nextVote,
+              options: m.poll.options.map((o) =>
+                o.id === optionId
+                  ? { ...o, votes: o.votes + (nextVote === optionId ? 1 : -1) }
+                  : o.id === previousVote
+                    ? { ...o, votes: o.votes - 1 }
+                    : o
+              ),
+            },
+          };
+        }),
+      },
     }));
     showToast('Poll vote updated.');
   };
 
   const toggleMessageReaction = (channelId: string, messageId: string, reactionIndex: number) => {
-    const emoji = messagesByChannel[channelId]?.find((message) => message.id === messageId)?.reactions[reactionIndex]?.emoji;
-    setMessagesByChannel((prev) => ({
+    const targetBucketKey = getGroupChatBucketKey(selectedGroupId, channelId);
+    const targetUserId = currentUserId;
+    if (!targetBucketKey) return;
+    const emoji = chatState.messagesByBucket[targetBucketKey]?.find((message) => message.id === messageId)?.reactions[reactionIndex]?.emoji;
+    updateChatStateForUser(targetUserId, (prev) => ({
       ...prev,
-      [channelId]: prev[channelId].map((message) =>
-        message.id !== messageId
-          ? message
-          : {
-              ...message,
-              reactions: message.reactions.map((reaction, index) =>
-                index !== reactionIndex
-                  ? reaction
-                  : {
-                      ...reaction,
-                      reacted: !reaction.reacted,
-                      count: reaction.count + (reaction.reacted ? -1 : 1),
-                    }
-              ),
-            }
-      ),
+      messagesByBucket: {
+        ...prev.messagesByBucket,
+        [targetBucketKey]: (prev.messagesByBucket[targetBucketKey] || EMPTY_CHAT_MESSAGES).map((message) =>
+          message.id !== messageId
+            ? message
+            : {
+                ...message,
+                reactions: message.reactions.map((reaction, index) =>
+                  index !== reactionIndex
+                    ? reaction
+                    : {
+                        ...reaction,
+                        reacted: !reaction.reacted,
+                        count: reaction.count + (reaction.reacted ? -1 : 1),
+                      }
+                ),
+              }
+        ),
+      },
     }));
     if (emoji) {
       void toggleStudyGroupMessageReaction(messageId, emoji).catch((error) => {
@@ -3977,9 +4344,20 @@ export default function StudySakhaGroupsRN() {
       'leaderboard-categories': 'Leaderboard ranking',
     };
 
+    const activeGroupId = selectedGroupId;
+    const unreadByChannel: Record<string, number> = {};
+    for (const chan of CHAT_CHANNELS) {
+      const bucketKey = getGroupChatBucketKey(activeGroupId, chan.id);
+      const count = bucketKey ? (chatState.unreadByBucket[bucketKey] ?? 0) : 0;
+      if (count > 0) unreadByChannel[chan.id] = count;
+    }
+    const activeBucketKey = getGroupChatBucketKey(activeGroupId, activeChannel);
     const totalChatUnread = Object.values(unreadByChannel).reduce((sum, count) => sum + count, 0);
     const currentChan = CHAT_CHANNELS.find((c) => c.id === activeChannel) || CHAT_CHANNELS[0];
-    const channelMsgs = messagesByChannel[activeChannel] || [];
+    const channelMsgs = activeBucketKey
+      ? (chatState.messagesByBucket[activeBucketKey] ?? EMPTY_CHAT_MESSAGES)
+      : EMPTY_CHAT_MESSAGES;
+    const isSendingCurrentChannel = activeBucketKey ? Boolean(chatState.sendingByBucket[activeBucketKey]) : false;
     const totalUnreadOther = Object.entries(unreadByChannel)
       .filter(([id]) => id !== activeChannel)
       .reduce((sum, [, count]) => sum + count, 0);
@@ -4016,8 +4394,7 @@ export default function StudySakhaGroupsRN() {
               setDetailTab('chat');
               return;
             }
-            setChatSearchOpen(false);
-            setChatSearchQuery('');
+            resetEphemeralChatUi();
             setActiveScreen('main');
           }}
           onJoin={() => {
@@ -4075,7 +4452,12 @@ export default function StudySakhaGroupsRN() {
                     cameFromChatRef.current = true;
                   } else if (t.id === 'chat') {
                     cameFromChatRef.current = false;
-                    setUnreadByChannel((prev) => ({ ...prev, [activeChannel]: 0 }));
+                    if (activeBucketKey) {
+                      updateChatStateForUser(currentUserId, (prev) => ({
+                        ...prev,
+                        unreadByBucket: { ...prev.unreadByBucket, [activeBucketKey]: 0 },
+                      }));
+                    }
                   }
                   if (t.id !== 'chat' && chatSearchOpen) {
                     setChatSearchOpen(false);
@@ -4136,11 +4518,11 @@ export default function StudySakhaGroupsRN() {
         value={chatInput}
         onChangeText={setChatInput}
         onSend={() => handleSendMessage()}
-        sending={isSendingMessage}
+        sending={isSendingCurrentChannel}
         keyboardVisible={keyboardVisible}
         replyingTo={threadMessage}
         editingMessage={editingMessageId
-          ? (messagesByChannel[activeChannel] ?? []).find((message) => message.id === editingMessageId) ?? null
+          ? channelMsgs.find((message) => message.id === editingMessageId) ?? null
           : null}
         onClearReply={() => {
           setThreadMessage(null);
@@ -4174,8 +4556,15 @@ export default function StudySakhaGroupsRN() {
               onSelectChannel={(channelId) => {
                 setActiveChannel(channelId);
                 setThreadMessage(null);
-                setUnreadByChannel((prev) => ({ ...prev, [channelId]: 0 }));
-                setFirstUnreadIdByChannel((prev) => ({ ...prev, [channelId]: null }));
+                setEditingMessageId(null);
+                const nextBucketKey = getGroupChatBucketKey(activeGroupId, channelId);
+                if (nextBucketKey) {
+                  updateChatStateForUser(currentUserId, (prev) => ({
+                    ...prev,
+                    unreadByBucket: { ...prev.unreadByBucket, [nextBucketKey]: 0 },
+                    firstUnreadIdByBucket: { ...prev.firstUnreadIdByBucket, [nextBucketKey]: null },
+                  }));
+                }
               }}
               onClose={() => setChannelSelectorVisible(false)}
             />
@@ -4202,29 +4591,43 @@ export default function StudySakhaGroupsRN() {
                 setThreadMessage(null);
               }}
               onPin={(msg) => {
+                const targetBucketKey = getGroupChatBucketKey(activeGroupId, activeChannel);
+                const targetUserId = currentUserId;
                 void updateStudyGroupMessage(msg.id, 'pin')
                   .then(() => {
-                    setMessagesByChannel((prev) => ({
-                      ...prev,
-                      [activeChannel]: (prev[activeChannel] ?? []).map((message) =>
-                        message.id === msg.id ? { ...message, pinned: !message.pinned } : message
-                      ),
-                    }));
+                    if (targetBucketKey) {
+                      updateChatStateForUser(targetUserId, (prev) => ({
+                        ...prev,
+                        messagesByBucket: {
+                          ...prev.messagesByBucket,
+                          [targetBucketKey]: (prev.messagesByBucket[targetBucketKey] ?? EMPTY_CHAT_MESSAGES).map((message) =>
+                            message.id === msg.id ? { ...message, pinned: !message.pinned } : message
+                          ),
+                        },
+                      }));
+                    }
                     showToast(msg.pinned ? 'Message unpinned.' : 'Message pinned.');
                   })
                   .catch((error) => showToast(error instanceof Error ? error.message : 'Could not update pin.'));
               }}
               onDelete={(msg) => {
+                const targetBucketKey = getGroupChatBucketKey(activeGroupId, activeChannel);
+                const targetUserId = currentUserId;
                 void updateStudyGroupMessage(msg.id, 'delete')
                   .then(() => {
-                    setMessagesByChannel((prev) => ({
-                      ...prev,
-                      [activeChannel]: (prev[activeChannel] ?? []).map((message) =>
-                        message.id === msg.id
-                          ? { ...message, text: 'Message deleted', attachment: undefined, reactions: [] }
-                          : message
-                      ),
-                    }));
+                    if (targetBucketKey) {
+                      updateChatStateForUser(targetUserId, (prev) => ({
+                        ...prev,
+                        messagesByBucket: {
+                          ...prev.messagesByBucket,
+                          [targetBucketKey]: (prev.messagesByBucket[targetBucketKey] ?? EMPTY_CHAT_MESSAGES).map((message) =>
+                            message.id === msg.id
+                              ? { ...message, text: 'Message deleted', attachment: undefined, reactions: [] }
+                              : message
+                          ),
+                        },
+                      }));
+                    }
                     showToast('Message deleted.');
                   })
                   .catch((error) => showToast(error instanceof Error ? error.message : 'Could not delete message.'));
@@ -4506,7 +4909,19 @@ export default function StudySakhaGroupsRN() {
 
   /** TAB 3: GROUP CHAT */
   const renderChatTab = () => {
-    const channelMsgs = messagesByChannel[activeChannel] || [];
+    const activeGroupId = selectedGroupId;
+    const activeBucketKey = getGroupChatBucketKey(activeGroupId, activeChannel);
+    const channelMsgs = activeBucketKey
+      ? (chatState.messagesByBucket[activeBucketKey] ?? EMPTY_CHAT_MESSAGES)
+      : EMPTY_CHAT_MESSAGES;
+    const activeError = activeBucketKey ? (chatState.errorByBucket[activeBucketKey] ?? null) : null;
+    const isInitialPending = Boolean(activeBucketKey) && !chatState.loadedByBucket[activeBucketKey] && !activeError;
+    const isLoading = activeBucketKey
+      ? Boolean(chatState.loadingByBucket[activeBucketKey]) || isInitialPending
+      : false;
+    const isLoadingOlder = activeBucketKey ? Boolean(chatState.loadingOlderByBucket[activeBucketKey]) : false;
+    const hasMoreOlder = activeBucketKey ? Boolean(chatState.hasMoreByBucket[activeBucketKey]) : false;
+    const firstUnreadId = activeBucketKey ? (chatState.firstUnreadIdByBucket[activeBucketKey] ?? null) : null;
 
     return (
       <>
@@ -4518,15 +4933,15 @@ export default function StudySakhaGroupsRN() {
         <GroupMessageList
           listRef={chatListRef}
           channelId={activeChannel}
-          listKey={`${selectedGroupId}:${activeChannel}`}
+          listKey={`${activeGroupId}:${activeChannel}`}
           messages={channelMsgs}
-          isLoading={Boolean(chatLoadingByChannel[activeChannel])}
-          isLoadingOlder={chatLoadingOlder}
-          hasMoreOlder={Boolean(chatHasMoreByChannel[activeChannel])}
-          loadError={chatErrorByChannel[activeChannel] ?? null}
+          isLoading={isLoading}
+          isLoadingOlder={isLoadingOlder}
+          hasMoreOlder={hasMoreOlder}
+          loadError={activeError}
           isOffline={!supabaseConfigured}
           searchQuery={chatSearchQuery}
-          firstUnreadId={firstUnreadIdByChannel[activeChannel] ?? null}
+          firstUnreadId={firstUnreadId}
           isKeyboardVisible={keyboardVisible}
           onRetryLoad={() => setChatRetryNonce((n) => n + 1)}
           onLoadOlder={() => { void handleLoadOlderMessages(); }}
@@ -5863,6 +6278,7 @@ export default function StudySakhaGroupsRN() {
       <SSDSSurface variant="flat" style={{ flex: 1, minHeight: 0, overflow: 'hidden', borderRadius: 0, backgroundColor: tokens.colors.background }}>
         {activeScreen === 'dm' && directChatFriend ? (
           <DirectChatView
+            key={directChatFriend.user_id}
             friend={directChatFriend}
             onBack={() => {
               setDirectChatFriend(null);
@@ -6666,6 +7082,9 @@ export default function StudySakhaGroupsRN() {
                           .then(async (joinedGroupId) => {
                             await refreshGroups({ silent: true });
                             setInvitePreviewToken(null);
+                            chatLoadRequestRef.current += 1;
+                            chatLoadOlderRequestRef.current += 1;
+                            resetEphemeralChatUi();
                             setSelectedGroupId(joinedGroupId);
                             setActiveScreen('detail');
                             setDetailTab('live');
@@ -6864,6 +7283,11 @@ export default function StudySakhaGroupsRN() {
                         const targetGroupId = selectedGroup.id;
                         void disbandStudyGroup(targetGroupId)
                           .then(() => {
+                            updateChatStateForUser(currentUserId, (prev) =>
+                              clearBucketsForGroup(prev, targetGroupId),
+                            );
+                            resetEphemeralChatUi();
+                            setSelectedGroupId((prev) => (prev === targetGroupId ? '' : prev));
                             setGroups((prev) => prev.filter((g) => g.id !== targetGroupId));
                             setActiveScreen('main');
                             showToast('Group disbanded.');

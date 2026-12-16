@@ -5,7 +5,7 @@ import {
   Animated,
   Easing,
   Image,
-  KeyboardAvoidingView,
+  Keyboard,
   LayoutChangeEvent,
   Modal,
   PanResponder,
@@ -15,6 +15,7 @@ import {
   StyleSheet,
   Text,
   TextInput,
+  useWindowDimensions,
   View,
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -51,6 +52,7 @@ import {
   STUDY_CATEGORIES,
 } from '../types/groupCreator';
 import { BitmojiArtwork } from './BitmojiArtwork';
+import { useKeyboardHeight } from '../../../../hooks/useKeyboardHeight';
 
 export interface CreateGroupModalProps {
   visible: boolean;
@@ -326,7 +328,9 @@ export const CreateGroupModal: React.FC<CreateGroupModalProps> = ({
   onCreateGroup,
   isDark,
 }) => {
+  const { height: windowHeight } = useWindowDimensions();
   const insets = useSafeAreaInsets();
+  const { keyboardHeight, isKeyboardOpen } = useKeyboardHeight();
   const tokens = useMemo(() => getDesignTokens(isDark), [isDark]);
 
   const [form, setForm] = useState<CreateGroupFormState>(() => ({ ...INITIAL_FORM_STATE }));
@@ -338,9 +342,80 @@ export const CreateGroupModal: React.FC<CreateGroupModalProps> = ({
   const [reactionOverride, setReactionOverride] = useState<string | null>(null);
 
   const nameInputRef = useRef<TextInput | null>(null);
+  const passwordInputRef = useRef<TextInput | null>(null);
   const bodyScrollRef = useRef<ScrollView | null>(null);
+  const contentRef = useRef<View | null>(null);
+  const focusedKeyRef = useRef<string | null>(null);
+  const fieldRefs = useRef<Record<string, View | null>>({});
+  const headerHeightRef = useRef<number>(110);
+  const scrollOffsetRef = useRef<number>(0);
   const wasVisibleRef = useRef(false);
   const prevStepRef = useRef<1 | 2 | 3>(1);
+
+  const scrollFieldIntoView = useCallback(
+    (key: string) => {
+      const fieldNode = fieldRefs.current[key];
+      const contentNode = contentRef.current;
+      if (!fieldNode || !contentNode || !bodyScrollRef.current) return;
+
+      fieldNode.measureLayout(
+        contentNode,
+        (_x, y, _w, h) => {
+          const visibleAboveKb = windowHeight * 0.92 - headerHeightRef.current - keyboardHeight;
+          const currentScrollY = scrollOffsetRef.current;
+          const isAboveViewport = y < currentScrollY;
+          const isCoveredByKeyboard = y + h > currentScrollY + visibleAboveKb;
+          if (
+            isAboveViewport ||
+            isCoveredByKeyboard ||
+            key === 'intro' ||
+            key === 'bitmojiSearch'
+          ) {
+            bodyScrollRef.current?.scrollTo({
+              y: Math.max(0, y - 20),
+              animated: true,
+            });
+          }
+        },
+        () => {
+          if (key === 'intro') {
+            bodyScrollRef.current?.scrollToEnd({ animated: true });
+          }
+        }
+      );
+    },
+    [windowHeight, keyboardHeight]
+  );
+
+  // Re-align smoothly after keyboard height settles & padding expands
+  useEffect(() => {
+    if (keyboardHeight > 0 && focusedKeyRef.current) {
+      const key = focusedKeyRef.current;
+      const raf = requestAnimationFrame(() => scrollFieldIntoView(key));
+      const timer = setTimeout(() => scrollFieldIntoView(key), 110);
+      return () => {
+        cancelAnimationFrame(raf);
+        clearTimeout(timer);
+      };
+    }
+    if (keyboardHeight === 0) {
+      focusedKeyRef.current = null;
+    }
+    return undefined;
+  }, [keyboardHeight, scrollFieldIntoView]);
+
+  const onFieldFocus = useCallback(
+    (key: string) => {
+      focusedKeyRef.current = key;
+      scrollFieldIntoView(key);
+    },
+    [scrollFieldIntoView]
+  );
+
+  const dismissKeyboard = useCallback(() => {
+    focusedKeyRef.current = null;
+    Keyboard.dismiss();
+  }, []);
 
   // Animations
   const [sheetSlideAnim] = useState(() => new Animated.Value(40));
@@ -378,23 +453,22 @@ export const CreateGroupModal: React.FC<CreateGroupModalProps> = ({
           useNativeDriver: true,
         }),
       ]).start();
-      const focusTimer = setTimeout(() => {
-        nameInputRef.current?.focus();
-      }, 180);
       wasVisibleRef.current = true;
-      return () => clearTimeout(focusTimer);
+      return undefined;
     }
-    if (!visible) {
+    if (!visible && wasVisibleRef.current) {
       wasVisibleRef.current = false;
+      dismissKeyboard();
     }
     return undefined;
-  }, [visible, backdropOpacityAnim, sheetSlideAnim, stepOpacity, stepTranslateX]);
+  }, [visible, backdropOpacityAnim, sheetSlideAnim, stepOpacity, stepTranslateX, dismissKeyboard]);
 
   useEffect(() => {
     if (!visible) return;
     if (prevStepRef.current !== form.step) {
       const forward = form.step > prevStepRef.current;
       prevStepRef.current = form.step;
+      dismissKeyboard();
       stepTranslateX.setValue(forward ? 24 : -24);
       stepOpacity.setValue(0);
       Animated.parallel([
@@ -411,9 +485,10 @@ export const CreateGroupModal: React.FC<CreateGroupModalProps> = ({
           useNativeDriver: true,
         }),
       ]).start();
+      scrollOffsetRef.current = 0;
       bodyScrollRef.current?.scrollTo({ y: 0, animated: false });
     }
-  }, [form.step, visible, stepOpacity, stepTranslateX]);
+  }, [form.step, visible, stepOpacity, stepTranslateX, dismissKeyboard]);
 
   const triggerPreviewBounce = useCallback(() => {
     previewScale.setValue(1);
@@ -436,18 +511,28 @@ export const CreateGroupModal: React.FC<CreateGroupModalProps> = ({
 
   const handleCloseModal = useCallback(() => {
     if (submitting) return;
+    dismissKeyboard();
     setActiveSubPicker(null);
     onClose();
-  }, [onClose, submitting]);
+  }, [dismissKeyboard, onClose, submitting]);
 
   const handleHeaderLeft = useCallback(() => {
     if (submitting) return;
+    dismissKeyboard();
     if (form.step === 1) {
       handleCloseModal();
       return;
     }
     setForm((prev) => ({ ...prev, step: (prev.step - 1) as 1 | 2 | 3 }));
-  }, [form.step, handleCloseModal, submitting]);
+  }, [dismissKeyboard, form.step, handleCloseModal, submitting]);
+
+  const openSubPicker = useCallback(
+    (picker: Exclude<SubPickerType, null>) => {
+      dismissKeyboard();
+      setActiveSubPicker(picker);
+    },
+    [dismissKeyboard]
+  );
 
   const handleStep1Next = useCallback(() => {
     if (!form.name.trim()) {
@@ -456,20 +541,24 @@ export const CreateGroupModal: React.FC<CreateGroupModalProps> = ({
       return;
     }
     if (!form.category) {
+      dismissKeyboard();
       setStep1Error('Please select a category to continue.');
       return;
     }
     if (form.dailyGoal === null) {
+      dismissKeyboard();
       setStep1Error('Please select a daily goal time to continue.');
       return;
     }
     if (form.capacity === null) {
+      dismissKeyboard();
       setStep1Error('Please select group capacity to continue.');
       return;
     }
+    dismissKeyboard();
     setStep1Error(null);
     setForm((prev) => ({ ...prev, step: 2 }));
-  }, [form.capacity, form.category, form.dailyGoal, form.name]);
+  }, [dismissKeyboard, form.capacity, form.category, form.dailyGoal, form.name]);
 
   const handleSelectJoinMethod = useCallback(
     (method: 'instant' | 'approval') => {
@@ -637,8 +726,6 @@ export const CreateGroupModal: React.FC<CreateGroupModalProps> = ({
   const step2Disabled = form.joinMethod === null;
   const step3Disabled = form.iconType === null || submitting;
 
-  const footerBottomPad = Math.max(insets.bottom, 16);
-
   return (
     <Modal
       visible={visible}
@@ -661,342 +748,386 @@ export const CreateGroupModal: React.FC<CreateGroupModalProps> = ({
           />
         </Animated.View>
 
-        <KeyboardAvoidingView
-          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-          style={styles.kavWrapper}
-          pointerEvents="box-none"
+        <Animated.View
+          style={[
+            styles.sheetContainer,
+            {
+              backgroundColor: tokens.sheetBg,
+              maxHeight: windowHeight * 0.92,
+              transform: [{ translateY: sheetSlideAnim }],
+            },
+          ]}
         >
-          <Animated.View
+          {/* Fixed Header Surface (tap drag handle or header to dismiss keyboard) */}
+          <Pressable
+            accessible={false}
+            onPress={dismissKeyboard}
+            onLayout={(e) => {
+              headerHeightRef.current = e.nativeEvent.layout.height;
+            }}
             style={[
-              styles.sheetContainer,
+              styles.headerSurface,
               {
-                backgroundColor: tokens.sheetBg,
-                transform: [{ translateY: sheetSlideAnim }],
+                backgroundColor: tokens.cardBg,
+                borderBottomColor: tokens.divider,
               },
             ]}
           >
-            {/* Header Surface */}
-            <View
-              style={[
-                styles.headerSurface,
-                {
-                  backgroundColor: tokens.cardBg,
-                  borderBottomColor: tokens.divider,
-                },
-              ]}
-            >
-              <View style={styles.dragHandleRow}>
-                <View style={[styles.dragHandle, { backgroundColor: tokens.dragHandle }]} />
+            <View style={styles.dragHandleRow}>
+              <View style={[styles.dragHandle, { backgroundColor: tokens.dragHandle }]} />
+            </View>
+
+            <View style={styles.headerRow}>
+              <Pressable
+                onPress={handleHeaderLeft}
+                accessibilityRole="button"
+                accessibilityLabel={form.step === 1 ? 'Close modal' : 'Back to previous step'}
+                style={({ pressed }) => [
+                  styles.headerLeftBtn,
+                  {
+                    backgroundColor: tokens.sheetBg,
+                    borderColor: tokens.border,
+                    opacity: pressed ? 0.75 : 1,
+                  },
+                ]}
+              >
+                {form.step === 1 ? (
+                  <X size={18} color={tokens.ink} strokeWidth={2.2} />
+                ) : (
+                  <ChevronLeft size={20} color={tokens.ink} strokeWidth={2.2} />
+                )}
+              </Pressable>
+
+              <View style={styles.headerCenter}>
+                <Text style={[styles.headerTitle, { color: tokens.ink }]}>
+                  Create Study Group
+                </Text>
+                <Text style={[styles.headerSubtitle, { color: tokens.tealText }]}>
+                  {subtitleText}
+                </Text>
               </View>
 
-              <View style={styles.headerRow}>
-                <Pressable
-                  onPress={handleHeaderLeft}
-                  accessibilityRole="button"
-                  accessibilityLabel={form.step === 1 ? 'Close modal' : 'Back to previous step'}
-                  style={({ pressed }) => [
-                    styles.headerLeftBtn,
-                    {
-                      backgroundColor: tokens.sheetBg,
-                      borderColor: tokens.border,
-                      opacity: pressed ? 0.75 : 1,
-                    },
-                  ]}
-                >
-                  {form.step === 1 ? (
-                    <X size={18} color={tokens.ink} strokeWidth={2.2} />
-                  ) : (
-                    <ChevronLeft size={20} color={tokens.ink} strokeWidth={2.2} />
-                  )}
-                </Pressable>
-
-                <View style={styles.headerCenter}>
-                  <Text style={[styles.headerTitle, { color: tokens.ink }]}>
-                    Create Study Group
-                  </Text>
-                  <Text style={[styles.headerSubtitle, { color: tokens.tealText }]}>
-                    {subtitleText}
-                  </Text>
-                </View>
-
-                <View style={[styles.stepBadgePill, { backgroundColor: tokens.tealLight }]}>
-                  <Text style={[styles.stepBadgeText, { color: tokens.tealText }]}>
-                    {form.step} / 3
-                  </Text>
-                </View>
-              </View>
-
-              {/* 3-Segment Progress Bar */}
-              <View style={styles.progressRow}>
-                {[1, 2, 3].map((segment) => {
-                  const active = segment <= form.step;
-                  return (
-                    <View
-                      key={segment}
-                      style={[
-                        styles.progressSegment,
-                        {
-                          backgroundColor: active ? tokens.teal : tokens.inactiveSegment,
-                        },
-                      ]}
-                    />
-                  );
-                })}
+              <View style={[styles.stepBadgePill, { backgroundColor: tokens.tealLight }]}>
+                <Text style={[styles.stepBadgeText, { color: tokens.tealText }]}>
+                  {form.step} / 3
+                </Text>
               </View>
             </View>
 
-            {/* Body */}
-            <ScrollView
-              ref={bodyScrollRef}
-              style={styles.bodyScroll}
-              contentContainerStyle={styles.bodyContent}
-              keyboardShouldPersistTaps="handled"
-              showsVerticalScrollIndicator={false}
-            >
-              <Animated.View
-                style={{
-                  opacity: stepOpacity,
-                  transform: [{ translateX: stepTranslateX }],
-                }}
-              >
-                {form.step === 1 && (
-                  <View style={styles.stepStack}>
-                    {/* Card 1: Group Name & Password */}
-                    <View
-                      style={[
-                        styles.card,
-                        { backgroundColor: tokens.cardBg, borderColor: tokens.border },
-                      ]}
-                    >
-                      <View style={styles.fieldBlock}>
-                        <Text style={[styles.fieldLabel, { color: tokens.secondaryText }]}>
-                          GROUP NAME *
-                        </Text>
+            {/* 3-Segment Progress Bar */}
+            <View style={styles.progressRow}>
+              {[1, 2, 3].map((segment) => {
+                const active = segment <= form.step;
+                return (
+                  <View
+                    key={segment}
+                    style={[
+                      styles.progressSegment,
+                      {
+                        backgroundColor: active ? tokens.teal : tokens.inactiveSegment,
+                      },
+                    ]}
+                  />
+                );
+              })}
+            </View>
+          </Pressable>
+
+          {/* Scrollable Body + Inline CTA */}
+          <ScrollView
+            ref={bodyScrollRef}
+            style={styles.bodyScroll}
+            contentContainerStyle={{
+              paddingHorizontal: 16,
+              paddingTop: 16,
+              paddingBottom: isKeyboardOpen ? keyboardHeight + 24 : Math.max(insets.bottom, 20),
+            }}
+            keyboardShouldPersistTaps="handled"
+            keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
+            showsVerticalScrollIndicator={false}
+            scrollEventThrottle={16}
+            onScroll={(e) => {
+              scrollOffsetRef.current = e.nativeEvent.contentOffset.y;
+            }}
+          >
+            <View ref={contentRef} collapsable={false}>
+              <Pressable accessible={false} onPress={dismissKeyboard}>
+                <Animated.View
+                  style={{
+                    opacity: stepOpacity,
+                    transform: [{ translateX: stepTranslateX }],
+                  }}
+                >
+                  {form.step === 1 && (
+                    <View style={styles.stepStack}>
+                      {/* Card 1: Group Name & Password */}
+                      <View
+                        collapsable={false}
+                        style={[
+                          styles.card,
+                          { backgroundColor: tokens.cardBg, borderColor: tokens.border },
+                        ]}
+                      >
+                        <View
+                          ref={(el) => {
+                            fieldRefs.current.name = el;
+                          }}
+                          collapsable={false}
+                          style={styles.fieldBlock}
+                        >
+                          <Text style={[styles.fieldLabel, { color: tokens.secondaryText }]}>
+                            GROUP NAME *
+                          </Text>
+                          <TextInput
+                            ref={nameInputRef}
+                            value={form.name}
+                            onChangeText={(text) => {
+                              setForm((prev) => ({ ...prev, name: text }));
+                              if (
+                                step1Error === 'Please enter a group name to continue.' &&
+                                text.trim().length > 0
+                              ) {
+                                setStep1Error(null);
+                              }
+                            }}
+                            onFocus={() => onFieldFocus('name')}
+                            onSubmitEditing={() => passwordInputRef.current?.focus()}
+                            submitBehavior="submit"
+                            maxLength={40}
+                            placeholder="Enter group name"
+                            placeholderTextColor={tokens.muted}
+                            style={[styles.textInput, { color: tokens.ink }]}
+                            returnKeyType="next"
+                          />
+                        </View>
+
+                        <View style={[styles.hairline, { backgroundColor: tokens.divider }]} />
+
+                        <View
+                          ref={(el) => {
+                            fieldRefs.current.password = el;
+                          }}
+                          collapsable={false}
+                          style={styles.fieldBlock}
+                        >
+                          <Text style={[styles.fieldLabel, { color: tokens.secondaryText }]}>
+                            PASSWORD (OPTIONAL)
+                          </Text>
+                          <View style={styles.passwordRow}>
+                            <TextInput
+                              ref={passwordInputRef}
+                              value={form.password}
+                              onChangeText={(text) =>
+                                setForm((prev) => ({ ...prev, password: text }))
+                              }
+                              onFocus={() => onFieldFocus('password')}
+                              onSubmitEditing={() => {
+                                passwordInputRef.current?.blur();
+                                dismissKeyboard();
+                              }}
+                              returnKeyType="done"
+                              maxLength={24}
+                              placeholder="Optional password"
+                              placeholderTextColor={tokens.muted}
+                              secureTextEntry={!showPassword}
+                              style={[styles.textInput, { flex: 1, color: tokens.ink }]}
+                            />
+                            <Pressable
+                              onPress={() => setShowPassword((prev) => !prev)}
+                              accessibilityRole="button"
+                              accessibilityLabel={showPassword ? 'Hide password' : 'Show password'}
+                              hitSlop={8}
+                              style={styles.eyeBtn}
+                            >
+                              {showPassword ? (
+                                <EyeOff size={18} color={tokens.secondaryText} />
+                              ) : (
+                                <Eye size={18} color={tokens.secondaryText} />
+                              )}
+                            </Pressable>
+                          </View>
+                        </View>
+                      </View>
+
+                      {/* Inline Validation Error Row */}
+                      {step1Error && (
+                        <View
+                          accessibilityRole="alert"
+                          style={[
+                            styles.errorRow,
+                            { backgroundColor: tokens.dangerBg },
+                          ]}
+                        >
+                          <AlertCircle size={15} color={tokens.danger} />
+                          <Text style={[styles.errorText, { color: tokens.danger }]}>
+                            {step1Error}
+                          </Text>
+                        </View>
+                      )}
+
+                      {/* Card 2: Three Interactive Selector Rows */}
+                      <View
+                        style={[
+                          styles.card,
+                          { backgroundColor: tokens.cardBg, borderColor: tokens.border },
+                        ]}
+                      >
+                        {/* Row 1: Category */}
+                        <Pressable
+                          onPress={() => openSubPicker('category')}
+                          accessibilityRole="button"
+                          accessibilityLabel="Select Category"
+                          style={({ pressed }) => [
+                            styles.selectorRow,
+                            { opacity: pressed ? 0.72 : 1 },
+                          ]}
+                        >
+                          <View
+                            style={[
+                              styles.selectorIconBadge,
+                              { backgroundColor: isDark ? 'rgba(43, 110, 99, 0.22)' : '#E8F3F1' },
+                            ]}
+                          >
+                            <Tag size={16} color={tokens.tealText} />
+                          </View>
+                          <Text style={[styles.selectorLabel, { color: tokens.ink }]}>
+                            Category
+                          </Text>
+                          <View style={styles.selectorRight}>
+                            {form.category ? (
+                              <Text
+                                numberOfLines={1}
+                                style={[styles.selectorValueText, { color: tokens.ink }]}
+                              >
+                                {form.category}
+                              </Text>
+                            ) : (
+                              <Text style={[styles.selectorPlaceholder, { color: tokens.muted }]}>
+                                Select
+                              </Text>
+                            )}
+                            <ChevronRight size={17} color={tokens.muted} />
+                          </View>
+                        </Pressable>
+
+                        <View style={[styles.hairline, { backgroundColor: tokens.divider }]} />
+
+                        {/* Row 2: Daily goal time */}
+                        <Pressable
+                          onPress={() => openSubPicker('goal')}
+                          accessibilityRole="button"
+                          accessibilityLabel="Select Daily goal time"
+                          style={({ pressed }) => [
+                            styles.selectorRow,
+                            { opacity: pressed ? 0.72 : 1 },
+                          ]}
+                        >
+                          <View
+                            style={[
+                              styles.selectorIconBadge,
+                              { backgroundColor: isDark ? 'rgba(37, 99, 235, 0.22)' : '#EFF6FF' },
+                            ]}
+                          >
+                            <Clock size={16} color={isDark ? '#60A5FA' : '#2563EB'} />
+                          </View>
+                          <Text style={[styles.selectorLabel, { color: tokens.ink }]}>
+                            Daily goal time
+                          </Text>
+                          <View style={styles.selectorRight}>
+                            {form.dailyGoal !== null ? (
+                              <View style={[styles.valuePill, { backgroundColor: tokens.tealLight }]}>
+                                <Text style={[styles.valuePillText, { color: tokens.tealText }]}>
+                                  {form.dailyGoal}h
+                                </Text>
+                              </View>
+                            ) : (
+                              <Text style={[styles.selectorPlaceholder, { color: tokens.muted }]}>
+                                Select
+                              </Text>
+                            )}
+                            <ChevronRight size={17} color={tokens.muted} />
+                          </View>
+                        </Pressable>
+
+                        <View style={[styles.hairline, { backgroundColor: tokens.divider }]} />
+
+                        {/* Row 3: Capacity */}
+                        <Pressable
+                          onPress={() => openSubPicker('capacity')}
+                          accessibilityRole="button"
+                          accessibilityLabel="Select Capacity"
+                          style={({ pressed }) => [
+                            styles.selectorRow,
+                            { opacity: pressed ? 0.72 : 1 },
+                          ]}
+                        >
+                          <View
+                            style={[
+                              styles.selectorIconBadge,
+                              { backgroundColor: isDark ? 'rgba(99, 102, 241, 0.22)' : '#EEF2FF' },
+                            ]}
+                          >
+                            <Users size={16} color={isDark ? '#A5B4FC' : '#4F46E5'} />
+                          </View>
+                          <Text style={[styles.selectorLabel, { color: tokens.ink }]}>
+                            Capacity
+                          </Text>
+                          <View style={styles.selectorRight}>
+                            {form.capacity !== null ? (
+                              <View style={[styles.valuePill, { backgroundColor: tokens.tealLight }]}>
+                                <Text style={[styles.valuePillText, { color: tokens.tealText }]}>
+                                  {form.capacity} people
+                                </Text>
+                              </View>
+                            ) : (
+                              <Text style={[styles.selectorPlaceholder, { color: tokens.muted }]}>
+                                Select
+                              </Text>
+                            )}
+                            <ChevronRight size={17} color={tokens.muted} />
+                          </View>
+                        </Pressable>
+                      </View>
+
+                      {/* Card 3: Group Introduction */}
+                      <View
+                        ref={(el) => {
+                          fieldRefs.current.intro = el;
+                        }}
+                        collapsable={false}
+                        style={[
+                          styles.card,
+                          { backgroundColor: tokens.cardBg, borderColor: tokens.border, padding: 16 },
+                        ]}
+                      >
+                        <View style={styles.introHeaderRow}>
+                          <Text style={[styles.fieldLabel, { color: tokens.secondaryText }]}>
+                            GROUP INTRODUCTION
+                          </Text>
+                          <Text style={[styles.charCount, { color: tokens.muted }]}>
+                            {form.intro.length}/200
+                          </Text>
+                        </View>
                         <TextInput
-                          ref={nameInputRef}
-                          value={form.name}
-                          onChangeText={(text) => {
-                            setForm((prev) => ({ ...prev, name: text }));
-                            if (
-                              step1Error === 'Please enter a group name to continue.' &&
-                              text.trim().length > 0
-                            ) {
-                              setStep1Error(null);
+                          value={form.intro}
+                          onChangeText={(text) => setForm((prev) => ({ ...prev, intro: text }))}
+                          onFocus={() => onFieldFocus('intro')}
+                          onContentSizeChange={() => {
+                            if (focusedKeyRef.current === 'intro') {
+                              scrollFieldIntoView('intro');
                             }
                           }}
-                          maxLength={40}
-                          autoFocus
-                          placeholder="Enter group name"
+                          multiline
+                          numberOfLines={3}
+                          maxLength={200}
+                          textAlignVertical="top"
+                          placeholder="Write a short introduction for your group..."
                           placeholderTextColor={tokens.muted}
-                          style={[styles.textInput, { color: tokens.ink }]}
-                          returnKeyType="next"
+                          style={[styles.introInput, { color: tokens.ink }]}
                         />
                       </View>
-
-                      <View style={[styles.hairline, { backgroundColor: tokens.divider }]} />
-
-                      <View style={styles.fieldBlock}>
-                        <Text style={[styles.fieldLabel, { color: tokens.secondaryText }]}>
-                          PASSWORD (OPTIONAL)
-                        </Text>
-                        <View style={styles.passwordRow}>
-                          <TextInput
-                            value={form.password}
-                            onChangeText={(text) =>
-                              setForm((prev) => ({ ...prev, password: text }))
-                            }
-                            maxLength={24}
-                            placeholder="Optional password"
-                            placeholderTextColor={tokens.muted}
-                            secureTextEntry={!showPassword}
-                            style={[styles.textInput, { flex: 1, color: tokens.ink }]}
-                          />
-                          <Pressable
-                            onPress={() => setShowPassword((prev) => !prev)}
-                            accessibilityRole="button"
-                            accessibilityLabel={showPassword ? 'Hide password' : 'Show password'}
-                            hitSlop={8}
-                            style={styles.eyeBtn}
-                          >
-                            {showPassword ? (
-                              <EyeOff size={18} color={tokens.secondaryText} />
-                            ) : (
-                              <Eye size={18} color={tokens.secondaryText} />
-                            )}
-                          </Pressable>
-                        </View>
-                      </View>
                     </View>
-
-                    {/* Inline Validation Error Row */}
-                    {step1Error && (
-                      <View
-                        accessibilityRole="alert"
-                        style={[
-                          styles.errorRow,
-                          { backgroundColor: tokens.dangerBg },
-                        ]}
-                      >
-                        <AlertCircle size={15} color={tokens.danger} />
-                        <Text style={[styles.errorText, { color: tokens.danger }]}>
-                          {step1Error}
-                        </Text>
-                      </View>
-                    )}
-
-                    {/* Card 2: Three Interactive Selector Rows */}
-                    <View
-                      style={[
-                        styles.card,
-                        { backgroundColor: tokens.cardBg, borderColor: tokens.border },
-                      ]}
-                    >
-                      {/* Row 1: Category */}
-                      <Pressable
-                        onPress={() => setActiveSubPicker('category')}
-                        accessibilityRole="button"
-                        accessibilityLabel="Select Category"
-                        style={({ pressed }) => [
-                          styles.selectorRow,
-                          { opacity: pressed ? 0.72 : 1 },
-                        ]}
-                      >
-                        <View
-                          style={[
-                            styles.selectorIconBadge,
-                            { backgroundColor: isDark ? 'rgba(43, 110, 99, 0.22)' : '#E8F3F1' },
-                          ]}
-                        >
-                          <Tag size={16} color={tokens.tealText} />
-                        </View>
-                        <Text style={[styles.selectorLabel, { color: tokens.ink }]}>
-                          Category
-                        </Text>
-                        <View style={styles.selectorRight}>
-                          {form.category ? (
-                            <Text
-                              numberOfLines={1}
-                              style={[styles.selectorValueText, { color: tokens.ink }]}
-                            >
-                              {form.category}
-                            </Text>
-                          ) : (
-                            <Text style={[styles.selectorPlaceholder, { color: tokens.muted }]}>
-                              Select
-                            </Text>
-                          )}
-                          <ChevronRight size={17} color={tokens.muted} />
-                        </View>
-                      </Pressable>
-
-                      <View style={[styles.hairline, { backgroundColor: tokens.divider }]} />
-
-                      {/* Row 2: Daily goal time */}
-                      <Pressable
-                        onPress={() => setActiveSubPicker('goal')}
-                        accessibilityRole="button"
-                        accessibilityLabel="Select Daily goal time"
-                        style={({ pressed }) => [
-                          styles.selectorRow,
-                          { opacity: pressed ? 0.72 : 1 },
-                        ]}
-                      >
-                        <View
-                          style={[
-                            styles.selectorIconBadge,
-                            { backgroundColor: isDark ? 'rgba(37, 99, 235, 0.22)' : '#EFF6FF' },
-                          ]}
-                        >
-                          <Clock size={16} color={isDark ? '#60A5FA' : '#2563EB'} />
-                        </View>
-                        <Text style={[styles.selectorLabel, { color: tokens.ink }]}>
-                          Daily goal time
-                        </Text>
-                        <View style={styles.selectorRight}>
-                          {form.dailyGoal !== null ? (
-                            <View style={[styles.valuePill, { backgroundColor: tokens.tealLight }]}>
-                              <Text style={[styles.valuePillText, { color: tokens.tealText }]}>
-                                {form.dailyGoal}h
-                              </Text>
-                            </View>
-                          ) : (
-                            <Text style={[styles.selectorPlaceholder, { color: tokens.muted }]}>
-                              Select
-                            </Text>
-                          )}
-                          <ChevronRight size={17} color={tokens.muted} />
-                        </View>
-                      </Pressable>
-
-                      <View style={[styles.hairline, { backgroundColor: tokens.divider }]} />
-
-                      {/* Row 3: Capacity */}
-                      <Pressable
-                        onPress={() => setActiveSubPicker('capacity')}
-                        accessibilityRole="button"
-                        accessibilityLabel="Select Capacity"
-                        style={({ pressed }) => [
-                          styles.selectorRow,
-                          { opacity: pressed ? 0.72 : 1 },
-                        ]}
-                      >
-                        <View
-                          style={[
-                            styles.selectorIconBadge,
-                            { backgroundColor: isDark ? 'rgba(99, 102, 241, 0.22)' : '#EEF2FF' },
-                          ]}
-                        >
-                          <Users size={16} color={isDark ? '#A5B4FC' : '#4F46E5'} />
-                        </View>
-                        <Text style={[styles.selectorLabel, { color: tokens.ink }]}>
-                          Capacity
-                        </Text>
-                        <View style={styles.selectorRight}>
-                          {form.capacity !== null ? (
-                            <View style={[styles.valuePill, { backgroundColor: tokens.tealLight }]}>
-                              <Text style={[styles.valuePillText, { color: tokens.tealText }]}>
-                                {form.capacity} people
-                              </Text>
-                            </View>
-                          ) : (
-                            <Text style={[styles.selectorPlaceholder, { color: tokens.muted }]}>
-                              Select
-                            </Text>
-                          )}
-                          <ChevronRight size={17} color={tokens.muted} />
-                        </View>
-                      </Pressable>
-                    </View>
-
-                    {/* Card 3: Group Introduction */}
-                    <View
-                      style={[
-                        styles.card,
-                        { backgroundColor: tokens.cardBg, borderColor: tokens.border, padding: 16 },
-                      ]}
-                    >
-                      <View style={styles.introHeaderRow}>
-                        <Text style={[styles.fieldLabel, { color: tokens.secondaryText }]}>
-                          GROUP INTRODUCTION
-                        </Text>
-                        <Text style={[styles.charCount, { color: tokens.muted }]}>
-                          {form.intro.length}/200
-                        </Text>
-                      </View>
-                      <TextInput
-                        value={form.intro}
-                        onChangeText={(text) => setForm((prev) => ({ ...prev, intro: text }))}
-                        multiline
-                        numberOfLines={3}
-                        maxLength={200}
-                        textAlignVertical="top"
-                        placeholder="Write a short introduction for your group..."
-                        placeholderTextColor={tokens.muted}
-                        style={[styles.introInput, { color: tokens.ink }]}
-                      />
-                    </View>
-                  </View>
-                )}
+                  )}
 
                 {form.step === 2 && (
                   <View style={styles.stepStack}>
@@ -1283,6 +1414,10 @@ export const CreateGroupModal: React.FC<CreateGroupModalProps> = ({
 
                     {/* Bitmoji Search Bar */}
                     <View
+                      ref={(el) => {
+                        fieldRefs.current.bitmojiSearch = el;
+                      }}
+                      collapsable={false}
                       style={[
                         styles.searchBar,
                         { backgroundColor: tokens.cardBg, borderColor: tokens.border },
@@ -1292,6 +1427,9 @@ export const CreateGroupModal: React.FC<CreateGroupModalProps> = ({
                       <TextInput
                         value={bitmojiSearch}
                         onChangeText={setBitmojiSearch}
+                        onFocus={() => onFieldFocus('bitmojiSearch')}
+                        onSubmitEditing={dismissKeyboard}
+                        returnKeyType="search"
                         placeholder="Search for a bitmoji (e.g. Owl, RAS, Chai)..."
                         placeholderTextColor={tokens.muted}
                         style={[styles.searchInput, { color: tokens.ink }]}
@@ -1390,101 +1528,100 @@ export const CreateGroupModal: React.FC<CreateGroupModalProps> = ({
                   </View>
                 )}
               </Animated.View>
-            </ScrollView>
 
-            {/* Sticky Footer */}
-            <View
-              style={[
-                styles.footerSurface,
-                {
-                  backgroundColor: tokens.cardBg,
-                  borderTopColor: tokens.divider,
-                  paddingBottom: footerBottomPad,
-                },
-              ]}
-            >
-              {form.step === 1 && (
-                <Pressable
-                  onPress={handleStep1Next}
-                  accessibilityRole="button"
-                  accessibilityLabel="Next 1/3"
-                  style={({ pressed }) => [
-                    styles.footerCta,
-                    {
-                      backgroundColor: pressed ? tokens.tealDark : tokens.teal,
-                    },
-                  ]}
-                >
-                  <Text style={styles.footerCtaText}>Next 1/3</Text>
-                  <ArrowRight size={18} color="#FFFFFF" strokeWidth={2.3} />
-                </Pressable>
-              )}
-
-              {form.step === 2 && (
-                <Pressable
-                  disabled={step2Disabled}
-                  onPress={() => setForm((prev) => ({ ...prev, step: 3 }))}
-                  accessibilityRole="button"
-                  accessibilityLabel="Next 2/3"
-                  accessibilityState={{ disabled: step2Disabled }}
-                  style={({ pressed }) => [
-                    styles.footerCta,
-                    {
-                      backgroundColor: step2Disabled
-                        ? tokens.disabledBg
-                        : pressed
-                        ? tokens.tealDark
-                        : tokens.teal,
-                    },
-                  ]}
-                >
-                  <Text
-                    style={[
-                      styles.footerCtaText,
-                      step2Disabled && { color: tokens.disabledText },
+              {/* Inline Scrollable CTA directly below active step content */}
+              <View style={styles.inlineCtaWrap}>
+                {form.step === 1 && (
+                  <Pressable
+                    onPress={handleStep1Next}
+                    accessibilityRole="button"
+                    accessibilityLabel="Next 1/3"
+                    style={({ pressed }) => [
+                      styles.footerCta,
+                      {
+                        backgroundColor: pressed ? tokens.tealDark : tokens.teal,
+                      },
                     ]}
                   >
-                    Next 2/3
-                  </Text>
-                  {!step2Disabled && (
+                    <Text style={styles.footerCtaText}>Next 1/3</Text>
                     <ArrowRight size={18} color="#FFFFFF" strokeWidth={2.3} />
-                  )}
-                </Pressable>
-              )}
+                  </Pressable>
+                )}
 
-              {form.step === 3 && (
-                <Pressable
-                  disabled={step3Disabled}
-                  onPress={() => void handleCreateSubmit()}
-                  accessibilityRole="button"
-                  accessibilityLabel="Create Study Group 3/3"
-                  accessibilityState={{ disabled: step3Disabled, busy: submitting }}
-                  style={({ pressed }) => [
-                    styles.footerCta,
-                    {
-                      backgroundColor: step3Disabled
-                        ? tokens.disabledBg
-                        : isDark
-                        ? pressed
+                {form.step === 2 && (
+                  <Pressable
+                    disabled={step2Disabled}
+                    onPress={() => {
+                      dismissKeyboard();
+                      setForm((prev) => ({ ...prev, step: 3 }));
+                    }}
+                    accessibilityRole="button"
+                    accessibilityLabel="Next 2/3"
+                    accessibilityState={{ disabled: step2Disabled }}
+                    style={({ pressed }) => [
+                      styles.footerCta,
+                      {
+                        backgroundColor: step2Disabled
+                          ? tokens.disabledBg
+                          : pressed
                           ? tokens.tealDark
-                          : tokens.teal
-                        : '#182026',
-                      opacity: pressed && !step3Disabled ? 0.92 : 1,
-                    },
-                  ]}
-                >
-                  {submitting && <ActivityIndicator size="small" color="#FFFFFF" />}
-                  <Text
-                    style={[
-                      styles.footerCtaText,
-                      step3Disabled && { color: tokens.disabledText },
+                          : tokens.teal,
+                      },
                     ]}
                   >
-                    {submitting ? 'Creating...' : 'Create Study Group 3/3'}
-                  </Text>
-                </Pressable>
-              )}
-            </View>
+                    <Text
+                      style={[
+                        styles.footerCtaText,
+                        step2Disabled && { color: tokens.disabledText },
+                      ]}
+                    >
+                      Next 2/3
+                    </Text>
+                    {!step2Disabled && (
+                      <ArrowRight size={18} color="#FFFFFF" strokeWidth={2.3} />
+                    )}
+                  </Pressable>
+                )}
+
+                {form.step === 3 && (
+                  <Pressable
+                    disabled={step3Disabled}
+                    onPress={() => {
+                      dismissKeyboard();
+                      void handleCreateSubmit();
+                    }}
+                    accessibilityRole="button"
+                    accessibilityLabel="Create Study Group 3/3"
+                    accessibilityState={{ disabled: step3Disabled, busy: submitting }}
+                    style={({ pressed }) => [
+                      styles.footerCta,
+                      {
+                        backgroundColor: step3Disabled
+                          ? tokens.disabledBg
+                          : isDark
+                          ? pressed
+                            ? tokens.tealDark
+                            : tokens.teal
+                          : '#182026',
+                        opacity: pressed && !step3Disabled ? 0.92 : 1,
+                      },
+                    ]}
+                  >
+                    {submitting && <ActivityIndicator size="small" color="#FFFFFF" />}
+                    <Text
+                      style={[
+                        styles.footerCtaText,
+                        step3Disabled && { color: tokens.disabledText },
+                      ]}
+                    >
+                      {submitting ? 'Creating...' : 'Create Study Group 3/3'}
+                    </Text>
+                  </Pressable>
+                )}
+              </View>
+            </Pressable>
+          </View>
+        </ScrollView>
 
             {/* Nested Sub-Picker Overlay (Category / Daily Goal / Capacity) */}
             {activeSubPicker !== null && (
@@ -1772,7 +1909,6 @@ export const CreateGroupModal: React.FC<CreateGroupModalProps> = ({
               </View>
             )}
           </Animated.View>
-        </KeyboardAvoidingView>
       </View>
     </Modal>
   );
@@ -1792,12 +1928,7 @@ const styles = StyleSheet.create({
     bottom: 0,
     left: 0,
   },
-  kavWrapper: {
-    flex: 1,
-    justifyContent: 'flex-end',
-  },
   sheetContainer: {
-    maxHeight: '92%',
     width: '100%',
     maxWidth: 560,
     alignSelf: 'center',
@@ -1872,10 +2003,10 @@ const styles = StyleSheet.create({
   },
   bodyScroll: {
     flexGrow: 0,
+    flexShrink: 1,
   },
-  bodyContent: {
-    padding: 16,
-    paddingBottom: 24,
+  inlineCtaWrap: {
+    marginTop: 20,
   },
   stepStack: {
     gap: 14,
@@ -2272,11 +2403,6 @@ const styles = StyleSheet.create({
     fontFamily: FONT_SANS,
     fontSize: 12,
     fontWeight: '700',
-  },
-  footerSurface: {
-    paddingHorizontal: 16,
-    paddingTop: 12,
-    borderTopWidth: 1,
   },
   footerCta: {
     borderRadius: 16,
