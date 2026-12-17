@@ -45,7 +45,6 @@ import {
   BookOpen,
   Calendar,
   ChartNoAxesCombined,
-  Settings,
   ChevronLeft,
   ChevronDown,
   Check,
@@ -61,7 +60,6 @@ import {
   Play,
   Pause,
   LogOut,
-  Share2,
   Trophy,
   Zap,
   HeartHandshake,
@@ -80,8 +78,6 @@ import {
   TrendingUp,
   ChevronRight,
   UserPlus,
-  Trash2,
-  Palette,
 } from 'lucide-react-native';
 import { useFocusEffect, useNavigation, useRoute } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -97,6 +93,7 @@ import { GroupMessageList } from '../components/groups/GroupMessageList';
 import { MessageActionSheet } from '../components/groups/MessageActionSheet';
 import { GroupChatComposer } from '../components/groups/GroupChatComposer';
 import { FriendsCommunity } from '../components/groups/FriendsCommunity';
+import { CommunitySearchBar } from '../components/groups/CommunitySearchBar';
 import { DirectChatView } from '../components/groups/DirectChatView';
 import type { ChatAttachment, ChatChannelDef, ChatMessageItem } from '../components/groups/types';
 import {
@@ -119,9 +116,15 @@ import {
   type CreateGroupPayload,
   type GroupIconType,
 } from '../src/features/groups/types/groupCreator';
+import { GroupSettingsHost } from '../src/features/groupSettings/navigation/GroupSettingsNavigator';
+import {
+  type GroupMetaPatch,
+  loadPersistedGroupSettings,
+} from '../src/features/groupSettings/context/GroupSettingsContext';
+import type { SlowModeOption, SourceGroupDescriptor } from '../src/features/groupSettings/types';
 import type { AppNavigation, AppRoute } from '../lib/navigation';
 import { useTheme } from '../lib/theme';
-import { SSDSSurface, SSDSText, useSSDSTheme } from '../lib/ssds';
+import { SSDSScreenHeader, SSDSSurface, SSDSText, useSSDSTheme } from '../lib/ssds';
 import { setAudioModeAsync, useAudioPlayer, useAudioPlayerStatus } from 'expo-audio';
 import { AudioPlayerLifecycle } from '../lib/audioPlayerLifecycle';
 import { useStore } from '../lib/store';
@@ -143,6 +146,7 @@ import {
   GroupRoomPhase,
   joinOpenStudyGroup,
   joinStudyGroupByInvite,
+  leaveStudyGroup,
   listDiscoverableStudyGroups,
   listStudyGroupInvites,
   reportRoomMember,
@@ -271,6 +275,8 @@ interface GroupItem {
   treeLevel: number;
   treeXp: number;
   matchReason: string;
+  ownerId?: string | null;
+  memberRole?: string | null;
   dataSource?: 'backend' | 'fixture';
 }
 
@@ -1426,7 +1432,7 @@ export default function StudySakhaGroupsRN() {
   const route = useRoute<AppRoute<'Groups'>>();
   const roomUser = store.state.user;
 
-  const [activeScreen, setActiveScreen] = useState<'main' | 'detail' | 'notifications' | 'explore' | 'dm'>('main');
+  const [activeScreen, setActiveScreen] = useState<'main' | 'detail' | 'settings' | 'notifications' | 'explore' | 'dm'>('main');
   const [communityTab, setCommunityTab] = useState<'groups' | 'friends' | 'requests'>('groups');
   const [directChatFriend, setDirectChatFriend] = useState<StudyFriendRecord | null>(null);
   const theme = useMemo<ThemeColors>(() => ({
@@ -1461,6 +1467,8 @@ export default function StudySakhaGroupsRN() {
   // Groups Data & Filters
   // Group discovery is backend-owned. Never seed the production list with fixtures.
   const [groups, setGroups] = useState<GroupItem[]>([]);
+  const groupsRef = useRef<GroupItem[]>(groups);
+  groupsRef.current = groups;
   const [groupMembershipsLoaded, setGroupMembershipsLoaded] = useState(false);
   const [groupMembershipLoadError, setGroupMembershipLoadError] = useState<string | null>(null);
   const [groupMembershipRetry, setGroupMembershipRetry] = useState(0);
@@ -1470,7 +1478,11 @@ export default function StudySakhaGroupsRN() {
   // Selected Group & Detail Tabs
   const [selectedGroupId, setSelectedGroupId] = useState('');
   const [detailTab, setDetailTab] = useState('live');
-  const [showGroupMenu, setShowGroupMenu] = useState(false);
+  const settingsBackHandlerRef = useRef<(() => boolean) | null>(null);
+  const [groupChatControlMap, setGroupChatControlMap] = useState<
+    Record<string, { groupChatEnabled: boolean; slowMode: SlowModeOption; muteChatInFocusHours: boolean }>
+  >({});
+  const lastChatSentAtRef = useRef<Record<string, number>>({});
   const detailTabScrollRef = useRef<ScrollView | null>(null);
   const detailTabOffsetsRef = useRef<Record<string, number>>({});
   const [joiningGroupId, setJoiningGroupId] = useState<string | null>(null);
@@ -1666,9 +1678,6 @@ export default function StudySakhaGroupsRN() {
   const [showCreateModal, setShowCreateModal] = useState(false);
   const groupCreatorMetaRef = useRef<Record<string, PersistedGroupCreatorMeta>>({});
   const [joinModalGroup, setJoinModalGroup] = useState<GroupItem | null>(null);
-  const [showSettingsModal, setShowSettingsModal] = useState(false);
-  const [settingsTab, setSettingsTab] = useState<'general' | 'privacy' | 'log'>('general');
-  const [privacyPrefs, setPrivacyPrefs] = useState([true, true, true, true]);
   const [confirmModal, setConfirmModal] = useState<ConfirmModalConfig | null>(null);
   const [toast, setToast] = useState<string | null>(null);
 
@@ -1865,6 +1874,21 @@ export default function StudySakhaGroupsRN() {
         return discoverable.map((group) => {
           const prev = previousById.get(group.id);
           const meta = savedMetaMap[group.id];
+          const resolvedIconType = group.iconType ?? prev?.iconType ?? meta?.iconType;
+          const resolvedBitmojiId = group.iconType
+            ? ((group.bitmojiId as BitmojiId | null | undefined) ?? null)
+            : (prev?.bitmojiId ?? meta?.bitmojiId);
+          const resolvedAuraIndex = group.iconType
+            ? (group.auraIndex ?? 0)
+            : (prev?.auraIndex ?? meta?.auraIndex);
+          const resolvedImageUri = group.iconType
+            ? (group.imageUri ?? null)
+            : (prev?.imageUri ?? meta?.imageUri);
+          const resolvedAccentHex =
+            resolvedIconType === 'bitmoji' && typeof resolvedAuraIndex === 'number'
+              ? (BITMOJI_AURAS[resolvedAuraIndex]?.dot ?? prev?.accentHex ?? meta?.accentHex ?? '#2563EB')
+              : (prev?.accentHex ?? meta?.accentHex ?? '#2563EB');
+
           return {
             id: group.id,
             name: group.name,
@@ -1883,19 +1907,21 @@ export default function StudySakhaGroupsRN() {
             membersCount: group.memberCount,
             memberLimit: prev?.memberLimit ?? meta?.memberLimit,
             dailyTargetHours: prev?.dailyTargetHours ?? meta?.dailyTargetHours,
-            iconType: prev?.iconType ?? meta?.iconType,
-            bitmojiId: prev?.bitmojiId ?? meta?.bitmojiId,
-            auraIndex: prev?.auraIndex ?? meta?.auraIndex,
-            imageUri: prev?.imageUri ?? meta?.imageUri,
+            iconType: resolvedIconType,
+            bitmojiId: resolvedBitmojiId,
+            auraIndex: resolvedAuraIndex,
+            imageUri: resolvedImageUri,
             joined: group.isMember,
             unreadCount: prev?.unreadCount ?? 0,
             activeRoomLabel: prev?.activeRoomLabel ?? 'Silent Focus Hall',
-            accentHex: prev?.accentHex ?? meta?.accentHex ?? '#2563EB',
+            accentHex: resolvedAccentHex,
             treeLevel: prev?.treeLevel ?? 1,
             treeXp: prev?.treeXp ?? 0,
             matchReason: group.isMember
               ? (group.memberRole === 'Owner' ? 'Created by You' : 'Joined group')
               : 'Public Study Circle',
+            ownerId: group.ownerId,
+            memberRole: group.memberRole,
             dataSource: 'backend',
           };
         });
@@ -2007,7 +2033,34 @@ export default function StudySakhaGroupsRN() {
     setSelectedGroupId('');
     setActiveScreen('main');
     setDirectChatFriend(null);
+    setGroupChatControlMap({});
+    lastChatSentAtRef.current = {};
   }, [currentUserId, resetEphemeralChatUi]);
+
+  useEffect(() => {
+    if (!selectedGroupId) return;
+    let active = true;
+    void loadPersistedGroupSettings(currentUserId ?? '', selectedGroupId).then((persisted) => {
+      if (!active || !persisted) return;
+      if (
+        persisted.groupChatEnabled !== undefined ||
+        persisted.slowMode !== undefined ||
+        persisted.muteChatInFocusHours !== undefined
+      ) {
+        setGroupChatControlMap((prev) => ({
+          ...prev,
+          [selectedGroupId]: {
+            groupChatEnabled: persisted.groupChatEnabled ?? true,
+            slowMode: persisted.slowMode ?? 'off',
+            muteChatInFocusHours: persisted.muteChatInFocusHours ?? false,
+          },
+        }));
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [currentUserId, selectedGroupId]);
 
   // Draft persistence per group + channel
   useEffect(() => {
@@ -2425,8 +2478,15 @@ export default function StudySakhaGroupsRN() {
           setChatSearchQuery('');
           return true;
         }
-        if (showGroupMenu) {
-          setShowGroupMenu(false);
+        if (showInviteModal) {
+          setShowInviteModal(false);
+          return true;
+        }
+        if (activeScreen === 'settings') {
+          if (settingsBackHandlerRef.current) {
+            return settingsBackHandlerRef.current();
+          }
+          setActiveScreen('detail');
           return true;
         }
         if (selectionSheet) {
@@ -2466,7 +2526,7 @@ export default function StudySakhaGroupsRN() {
       refreshGroups,
       resetEphemeralChatUi,
       selectionSheet,
-      showGroupMenu,
+      showInviteModal,
       threadMessage,
       wallpaperStudioVisible,
     ])
@@ -2513,7 +2573,14 @@ export default function StudySakhaGroupsRN() {
       groupMembershipRequest.current += 1;
       setGroups((prev) =>
         prev.map((g) =>
-          g.id === group.id ? { ...g, joined: true } : g
+          g.id === group.id
+            ? {
+                ...g,
+                joined: true,
+                memberRole: g.memberRole ?? (g.ownerId === currentUserId ? 'Owner' : 'Member'),
+                membersCount: (g.membersCount ?? 0) + 1,
+              }
+            : g
         )
       );
       showToast(`Joined ${group.name}!`);
@@ -2568,6 +2635,8 @@ export default function StudySakhaGroupsRN() {
       treeLevel: 1,
       treeXp: 15,
       matchReason: 'Created by You',
+      ownerId: roomUser?.id ?? null,
+      memberRole: 'Owner',
       dataSource: 'backend',
     };
     try {
@@ -3348,6 +3417,31 @@ export default function StudySakhaGroupsRN() {
     const textToSend = rawText.trim() || (pendingAttachment ? `Shared ${pendingAttachment.name}` : '');
     if (!textToSend || chatState.sendingByBucket[targetBucketKey]) return;
 
+    const chatCtrl = groupChatControlMap[targetGroupId];
+    if (chatCtrl && !chatCtrl.groupChatEnabled) {
+      showToast('Group chat is currently turned off by the group leader.');
+      return;
+    }
+    if (chatCtrl?.muteChatInFocusHours && roomFocusing) {
+      showToast('Group chat is auto-muted during active focus hours.');
+      return;
+    }
+    if (chatCtrl && chatCtrl.slowMode !== 'off' && !editingMessageId) {
+      const cooldownMs =
+        chatCtrl.slowMode === '30s'
+          ? 30_000
+          : chatCtrl.slowMode === '2m'
+            ? 120_000
+            : 300_000;
+      const lastSent = lastChatSentAtRef.current[targetGroupId] ?? 0;
+      const remainingSec = Math.ceil((cooldownMs - (Date.now() - lastSent)) / 1000);
+      if (remainingSec > 0) {
+        showToast(`Slow mode active: wait ${remainingSec}s before sending again.`);
+        return;
+      }
+      lastChatSentAtRef.current[targetGroupId] = Date.now();
+    }
+
     if (editingMessageId && !retryId) {
       const targetEditingId = editingMessageId;
       updateChatStateForUser(targetUserId, (prev) => ({
@@ -4118,34 +4212,8 @@ export default function StudySakhaGroupsRN() {
   const renderMainScreen = () => {
     return (
       <View style={{ gap: 8 }}>
-        <View style={styles.groupsMainHeader}>
-          <Text style={[styles.screenTitle, { color: theme.textPrimary }]}>Groups</Text>
-          <View style={styles.groupsHeaderActions}>
-            <Pressable
-              onPress={() => setActiveScreen('notifications')}
-              accessibilityRole="button"
-              accessibilityLabel={`Group notifications${unreadNotifCount ? `, ${unreadNotifCount} unread` : ''}`}
-              style={[styles.iconBoxBtn, { backgroundColor: theme.surface, borderColor: theme.border }]}
-            >
-              <Bell size={20} strokeWidth={1.9} color={theme.textPrimary} />
-              {unreadNotifCount > 0 && (
-                <View style={[styles.notifBadge, { backgroundColor: theme.primary }]}>
-                  <Text style={styles.notifBadgeText}>{unreadNotifCount > 9 ? '9+' : unreadNotifCount}</Text>
-                </View>
-              )}
-            </Pressable>
-            <Pressable
-              onPress={() => { setExploreQuery(''); setActiveScreen('explore'); }}
-              accessibilityRole="button"
-              accessibilityLabel="Explore groups"
-              style={[styles.iconBoxBtn, { backgroundColor: theme.surface, borderColor: theme.border }]}
-            >
-              <Search size={20} strokeWidth={1.9} color={theme.textPrimary} />
-            </Pressable>
-          </View>
-        </View>
-
         <View
+          testID="groups-community-tabs"
           style={{
             flexDirection: 'row',
             borderRadius: 14,
@@ -4202,36 +4270,66 @@ export default function StudySakhaGroupsRN() {
             }}
             onToast={(message) => showToast(message)}
           />
-        ) : !groupMembershipsLoaded ? (
-          <View style={{ padding: 28, alignItems: 'center', gap: 10 }}>
-            <ActivityIndicator color={theme.primary} />
-            <Text style={{ color: theme.textSecondary }}>Loading your groups…</Text>
-          </View>
-        ) : groupMembershipLoadError ? (
-          <EmptyState
-            icon={AlertTriangle}
-            title="Groups could not be loaded"
-            description={groupMembershipLoadError}
-            primaryLabel="Retry"
-            onPrimary={() => {
-              setGroupMembershipsLoaded(false);
-              setGroupMembershipLoadError(null);
-              setGroupMembershipRetry((value) => value + 1);
-            }}
-            theme={theme}
-          />
-        ) : joinedGroups.length === 0 ? (
-          <EmptyState
-            icon={Users}
-            title="No joined groups yet"
-            description="Explore a study group to find your next focused circle."
-            primaryLabel="Explore groups"
-            onPrimary={() => { setExploreQuery(''); setActiveScreen('explore'); }}
-            theme={theme}
-          />
         ) : (
-          <View style={[styles.groupList, { backgroundColor: theme.surface, borderColor: theme.border }]}>
-            {joinedGroups.map(renderJoinedGroupRow)}
+          <View style={{ gap: 14 }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+              <CommunitySearchBar
+                value={exploreQuery}
+                onChangeText={setExploreQuery}
+                placeholder="Search by group, exam or subject"
+                onClear={() => setExploreQuery('')}
+                clearAccessibilityLabel="Clear group search"
+                accessibilityLabel="Search groups"
+                testID="groups-search-input"
+                containerStyle={{ flex: 1 }}
+              />
+            </View>
+
+            {!groupMembershipsLoaded ? (
+              <View style={{ padding: 28, alignItems: 'center', gap: 10 }}>
+                <ActivityIndicator color={theme.primary} />
+                <Text style={{ color: theme.textSecondary }}>Loading your groups…</Text>
+              </View>
+            ) : groupMembershipLoadError ? (
+              <EmptyState
+                icon={AlertTriangle}
+                title="Groups could not be loaded"
+                description={groupMembershipLoadError}
+                primaryLabel="Retry"
+                onPrimary={() => {
+                  setGroupMembershipsLoaded(false);
+                  setGroupMembershipLoadError(null);
+                  setGroupMembershipRetry((value) => value + 1);
+                }}
+                theme={theme}
+              />
+            ) : exploreQuery.trim().length > 0 ? (
+              exploredGroups.length === 0 ? (
+                <EmptyState
+                  icon={Search}
+                  title="No groups found"
+                  description="Try a different group name, exam or subject."
+                  theme={theme}
+                />
+              ) : (
+                <View style={[styles.groupList, { backgroundColor: theme.surface, borderColor: theme.border }]}>
+                  {exploredGroups.map(renderExploreGroupRow)}
+                </View>
+              )
+            ) : joinedGroups.length === 0 ? (
+              <EmptyState
+                icon={Users}
+                title="No joined groups yet"
+                description="Explore a study group to find your next focused circle."
+                primaryLabel="Explore groups"
+                onPrimary={() => { setExploreQuery(''); setActiveScreen('explore'); }}
+                theme={theme}
+              />
+            ) : (
+              <View style={[styles.groupList, { backgroundColor: theme.surface, borderColor: theme.border }]}>
+                {joinedGroups.map(renderJoinedGroupRow)}
+              </View>
+            )}
           </View>
         )}
       </View>
@@ -4400,7 +4498,11 @@ export default function StudySakhaGroupsRN() {
           onJoin={() => {
             if (!selectedGroup.joined) void handleInitiateJoin(selectedGroup);
           }}
-          onOpenMenu={() => setShowGroupMenu(true)}
+          onShare={() => setShowInviteModal(true)}
+          onOpenSettings={() => {
+            resetEphemeralChatUi();
+            setActiveScreen('settings');
+          }}
           onToggleSearch={() => {
             setChatSearchOpen((prev) => {
               if (prev) setChatSearchQuery('');
@@ -4409,27 +4511,6 @@ export default function StudySakhaGroupsRN() {
           }}
           onChangeSearchQuery={setChatSearchQuery}
         />
-
-        <Modal visible={showGroupMenu} transparent animationType="fade" onRequestClose={() => setShowGroupMenu(false)}>
-          <Pressable style={styles.menuBackdrop} onPress={() => setShowGroupMenu(false)}>
-            <View style={[styles.groupMenu, { backgroundColor: theme.surfaceElevated, borderColor: theme.border }]}>
-              <Pressable style={styles.groupMenuItem} onPress={() => { setShowGroupMenu(false); setShowInviteModal(true); }}>
-                <Share2 size={17} color={theme.primary} />
-                <Text style={{ color: theme.textPrimary, fontSize: 14, fontWeight: '600' }}>Share Group</Text>
-              </Pressable>
-              {detailTab === 'chat' && (
-                <Pressable style={styles.groupMenuItem} onPress={() => { setShowGroupMenu(false); setWallpaperStudioVisible(true); }}>
-                  <Palette size={17} color={theme.primary} />
-                  <Text style={{ color: theme.textPrimary, fontSize: 14, fontWeight: '600' }}>Chat Wallpaper Studio</Text>
-                </Pressable>
-              )}
-              <Pressable style={styles.groupMenuItem} onPress={() => { setShowGroupMenu(false); setSettingsTab('general'); setShowSettingsModal(true); }}>
-                <Settings size={17} color={theme.textSecondary} />
-                <Text style={{ color: theme.textPrimary, fontSize: 14, fontWeight: '600' }}>Group Settings</Text>
-              </Pressable>
-            </View>
-          </Pressable>
-        </Modal>
 
         <ScrollView
           ref={detailTabScrollRef}
@@ -4511,10 +4592,17 @@ export default function StudySakhaGroupsRN() {
       </View>
     );
 
+    const activeGroupChatCtrl = groupChatControlMap[activeGroupId];
+    const isChatLockedByGroupSettings = Boolean(
+      activeGroupChatCtrl &&
+        (!activeGroupChatCtrl.groupChatEnabled ||
+          (activeGroupChatCtrl.muteChatInFocusHours && roomFocusing))
+    );
+
     const chatComposerNode = detailTab === 'chat' ? (
       <GroupChatComposer
         channelName={currentChan.name}
-        lockedWrite={currentChan.lockedWrite}
+        lockedWrite={currentChan.lockedWrite || isChatLockedByGroupSettings}
         value={chatInput}
         onChangeText={setChatInput}
         onSend={() => handleSendMessage()}
@@ -6270,11 +6358,291 @@ export default function StudySakhaGroupsRN() {
     </View>
   );
 
+  const handleApplyGroupPatch = useCallback(
+    (targetGroupId: string, patch: GroupMetaPatch) => {
+      setGroups((prev) =>
+        prev.map((g) => {
+          if (g.id !== targetGroupId) return g;
+          return {
+            ...g,
+            ...(patch.name !== undefined ? { name: patch.name } : {}),
+            ...(patch.shortName !== undefined ? { shortName: patch.shortName } : {}),
+            ...(patch.description !== undefined ? { description: patch.description } : {}),
+            ...(patch.category !== undefined ? { category: patch.category, subject: patch.category } : {}),
+            ...(patch.dailyTargetHours !== undefined ? { dailyTargetHours: patch.dailyTargetHours } : {}),
+            ...(patch.memberLimit !== undefined ? { memberLimit: patch.memberLimit } : {}),
+            ...(patch.privacy !== undefined ? { privacy: patch.privacy } : {}),
+            ...(patch.joinMethod !== undefined ? { joinMethod: patch.joinMethod } : {}),
+            ...(patch.hasPassword !== undefined ? { hasPassword: patch.hasPassword } : {}),
+            ...(patch.membersCount !== undefined ? { membersCount: patch.membersCount } : {}),
+            ...(patch.iconType !== undefined ? { iconType: patch.iconType } : {}),
+            ...(patch.bitmojiId !== undefined ? { bitmojiId: patch.bitmojiId } : {}),
+            ...(patch.auraIndex !== undefined ? { auraIndex: patch.auraIndex } : {}),
+            ...(patch.imageUri !== undefined ? { imageUri: patch.imageUri } : {}),
+            ...(patch.accentHex !== undefined ? { accentHex: patch.accentHex } : {}),
+          };
+        })
+      );
+
+      if (
+        patch.groupChatEnabled !== undefined ||
+        patch.slowMode !== undefined ||
+        patch.muteChatInFocusHours !== undefined
+      ) {
+        setGroupChatControlMap((prev) => {
+          const existing = prev[targetGroupId] ?? {
+            groupChatEnabled: true,
+            slowMode: 'off' as SlowModeOption,
+            muteChatInFocusHours: false,
+          };
+          return {
+            ...prev,
+            [targetGroupId]: {
+              groupChatEnabled: patch.groupChatEnabled ?? existing.groupChatEnabled,
+              slowMode: patch.slowMode ?? existing.slowMode,
+              muteChatInFocusHours: patch.muteChatInFocusHours ?? existing.muteChatInFocusHours,
+            },
+          };
+        });
+      }
+
+      const existingMeta = groupCreatorMetaRef.current[targetGroupId];
+      const currentGroup = groupsRef.current.find((g) => g.id === targetGroupId);
+      const hasPersistablePatch =
+        patch.shortName !== undefined ||
+        patch.description !== undefined ||
+        patch.category !== undefined ||
+        patch.dailyTargetHours !== undefined ||
+        patch.memberLimit !== undefined ||
+        patch.hasPassword !== undefined ||
+        patch.iconType !== undefined ||
+        patch.bitmojiId !== undefined ||
+        patch.auraIndex !== undefined ||
+        patch.imageUri !== undefined ||
+        patch.accentHex !== undefined;
+
+      if (existingMeta || (hasPersistablePatch && currentGroup)) {
+        const baseMeta: PersistedGroupCreatorMeta = existingMeta ?? {
+          shortName: currentGroup!.shortName,
+          description: currentGroup!.description,
+          exam: currentGroup!.exam,
+          subject: currentGroup!.subject,
+          category: currentGroup!.category ?? currentGroup!.subject,
+          dailyTargetHours: currentGroup!.dailyTargetHours ?? 6,
+          memberLimit: currentGroup!.memberLimit ?? 20,
+          hasPassword: Boolean(currentGroup!.hasPassword),
+          iconType: currentGroup!.iconType ?? 'initials',
+          bitmojiId: currentGroup!.bitmojiId ?? null,
+          auraIndex: currentGroup!.auraIndex ?? 0,
+          imageUri: currentGroup!.imageUri ?? null,
+          accentHex: currentGroup!.accentHex,
+        };
+        groupCreatorMetaRef.current = {
+          ...groupCreatorMetaRef.current,
+          [targetGroupId]: {
+            ...baseMeta,
+            ...(patch.shortName !== undefined ? { shortName: patch.shortName } : {}),
+            ...(patch.description !== undefined ? { description: patch.description } : {}),
+            ...(patch.category !== undefined ? { category: patch.category, subject: patch.category } : {}),
+            ...(patch.dailyTargetHours !== undefined ? { dailyTargetHours: patch.dailyTargetHours } : {}),
+            ...(patch.memberLimit !== undefined ? { memberLimit: patch.memberLimit } : {}),
+            ...(patch.hasPassword !== undefined ? { hasPassword: patch.hasPassword } : {}),
+            ...(patch.iconType !== undefined ? { iconType: patch.iconType } : {}),
+            ...(patch.bitmojiId !== undefined ? { bitmojiId: patch.bitmojiId } : {}),
+            ...(patch.auraIndex !== undefined ? { auraIndex: patch.auraIndex } : {}),
+            ...(patch.imageUri !== undefined ? { imageUri: patch.imageUri } : {}),
+            ...(patch.accentHex !== undefined ? { accentHex: patch.accentHex } : {}),
+          },
+        };
+        if (roomUser?.id) {
+          void AsyncStorage.setItem(
+            `${GROUP_CREATOR_META_STORAGE_PREFIX}:${roomUser.id}`,
+            JSON.stringify(groupCreatorMetaRef.current)
+          ).catch(() => {});
+        }
+      }
+    },
+    [roomUser?.id]
+  );
+
+  const handleDisbandGroupFromSettings = useCallback(
+    async (targetGroupId: string) => {
+      await disbandStudyGroup(targetGroupId);
+      if (activeRoomGroupId === targetGroupId) {
+        clearRoomSession();
+      }
+      updateChatStateForUser(currentUserId, (prev) =>
+        clearBucketsForGroup(prev, targetGroupId)
+      );
+      resetEphemeralChatUi();
+      setSelectedGroupId((prev) => (prev === targetGroupId ? '' : prev));
+      setGroups((prev) => prev.filter((g) => g.id !== targetGroupId));
+      setActiveScreen('main');
+      showToast('Group disbanded.');
+    },
+    [activeRoomGroupId, clearRoomSession, currentUserId, resetEphemeralChatUi, showToast, updateChatStateForUser]
+  );
+
+  const handleLeaveGroupFromSettings = useCallback(
+    async (targetGroupId: string) => {
+      await leaveStudyGroup(targetGroupId);
+      if (activeRoomGroupId === targetGroupId) {
+        clearRoomSession();
+      }
+      updateChatStateForUser(currentUserId, (prev) =>
+        clearBucketsForGroup(prev, targetGroupId)
+      );
+      resetEphemeralChatUi();
+      setSelectedGroupId((prev) => (prev === targetGroupId ? '' : prev));
+      setGroups((prev) =>
+        prev.map((g) =>
+          g.id === targetGroupId
+            ? {
+                ...g,
+                joined: false,
+                memberRole: null,
+                membersCount: Math.max(0, (g.membersCount ?? 1) - 1),
+              }
+            : g
+        )
+      );
+      setActiveScreen('main');
+      showToast('You left the group.');
+    },
+    [activeRoomGroupId, clearRoomSession, currentUserId, resetEphemeralChatUi, showToast, updateChatStateForUser]
+  );
+
+  const handleSendNudgeFromSettings = useCallback(
+    async (targetGroupId: string, text: string) => {
+      const trimmed = text.trim();
+      if (!trimmed || !supabaseConfigured || !currentUserId) return;
+      const senderName = roomUser?.name || 'Leader';
+      const senderInitials = initialsForName(senderName);
+      const record = await sendStudyGroupMessage({
+        groupId: targetGroupId,
+        channelId: 'general-chat',
+        message: trimmed,
+        senderName,
+        senderInitials,
+        senderRole: 'Leader',
+      });
+      const bucketKey = getGroupChatBucketKey(targetGroupId, 'general-chat');
+      if (bucketKey) {
+        const mapped = mapRowToMessage(record);
+        updateChatStateForUser(currentUserId, (prev) => {
+          const existing = prev.messagesByBucket[bucketKey] ?? EMPTY_CHAT_MESSAGES;
+          if (existing.some((m) => m.id === mapped.id)) return prev;
+          return {
+            ...prev,
+            messagesByBucket: {
+              ...prev.messagesByBucket,
+              [bucketKey]: [...existing, mapped],
+            },
+          };
+        });
+      }
+    },
+    [currentUserId, mapRowToMessage, roomUser?.name, updateChatStateForUser]
+  );
+
+  const settingsSourceGroup = useMemo<SourceGroupDescriptor | null>(() => {
+    if (!selectedGroup) return null;
+    return {
+      id: selectedGroup.id,
+      name: selectedGroup.name,
+      shortName: selectedGroup.shortName,
+      description: selectedGroup.description,
+      exam: selectedGroup.exam,
+      subject: selectedGroup.subject,
+      category: selectedGroup.category,
+      privacy: selectedGroup.privacy,
+      joinMethod: selectedGroup.joinMethod,
+      hasPassword: selectedGroup.hasPassword,
+      membersCount: selectedGroup.membersCount,
+      memberLimit: selectedGroup.memberLimit,
+      dailyTargetHours: selectedGroup.dailyTargetHours,
+      joined: selectedGroup.joined,
+      ownerId: selectedGroup.ownerId,
+      memberRole: selectedGroup.memberRole,
+      accentHex: selectedGroup.accentHex,
+      iconType: selectedGroup.iconType,
+      bitmojiId: selectedGroup.bitmojiId,
+      auraIndex: selectedGroup.auraIndex,
+      imageUri: selectedGroup.imageUri,
+    };
+  }, [selectedGroup]);
+
+  const handleHeaderBack = useCallback(() => {
+    if (activeScreen === 'explore' || activeScreen === 'notifications') {
+      setActiveScreen('main');
+      return;
+    }
+    if (navigation.canGoBack?.()) {
+      navigation.goBack();
+      return;
+    }
+    navigation.navigate('DashboardRoot');
+  }, [activeScreen, navigation]);
+
+  const groupsHeader = useMemo(
+    () => (
+      <SSDSScreenHeader
+        title="Groups"
+        subtitle="Study circles, friends and live rooms"
+        onBackPress={handleHeaderBack}
+        safeTop
+        rightActions={
+          activeScreen === 'main' ? (
+            <Pressable
+              onPress={() => setActiveScreen('notifications')}
+              accessibilityRole="button"
+              accessibilityLabel={`Group notifications${unreadNotifCount ? `, ${unreadNotifCount} unread` : ''}`}
+              hitSlop={6}
+              style={({ pressed }) => ({
+                width: 34,
+                height: 34,
+                borderRadius: 10,
+                borderWidth: 1,
+                borderColor: theme.border,
+                backgroundColor: pressed ? theme.surfaceElevated : theme.surface,
+                alignItems: 'center',
+                justifyContent: 'center',
+                position: 'relative',
+              })}
+            >
+              <Bell size={17} strokeWidth={1.9} color={theme.textPrimary} />
+              {unreadNotifCount > 0 && (
+                <View style={[styles.notifBadge, { backgroundColor: theme.primary }]}>
+                  <Text style={styles.notifBadgeText}>{unreadNotifCount > 9 ? '9+' : unreadNotifCount}</Text>
+                </View>
+              )}
+            </Pressable>
+          ) : undefined
+        }
+        style={{
+          paddingTop: insets.top + 7,
+          paddingBottom: 8,
+        }}
+      />
+    ),
+    [
+      activeScreen,
+      handleHeaderBack,
+      insets.top,
+      theme.border,
+      theme.primary,
+      theme.surface,
+      theme.surfaceElevated,
+      theme.textPrimary,
+      unreadNotifCount,
+    ],
+  );
+
   // --------------------------------------------------------------------------
   // 8. ROOT RENDER & MODALS
   // --------------------------------------------------------------------------
   return (
-    <Shell active="Groups" title="" scroll={false} contentPadding={0} hideChrome={activeScreen === 'detail' || activeScreen === 'dm'}>
+    <Shell active="Groups" title="" scroll={false} contentPadding={0} customHeader={groupsHeader} hideChrome={activeScreen === 'detail' || activeScreen === 'dm' || activeScreen === 'settings'}>
       <SSDSSurface variant="flat" style={{ flex: 1, minHeight: 0, overflow: 'hidden', borderRadius: 0, backgroundColor: tokens.colors.background }}>
         {activeScreen === 'dm' && directChatFriend ? (
           <DirectChatView
@@ -6292,6 +6660,29 @@ export default function StudySakhaGroupsRN() {
             <ActivityIndicator size="small" color={theme.primary} />
             <SSDSText variant="CardTitle" style={{ fontSize: 14, fontWeight: '700', color: theme.textPrimary }}>Opening Group Hall…</SSDSText>
           </View>
+        ) : activeScreen === 'settings' && settingsSourceGroup ? (
+          <GroupSettingsHost
+            userId={currentUserId ?? ''}
+            userName={roomUser?.name || 'Aspirant'}
+            sourceGroup={settingsSourceGroup}
+            onCloseToDetail={() => {
+              settingsBackHandlerRef.current = null;
+              setActiveScreen('detail');
+            }}
+            onExitToMain={() => {
+              settingsBackHandlerRef.current = null;
+              resetEphemeralChatUi();
+              setActiveScreen('main');
+            }}
+            onOpenInvite={() => setShowInviteModal(true)}
+            onApplyGroupPatch={handleApplyGroupPatch}
+            onDisbandGroup={handleDisbandGroupFromSettings}
+            onLeaveGroup={handleLeaveGroupFromSettings}
+            onSendNudgeMessage={handleSendNudgeFromSettings}
+            registerHardwareBack={(handler) => {
+              settingsBackHandlerRef.current = handler;
+            }}
+          />
         ) : activeScreen === 'detail' ? (
           renderGroupDetail()
         ) : (
@@ -7232,117 +7623,6 @@ export default function StudySakhaGroupsRN() {
         </View>
       </Modal>
 
-      {/* GROUP SETTINGS & MODERATION MODAL */}
-      <Modal visible={showSettingsModal} transparent animationType="slide" onRequestClose={() => setShowSettingsModal(false)}>
-        <View style={[styles.modalBackdrop, { backgroundColor: theme.overlay }]}>
-          <View style={[styles.modalSheet, { backgroundColor: theme.surface, borderColor: theme.border }]}>
-            <View style={styles.modalHeader}>
-              <Text style={[styles.modalTitle, { color: theme.textPrimary }]}>Settings & Moderation</Text>
-              <Pressable onPress={() => setShowSettingsModal(false)}><X size={18} color={theme.textSecondary} /></Pressable>
-            </View>
-            <View style={{ flexDirection: 'row', gap: 6, marginVertical: 12 }}>
-              {(['general', 'privacy', 'log'] as const).map((t) => (
-                <Pressable
-                  key={t}
-                  onPress={() => setSettingsTab(t)}
-                  style={[styles.miniChip, { backgroundColor: settingsTab === t ? theme.primary : theme.surfaceElevated, borderColor: theme.border }]}
-                >
-                  <Text style={{ fontSize: 12, fontWeight: '600', color: settingsTab === t ? '#FFFFFF' : theme.textPrimary, textTransform: 'capitalize' }}>
-                    {t === 'log' ? 'Activity Log' : t}
-                  </Text>
-                </Pressable>
-              ))}
-            </View>
-
-            {settingsTab === 'general' && (
-              <View style={{ gap: 10 }}>
-                <Pressable
-                  onPress={() => {
-                    setShowSettingsModal(false);
-                    setConfirmModal({
-                      title: 'Transfer Leadership?',
-                      body: 'Promote Priya Mathur (Admin) to Owner. You will remain an Admin.',
-                      confirmLabel: 'Transfer',
-                      onConfirm: () => showToast('Leadership transferred to Priya Mathur.'),
-                    });
-                  }}
-                  style={{ padding: 12, borderRadius: 10, borderWidth: 1, borderColor: theme.border }}
-                >
-                  <Text style={{ fontSize: 13, fontWeight: '700', color: theme.textPrimary }}>Transfer Leadership</Text>
-                </Pressable>
-                <Pressable
-                  onPress={() => {
-                    setShowSettingsModal(false);
-                    setConfirmModal({
-                      title: `Disband "${selectedGroup.name}"?`,
-                      body: 'This permanently archives all study rooms, goals, and channels.',
-                      confirmLabel: 'Disband Group',
-                      danger: true,
-                      requireText: selectedGroup.name,
-                      onConfirm: () => {
-                        const targetGroupId = selectedGroup.id;
-                        void disbandStudyGroup(targetGroupId)
-                          .then(() => {
-                            updateChatStateForUser(currentUserId, (prev) =>
-                              clearBucketsForGroup(prev, targetGroupId),
-                            );
-                            resetEphemeralChatUi();
-                            setSelectedGroupId((prev) => (prev === targetGroupId ? '' : prev));
-                            setGroups((prev) => prev.filter((g) => g.id !== targetGroupId));
-                            setActiveScreen('main');
-                            showToast('Group disbanded.');
-                          })
-                          .catch((err: unknown) => {
-                            showToast(err instanceof Error ? err.message : 'Could not disband this group.');
-                          });
-                      },
-                    });
-                  }}
-                  style={{ padding: 12, borderRadius: 10, backgroundColor: theme.dangerSoft, flexDirection: 'row', alignItems: 'center', gap: 8 }}
-                >
-                  <Trash2 size={18} strokeWidth={1.9} color={theme.danger} />
-                  <Text style={{ fontSize: 13, fontWeight: '700', color: theme.danger }}>Disband Group</Text>
-                </Pressable>
-              </View>
-            )}
-
-            {settingsTab === 'privacy' && (
-              <View style={{ gap: 8 }}>
-                {[
-                  'Share daily focus hours with group',
-                  'Show live studying status',
-                  'Always ask consent before Cam Study',
-                  'Allow Study Buddy requests',
-                ].map((label, i) => (
-                  <View key={label} style={[styles.spaceBetweenRowTight, { padding: 10, borderRadius: 10, backgroundColor: theme.surfaceElevated }]}>
-                    <Text style={{ fontSize: 12, fontWeight: '600', color: theme.textPrimary, flex: 1 }}>{label}</Text>
-                    <Switch
-                      value={privacyPrefs[i]}
-                      onValueChange={(v) => setPrivacyPrefs((prev) => prev.map((p, idx) => (idx === i ? v : p)))}
-                      trackColor={{ false: theme.border, true: theme.primary }}
-                    />
-                  </View>
-                ))}
-              </View>
-            )}
-
-            {settingsTab === 'log' && (
-              <View style={{ gap: 8 }}>
-                {[
-                  'Priya Mathur approved Neha Choudhary · 2h ago',
-                  'Dr. Rajesh Sharma pinned Paper-II Sprint notice · 5h ago',
-                  'Aarav Singh updated Daily Target to 6 hrs/day · Yesterday',
-                ].map((entry, i) => (
-                  <View key={i} style={{ padding: 10, borderRadius: 10, backgroundColor: theme.surfaceElevated }}>
-                    <Text style={{ fontSize: 12, color: theme.textSecondary }}>{entry}</Text>
-                  </View>
-                ))}
-              </View>
-            )}
-          </View>
-        </View>
-      </Modal>
-
       {/* REUSABLE CONFIRMATION MODAL */}
       <ConfirmationModal modal={confirmModal} onClose={() => setConfirmModal(null)} theme={theme} />
 
@@ -7367,9 +7647,6 @@ const styles = StyleSheet.create({
     padding: 16,
     paddingBottom: 96,
   },
-  screenTitle: { fontSize: 22, fontWeight: '800', letterSpacing: -0.3 },
-  groupsMainHeader: { minHeight: 56, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 4 },
-  groupsHeaderActions: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   exploreHeader: { minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: 6 },
   groupList: { borderRadius: 16, borderWidth: 1, overflow: 'hidden' },
   groupListRow: { minHeight: 76, flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 14, paddingVertical: 12, borderBottomWidth: 1 },
@@ -7529,9 +7806,6 @@ const styles = StyleSheet.create({
   },
   notifBadgeText: { color: '#FFFFFF', fontSize: 9, fontWeight: '800' },
   heroCard: { borderRadius: 16, borderWidth: 1, overflow: 'hidden' },
-  menuBackdrop: { flex: 1, backgroundColor: 'rgba(15, 23, 42, 0.18)', alignItems: 'flex-end', justifyContent: 'flex-start', paddingTop: 112, paddingRight: 16 },
-  groupMenu: { minWidth: 190, borderRadius: 14, borderWidth: 1, paddingVertical: 6, elevation: 6, shadowColor: '#000', shadowOpacity: 0.14, shadowRadius: 12, shadowOffset: { width: 0, height: 6 } },
-  groupMenuItem: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 14 },
   heroAvatar: {
     width: 48,
     height: 48,

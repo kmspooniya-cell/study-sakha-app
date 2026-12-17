@@ -5,10 +5,10 @@ import {
   Pressable,
   Switch,
   Text,
-  TextInput,
   View,
 } from 'react-native';
-import { Search, Shield, UserMinus, X } from 'lucide-react-native';
+import { Shield, UserMinus, X } from 'lucide-react-native';
+import { CommunitySearchBar } from './CommunitySearchBar';
 import { useTheme } from '../../lib/theme';
 import { useSSDSTheme, SSDSAvatar } from '../../lib/ssds';
 import { supabase, supabaseConfigured } from '../../lib/supabase';
@@ -165,41 +165,27 @@ export function FriendsCommunity({ tab, onOpenChat, onToast }: FriendsCommunityP
       {tab === 'friends' && (
         <>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-            <View
-              style={{
-                flex: 1,
-                minHeight: 42,
-                borderRadius: 12,
-                borderWidth: 1,
-                borderColor: colors.border,
-                backgroundColor: colors.surface,
-                flexDirection: 'row',
-                alignItems: 'center',
-                paddingHorizontal: 12,
-                gap: 8,
+            <CommunitySearchBar
+              value={query}
+              onChangeText={(value) => {
+                setQuery(value);
+                if (value.trim().length < 2) {
+                  setSearchResults([]);
+                  setSearchError(null);
+                  setSearchLoading(false);
+                }
               }}
-            >
-              <Search size={16} color={colors.textMuted} />
-              <TextInput
-                value={query}
-                onChangeText={(value) => {
-                  setQuery(value);
-                  if (value.trim().length < 2) {
-                    setSearchResults([]);
-                    setSearchError(null);
-                    setSearchLoading(false);
-                  }
-                }}
-                placeholder="Search by name, username or email"
-                placeholderTextColor={colors.textMuted}
-                style={{ flex: 1, color: colors.textPrimary, fontSize: f(13), paddingVertical: 8 }}
-              />
-              {query.length > 0 && (
-                <Pressable onPress={() => setQuery('')} hitSlop={8} accessibilityLabel="Clear friend search">
-                  <X size={15} color={colors.textMuted} />
-                </Pressable>
-              )}
-            </View>
+              placeholder="Search by name, username or email"
+              onClear={() => {
+                setQuery('');
+                setSearchResults([]);
+                setSearchError(null);
+                setSearchLoading(false);
+              }}
+              clearAccessibilityLabel="Clear friend search"
+              testID="friends-search-input"
+              containerStyle={{ flex: 1 }}
+            />
             <Pressable
               onPress={() => setPrivacyOpen(true)}
               accessibilityRole="button"

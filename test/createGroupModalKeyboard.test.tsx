@@ -323,4 +323,45 @@ describe('CreateGroupModal Smooth Keyboard & Bottom-Sheet Responsiveness', () =>
     expect(dismissMock).toHaveBeenCalled();
     expect(view.getByText('Step 1 of 3 • Circle Details')).toBeTruthy();
   });
+
+  it('keeps Step 1 TextInputs free of ancestor Pressable dismiss wrappers and accepts text input', () => {
+    const view = render(
+      <SafeAreaProvider initialMetrics={safeMetrics}>
+        <CreateGroupModal visible={true} onClose={jest.fn()} onCreateGroup={jest.fn<() => void>()} isDark={false} />
+      </SafeAreaProvider>
+    );
+
+    const dismissMock = Keyboard.dismiss as jest.Mock;
+    const placeholders = [
+      'Enter group name',
+      'Optional password',
+      'Write a short introduction for your group...',
+    ];
+
+    for (const placeholder of placeholders) {
+      const input = view.getByPlaceholderText(placeholder);
+      let parent = input.parent;
+      while (parent) {
+        expect(typeof parent.props?.onPress).not.toBe('function');
+        parent = parent.parent;
+      }
+      dismissMock.mockClear();
+      fireEvent(input, 'focus');
+      fireEvent.press(input);
+      expect(dismissMock).not.toHaveBeenCalled();
+    }
+
+    fireEvent.changeText(view.getByPlaceholderText('Enter group name'), 'UPSC Morning Circle');
+    fireEvent.changeText(view.getByPlaceholderText('Optional password'), 'pass123');
+    fireEvent.changeText(
+      view.getByPlaceholderText('Write a short introduction for your group...'),
+      'Daily 6h focus'
+    );
+
+    expect(view.getByPlaceholderText('Enter group name').props.value).toBe('UPSC Morning Circle');
+    expect(view.getByPlaceholderText('Optional password').props.value).toBe('pass123');
+    expect(
+      view.getByPlaceholderText('Write a short introduction for your group...').props.value
+    ).toBe('Daily 6h focus');
+  });
 });

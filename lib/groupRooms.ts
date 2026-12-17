@@ -61,6 +61,10 @@ export type DiscoverableStudyGroup = {
   memberCount: number;
   isMember: boolean;
   memberRole: string | null;
+  iconType?: 'initials' | 'bitmoji' | 'image';
+  bitmojiId?: string | null;
+  auraIndex?: number;
+  imageUri?: string | null;
 };
 
 export type StudyGroupInvite = {
@@ -193,6 +197,14 @@ export async function listDiscoverableStudyGroups(userId: string): Promise<Disco
       memberCount: typeof row.member_count === 'number' ? row.member_count : Number(row.member_count ?? 0),
       isMember: Boolean(row.is_member),
       memberRole: typeof row.member_role === 'string' ? row.member_role : null,
+      ...(row.icon_type === 'bitmoji' || row.icon_type === 'image' || row.icon_type === 'initials'
+        ? {
+            iconType: row.icon_type,
+            bitmojiId: typeof row.bitmoji_id === 'string' ? row.bitmoji_id : null,
+            auraIndex: typeof row.aura_index === 'number' ? row.aura_index : Number(row.aura_index ?? 0),
+            imageUri: typeof row.image_uri === 'string' ? row.image_uri : null,
+          }
+        : {}),
     }));
   }
   if (error && error.code !== 'PGRST202') {
@@ -338,6 +350,175 @@ export async function disbandStudyGroup(groupId: string): Promise<void> {
   assertSupabaseConfigured();
   const { error } = await supabase.rpc('disband_study_group', { group_key: groupId });
   if (error) throw rpcAvailabilityError(error, 'Disbanding study group');
+}
+
+export type StudyGroupMembershipRecord = {
+  user_id: string;
+  role: 'Owner' | 'Admin' | 'Moderator' | 'Mentor' | 'Member';
+  status: 'active' | 'pending';
+  created_at: string;
+};
+
+export type StudyGroupJoinRequestRecord = {
+  user_id: string;
+  display_name: string;
+  created_at: string;
+};
+
+export async function updateStudyGroupSettings({
+  groupId,
+  name,
+  privacy,
+  joinMethod,
+}: {
+  groupId: string;
+  name: string;
+  privacy: 'Public' | 'Private';
+  joinMethod: 'Open Join' | 'Password Protected' | 'Answer-based Entry' | 'Leader Approval';
+}): Promise<{ persistedRemote: boolean }> {
+  if (!supabaseConfigured) {
+    return { persistedRemote: false };
+  }
+  const { error } = await supabase.rpc('update_study_group_settings', {
+    group_key: groupId,
+    group_name: name,
+    group_privacy: privacy,
+    group_join_method: joinMethod,
+  });
+  if (error) {
+    if (error.code === 'PGRST202') {
+      return { persistedRemote: false };
+    }
+    throw new Error(error.message ?? 'Could not update group settings.');
+  }
+  return { persistedRemote: true };
+}
+
+export async function updateStudyGroupIcon({
+  groupId,
+  iconType,
+  bitmojiId,
+  auraIndex,
+  imageUri,
+}: {
+  groupId: string;
+  iconType: 'initials' | 'bitmoji' | 'image';
+  bitmojiId?: string | null;
+  auraIndex?: number;
+  imageUri?: string | null;
+}): Promise<{ persistedRemote: boolean }> {
+  if (!supabaseConfigured) {
+    return { persistedRemote: false };
+  }
+  const { error } = await supabase.rpc('update_study_group_icon', {
+    group_key: groupId,
+    group_icon_type: iconType,
+    group_bitmoji_id: iconType === 'bitmoji' ? (bitmojiId ?? null) : null,
+    group_aura_index: typeof auraIndex === 'number' ? auraIndex : 0,
+    group_image_uri: iconType === 'image' ? (imageUri ?? null) : null,
+  });
+  if (error) {
+    if (error.code === 'PGRST202') {
+      return { persistedRemote: false };
+    }
+    throw new Error(error.message ?? 'Could not update group icon.');
+  }
+  return { persistedRemote: true };
+}
+
+export async function listStudyGroupMemberships(groupId: string): Promise<StudyGroupMembershipRecord[]> {
+  if (!supabaseConfigured) return [];
+  const { data, error } = await supabase
+    .from('study_group_memberships')
+    .select('user_id, role, status, created_at')
+    .eq('group_id', groupId)
+    .order('created_at', { ascending: true });
+  if (error) {
+    throw new Error(`Could not load group memberships: ${error.message}`);
+  }
+  return (data ?? []) as StudyGroupMembershipRecord[];
+}
+
+export async function listStudyGroupJoinRequests(groupId: string): Promise<StudyGroupJoinRequestRecord[]> {
+  if (!supabaseConfigured) return [];
+  const { data, error } = await supabase.rpc('list_study_group_join_requests', {
+    group_key: groupId,
+  });
+  if (!error && Array.isArray(data)) {
+    return data.map((row) => ({
+      user_id: String(row.user_id),
+      display_name: typeof row.display_name === 'string' && row.display_name.trim()
+        ? row.display_name.trim()
+        : 'Study Aspirant',
+      created_at: typeof row.created_at === 'string' ? row.created_at : new Date().toISOString(),
+    }));
+  }
+  if (error && error.code !== 'PGRST202') {
+    throw new Error(`Could not load join requests: ${error.message}`);
+  }
+  const { data: rows, error: fallbackError } = await supabase
+    .from('study_group_memberships')
+    .select('user_id, created_at')
+    .eq('group_id', groupId)
+    .eq('status', 'pending')
+    .order('created_at', { ascending: true });
+  if (fallbackError) {
+    throw new Error(`Could not load join requests: ${fallbackError.message}`);
+  }
+  return (rows ?? []).map((row) => ({
+    user_id: String(row.user_id),
+    display_name: 'Study Aspirant',
+    created_at: typeof row.created_at === 'string' ? row.created_at : new Date().toISOString(),
+  }));
+}
+
+export async function manageStudyGroupMembership({
+  groupId,
+  targetUserId,
+  action,
+  role,
+}: {
+  groupId: string;
+  targetUserId: string;
+  action: 'approve' | 'decline' | 'set_role' | 'remove';
+  role?: 'Admin' | 'Moderator' | 'Mentor' | 'Member';
+}): Promise<void> {
+  assertSupabaseConfigured();
+  const { error } = await supabase.rpc('manage_study_group_membership', {
+    group_key: groupId,
+    target_user_id: targetUserId,
+    action_name: action,
+    new_role: role ?? null,
+  });
+  if (!error) return;
+  if (error.code !== 'PGRST202') {
+    throw new Error(error.message ?? 'Could not update group membership.');
+  }
+  if (action === 'approve') {
+    const { data, error: updateErr } = await supabase
+      .from('study_group_memberships')
+      .update({ status: 'active' })
+      .eq('group_id', groupId)
+      .eq('user_id', targetUserId)
+      .select('user_id')
+      .maybeSingle();
+    if (updateErr) throw new Error(updateErr.message);
+    if (!data) throw new Error('Only group leaders can approve join requests.');
+    return;
+  }
+  if (action === 'set_role' && role) {
+    const { data, error: updateErr } = await supabase
+      .from('study_group_memberships')
+      .update({ role })
+      .eq('group_id', groupId)
+      .eq('user_id', targetUserId)
+      .select('user_id')
+      .maybeSingle();
+    if (updateErr) throw new Error(updateErr.message);
+    if (!data) throw new Error('Only group leaders can update member roles.');
+    return;
+  }
+  throw rpcAvailabilityError(error, 'Member management');
 }
 
 export async function createStudyGroup({

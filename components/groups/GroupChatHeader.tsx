@@ -1,6 +1,6 @@
 import React from 'react';
 import { ActivityIndicator, Pressable, Text, TextInput, View } from 'react-native';
-import { ChevronLeft, MoreVertical, Plus, Search, X } from 'lucide-react-native';
+import { ChevronLeft, Plus, Search, Settings, Share2, X } from 'lucide-react-native';
 import { useTheme } from '../../lib/theme';
 import { GroupAvatar } from '../../src/features/groups/components/GroupAvatar';
 import type { BitmojiId, GroupIconType } from '../../src/features/groups/types/groupCreator';
@@ -23,7 +23,8 @@ export interface GroupChatHeaderProps {
   searchQuery: string;
   onBack: () => void;
   onJoin: () => void;
-  onOpenMenu: () => void;
+  onShare: () => void;
+  onOpenSettings: () => void;
   onToggleSearch: () => void;
   onChangeSearchQuery: (q: string) => void;
 }
@@ -46,7 +47,8 @@ export const GroupChatHeader = React.memo(function GroupChatHeader({
   searchQuery,
   onBack,
   onJoin,
-  onOpenMenu,
+  onShare,
+  onOpenSettings,
   onToggleSearch,
   onChangeSearchQuery,
 }: GroupChatHeaderProps) {
@@ -139,7 +141,7 @@ export const GroupChatHeader = React.memo(function GroupChatHeader({
           </View>
         </View>
 
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 2 }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
           {!joined && (
             <Pressable
               onPress={onJoin}
@@ -192,20 +194,39 @@ export const GroupChatHeader = React.memo(function GroupChatHeader({
           )}
 
           <Pressable
-            onPress={onOpenMenu}
+            onPress={onShare}
+            hitSlop={4}
             accessibilityRole="button"
-            accessibilityLabel="Group options"
-            testID="group-chat-more-btn"
+            accessibilityLabel="Share group"
+            testID="group-chat-share-btn"
             style={({ pressed }) => ({
-              width: 44,
-              height: 44,
-              borderRadius: 22,
+              width: 40,
+              height: 40,
+              borderRadius: 20,
               alignItems: 'center',
               justifyContent: 'center',
               backgroundColor: pressed ? colors.surfaceAlt : 'transparent',
             })}
           >
-            <MoreVertical size={20} color={colors.textSecondary} />
+            <Share2 size={20} color={colors.textSecondary} />
+          </Pressable>
+
+          <Pressable
+            onPress={onOpenSettings}
+            hitSlop={4}
+            accessibilityRole="button"
+            accessibilityLabel="Group settings"
+            testID="group-chat-settings-btn"
+            style={({ pressed }) => ({
+              width: 40,
+              height: 40,
+              borderRadius: 20,
+              alignItems: 'center',
+              justifyContent: 'center',
+              backgroundColor: pressed ? colors.surfaceAlt : 'transparent',
+            })}
+          >
+            <Settings size={20} color={colors.textSecondary} />
           </Pressable>
         </View>
       </View>

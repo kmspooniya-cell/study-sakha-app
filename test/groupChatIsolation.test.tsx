@@ -21,9 +21,9 @@ type MockChannelRecord = {
   removed: boolean;
   pgHandlers: { event: string; filter?: string; cb: PostgresChangeHandler }[];
   subscribeCallbacks: ((status: string) => void)[];
-  on: jest.Mock;
-  subscribe: jest.Mock;
-  unsubscribe: jest.Mock;
+  on: jest.Mock<(type: string, config: { event?: string; filter?: string }, cb: PostgresChangeHandler) => MockChannelRecord>;
+  subscribe: jest.Mock<(cb?: (status: string) => void) => MockChannelRecord>;
+  unsubscribe: jest.Mock<() => Promise<string>>;
   emitPostgresChange: (event: 'INSERT' | 'UPDATE' | 'DELETE', payload: { new?: unknown; old?: unknown }) => void;
   emitStatus: (status: string) => void;
 };
@@ -180,6 +180,7 @@ jest.mock('../screens/SmartStudyRoomScreen', () => ({
 }));
 
 jest.mock('@expo/vector-icons/Ionicons', () => ({ __esModule: true, default: () => null }));
+jest.mock('@expo/vector-icons', () => ({ Ionicons: () => null }));
 jest.mock('lucide-react-native', () => new Proxy({}, { get: () => () => null }));
 jest.mock('react-native-svg', () => {
   const ReactActual = require('react');
@@ -330,6 +331,19 @@ jest.mock('../lib/groupRooms', () => {
     }) => mockSendStudyGroupMessage(input),
     getStudyRoomLogs: jest.fn(async () => []),
     getStudyRoomProfiles: jest.fn(async () => []),
+    getStudyGroupActivityInsights: jest.fn(async () => []),
+    listStudyGroupMemberships: jest.fn(async () => []),
+    listStudyGroupJoinRequests: jest.fn(async () => []),
+    listStudyGroupInvites: jest.fn(async () => []),
+    createStudyGroupInvite: jest.fn(async () => ({
+      id: 'inv-test',
+      groupId: 'grp-a',
+      token: 'tok_test_invite_123456',
+      expiresAt: '2026-12-30T00:00:00Z',
+      maxUses: null,
+      useCount: 0,
+      createdAt: '2026-12-16T00:00:00Z',
+    })),
     updateStudyGroupMessage: jest.fn(async () => undefined),
     toggleStudyGroupMessageReaction: jest.fn(async () => undefined),
   };
@@ -884,6 +898,40 @@ describe('Group Chat Message Isolation Regression Suite', () => {
     await openGroupChat(view, 'Group Beta');
     await waitFor(() => expect(view.getByText('Beta Group Economy Notes')).toBeTruthy());
     expect(view.queryByText('Alpha Group Polity Discussion')).toBeNull();
+
+    view.unmount();
+  });
+
+  it('scenario 13: header Share and Settings icons replace 3-dot menu and open Invite and role-aware Group Settings', async () => {
+    const view = renderGroupsScreen();
+
+    await openGroupChat(view, 'Group Alpha');
+    await waitFor(() => expect(view.getByTestId('group-chat-share-btn')).toBeTruthy());
+    expect(view.getByTestId('group-chat-settings-btn')).toBeTruthy();
+    expect(view.queryByTestId('group-chat-more-btn')).toBeNull();
+
+    // Share icon opens Invite modal
+    fireEvent.press(view.getByTestId('group-chat-share-btn'));
+    await waitFor(() => expect(view.getByText('Invite to your group')).toBeTruthy());
+    fireEvent.press(view.getByLabelText('Close invite dialog'));
+
+    // Settings icon opens Group Settings Hub for Leader (Group Alpha has memberRole: 'Owner')
+    fireEvent.press(view.getByTestId('group-chat-settings-btn'));
+    await waitFor(() => expect(view.getByText('Group info/settings')).toBeTruthy());
+    expect(view.getByText('Group leader menu')).toBeTruthy();
+
+    // Back returns to Group Detail header
+    fireEvent.press(view.getByTestId('group-settings-back-btn'));
+    await waitFor(() => expect(view.getByTestId('group-chat-header')).toBeTruthy());
+
+    // Switch to Group Beta (memberRole: 'Member') -> Settings opens Member View without Leader Menu
+    fireEvent.press(view.getByTestId('group-chat-back-btn'));
+    await openGroupChat(view, 'Group Beta');
+    await waitFor(() => expect(view.getByTestId('group-chat-settings-btn')).toBeTruthy());
+    fireEvent.press(view.getByTestId('group-chat-settings-btn'));
+    await waitFor(() => expect(view.getByText('Group info/settings')).toBeTruthy());
+    expect(view.queryByText('Group leader menu')).toBeNull();
+    expect(view.getByText('Leave group')).toBeTruthy();
 
     view.unmount();
   });

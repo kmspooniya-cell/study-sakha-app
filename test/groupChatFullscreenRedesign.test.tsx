@@ -125,12 +125,13 @@ describe('Phase 1 Groups & Chat Full-Screen Redesign', () => {
       { id: 'announcements', name: 'announcements', desc: 'Admin notices', lockedWrite: true },
     ];
 
-    it('renders compact header with group name, member count, real studying indicator, search and menu', () => {
+    it('renders compact header with group name, member count, real studying indicator, search, share and settings icons (without 3-dot menu)', () => {
       const onBack = jest.fn();
       const onToggleSearch = jest.fn();
-      const onOpenMenu = jest.fn();
+      const onShare = jest.fn();
+      const onOpenSettings = jest.fn();
 
-      const { getByText, getByTestId } = render(
+      const { getByText, getByTestId, queryByTestId } = render(
         wrap(
           <GroupChatHeader
             groupName="RAS Mains 2026"
@@ -146,7 +147,8 @@ describe('Phase 1 Groups & Chat Full-Screen Redesign', () => {
             searchQuery=""
             onBack={onBack}
             onJoin={jest.fn()}
-            onOpenMenu={onOpenMenu}
+            onShare={onShare}
+            onOpenSettings={onOpenSettings}
             onToggleSearch={onToggleSearch}
             onChangeSearchQuery={jest.fn()}
           />
@@ -156,6 +158,7 @@ describe('Phase 1 Groups & Chat Full-Screen Redesign', () => {
       expect(getByText('RAS Mains 2026')).toBeTruthy();
       expect(getByText('42/100 members')).toBeTruthy();
       expect(getByText('3 studying')).toBeTruthy();
+      expect(queryByTestId('group-chat-more-btn')).toBeNull();
 
       fireEvent.press(getByTestId('group-chat-back-btn'));
       expect(onBack).toHaveBeenCalledTimes(1);
@@ -163,8 +166,11 @@ describe('Phase 1 Groups & Chat Full-Screen Redesign', () => {
       fireEvent.press(getByTestId('group-chat-search-btn'));
       expect(onToggleSearch).toHaveBeenCalledTimes(1);
 
-      fireEvent.press(getByTestId('group-chat-more-btn'));
-      expect(onOpenMenu).toHaveBeenCalledTimes(1);
+      fireEvent.press(getByTestId('group-chat-share-btn'));
+      expect(onShare).toHaveBeenCalledTimes(1);
+
+      fireEvent.press(getByTestId('group-chat-settings-btn'));
+      expect(onOpenSettings).toHaveBeenCalledTimes(1);
     });
 
     it('switches channels from ChannelSelectorSheet without fake unread badges', () => {
