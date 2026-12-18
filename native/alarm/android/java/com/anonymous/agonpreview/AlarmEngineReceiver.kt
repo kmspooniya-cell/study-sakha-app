@@ -29,6 +29,7 @@ class AlarmEngineReceiver : BroadcastReceiver() {
             putExtra(AlarmEngineScheduler.EXTRA_ALARM_ID, alarmId)
             putExtra(AlarmEngineScheduler.EXTRA_TITLE, title)
             putExtra(AlarmEngineScheduler.EXTRA_SOUND_ID, intent.getStringExtra(AlarmEngineScheduler.EXTRA_SOUND_ID) ?: "default")
+            putExtra(AlarmEngineScheduler.EXTRA_SOUND_URI, intent.getStringExtra(AlarmEngineScheduler.EXTRA_SOUND_URI) ?: "")
             putExtra(AlarmEngineScheduler.EXTRA_VOLUME, intent.getIntExtra(AlarmEngineScheduler.EXTRA_VOLUME, 100))
             putExtra(AlarmEngineScheduler.EXTRA_GRADUAL_VOLUME, intent.getBooleanExtra(AlarmEngineScheduler.EXTRA_GRADUAL_VOLUME, false))
             putExtra(AlarmEngineScheduler.EXTRA_VIBRATION, intent.getBooleanExtra(AlarmEngineScheduler.EXTRA_VIBRATION, true))
@@ -79,6 +80,7 @@ class AlarmEngineReceiver : BroadcastReceiver() {
           atMillis = System.currentTimeMillis() + mins * 60_000L,
           title = title,
           soundId = intent.getStringExtra(AlarmEngineScheduler.EXTRA_SOUND_ID) ?: "default",
+          soundUri = intent.getStringExtra(AlarmEngineScheduler.EXTRA_SOUND_URI) ?: "",
           volume = intent.getIntExtra(AlarmEngineScheduler.EXTRA_VOLUME, 100),
           gradualVolume = intent.getBooleanExtra(AlarmEngineScheduler.EXTRA_GRADUAL_VOLUME, false),
           vibration = intent.getBooleanExtra(AlarmEngineScheduler.EXTRA_VIBRATION, true),

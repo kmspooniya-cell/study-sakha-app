@@ -194,6 +194,7 @@ class AlarmRingingActivity : AppCompatActivity() {
 
     val title = intent.getStringExtra(AlarmEngineScheduler.EXTRA_TITLE) ?: "Study Sakha Alarm"
     val soundId = intent.getStringExtra(AlarmEngineScheduler.EXTRA_SOUND_ID) ?: "default"
+    val soundUri = intent.getStringExtra(AlarmEngineScheduler.EXTRA_SOUND_URI) ?: ""
     val volume = intent.getIntExtra(AlarmEngineScheduler.EXTRA_VOLUME, 100)
     val gradualVolume = intent.getBooleanExtra(AlarmEngineScheduler.EXTRA_GRADUAL_VOLUME, false)
     val vibration = intent.getBooleanExtra(AlarmEngineScheduler.EXTRA_VIBRATION, true)
@@ -245,6 +246,7 @@ class AlarmRingingActivity : AppCompatActivity() {
           atMillis = System.currentTimeMillis() + snoozeDuration * 60_000L,
           title = title,
           soundId = soundId,
+          soundUri = soundUri,
           volume = volume,
           gradualVolume = gradualVolume,
           vibration = vibration,

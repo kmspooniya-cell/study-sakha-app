@@ -3,11 +3,37 @@ import React, {
   useCallback,
   useEffect,
   useImperativeHandle,
+  useMemo,
   useRef,
-  useState,
 } from 'react';
 import { StyleSheet, View } from 'react-native';
-import Svg, { Circle, G, Path, Rect } from 'react-native-svg';
+import {
+  Canvas,
+  PaintStyle,
+  Picture,
+  Skia,
+  StrokeCap,
+  type SkColor,
+  type SkPaint,
+  type SkPath,
+  type SkPicture,
+} from '@shopify/react-native-skia';
+import {
+  runOnJS,
+  runOnUI,
+  useFrameCallback,
+  useSharedValue,
+} from 'react-native-reanimated';
+import {
+  buildCanopyShowerParticles,
+  buildRadialBurstParticles,
+  buildShockwavePair,
+  buildSideCannonParticles,
+  MAX_PARTICLES,
+  stepParticlesPhysics,
+  type Particle,
+  type Shockwave,
+} from './celebrationParticles';
 
 export interface CelebrationShowerHandle {
   launchFullCelebration: (originX: number, originY: number, accentColors: string[]) => void;
@@ -21,303 +47,300 @@ interface CelebrationShowerProps {
   height: number;
 }
 
-type ParticleKind = 'foil' | 'petal' | 'ribbon' | 'star';
-
-interface Particle {
-  id: number;
-  kind: ParticleKind;
-  x: number;
-  y: number;
-  vx: number;
-  vy: number;
-  size: number;
-  color: string;
-  secondaryColor: string;
-  rotation: number;
-  rotSpeed: number;
-  tilt: number;
-  tiltSpeed: number;
-  swayPhase: number;
-  swayFreq: number;
-  swayAmp: number;
-  gravity: number;
-  drag: number;
-  opacity: number;
-  age: number;
-  maxLife: number;
+interface NativeParticle extends Particle {
+  skColor: SkColor;
+  skSecondaryColor: SkColor;
 }
 
-interface Shockwave {
-  id: number;
-  x: number;
-  y: number;
-  radius: number;
-  maxRadius: number;
-  color: string;
-  opacity: number;
-  strokeWidth: number;
+interface NativeShockwave extends Shockwave {
+  skColor: SkColor;
 }
 
-const MAX_PARTICLES = 78;
-const BASE_PALETTE = [
-  '#F472B6',
-  '#FBBF24',
-  '#34D399',
-  '#818CF8',
-  '#FB7185',
-  '#38BDF8',
-  '#FDE047',
-  '#C084FC',
-];
+interface SkiaResources {
+  fillPaint: SkPaint;
+  strokePaint: SkPaint;
+  petalPath: SkPath;
+  petalVeinPath: SkPath;
+  ribbonPath: SkPath;
+  starPath: SkPath;
+  whiteColor: SkColor;
+  starFillColor: SkColor;
+}
 
-const PETAL_PALETTE = [
-  ['#F472B6', '#FCE7F3'],
-  ['#FB7185', '#FFE4E6'],
-  ['#FBBF24', '#FEF3C7'],
-  ['#F9A8D4', '#FFF1F2'],
-];
+function createEmptyPicture(width: number, height: number): SkPicture {
+  const rec = Skia.PictureRecorder();
+  rec.beginRecording(Skia.XYWHRect(0, 0, Math.max(1, width), Math.max(1, height)));
+  const pic = rec.finishRecordingAsPicture();
+  rec.dispose();
+  return pic;
+}
+
+function disposePictureSafely(pic: SkPicture | null | undefined) {
+  if (pic && typeof pic.dispose === 'function') {
+    pic.dispose();
+  }
+}
 
 export const CelebrationShower = forwardRef<CelebrationShowerHandle, CelebrationShowerProps>(
   ({ width, height }, ref) => {
-    const particlesRef = useRef<Particle[]>([]);
-    const shockwavesRef = useRef<Shockwave[]>([]);
-    const rafRef = useRef<number | null>(null);
-    const lastTimeRef = useRef<number>(0);
     const nextIdRef = useRef<number>(1);
     const pendingTimersRef = useRef<ReturnType<typeof setTimeout>[]>([]);
     const lastTouchRef = useRef<{ x: number; y: number } | null>(null);
-    const [, setTick] = useState(0);
+    const isMountedRef = useRef<boolean>(true);
+    const colorCacheRef = useRef<Map<string, SkColor>>(new Map());
 
-    const stopLoopIfIdle = useCallback(() => {
-      if (particlesRef.current.length === 0 && shockwavesRef.current.length === 0) {
-        if (rafRef.current !== null) {
-          cancelAnimationFrame(rafRef.current);
-          rafRef.current = null;
-        }
-        lastTimeRef.current = 0;
+    const safeWidth = Math.max(1, width);
+    const safeHeight = Math.max(1, height);
+
+    const emptyPicture = useMemo(() => createEmptyPicture(1, 1), []);
+
+    const resources = useMemo<SkiaResources>(() => {
+      const fillPaint = Skia.Paint();
+      fillPaint.setAntiAlias(true);
+      fillPaint.setStyle(PaintStyle.Fill);
+
+      const strokePaint = Skia.Paint();
+      strokePaint.setAntiAlias(true);
+      strokePaint.setStyle(PaintStyle.Stroke);
+      strokePaint.setStrokeCap(StrokeCap.Round);
+
+      const petalPath = Skia.Path.Make();
+      petalPath.moveTo(0, -1);
+      petalPath.cubicTo(0.72, -0.35, 0.56, 0.65, 0, 1);
+      petalPath.cubicTo(-0.56, 0.65, -0.72, -0.35, 0, -1);
+      petalPath.close();
+
+      const petalVeinPath = Skia.Path.Make();
+      petalVeinPath.moveTo(0, -0.78);
+      petalVeinPath.cubicTo(0.34, -0.2, 0.26, 0.4, 0, 0.72);
+
+      const ribbonPath = Skia.Path.Make();
+      ribbonPath.moveTo(-1, -0.3);
+      ribbonPath.quadTo(-0.3, 0.55, 0, 0);
+      ribbonPath.quadTo(0.3, -0.55, 1, 0.25);
+
+      const starPath = Skia.Path.Make();
+      starPath.moveTo(0, -1);
+      starPath.lineTo(0.28, -0.28);
+      starPath.lineTo(1, 0);
+      starPath.lineTo(0.28, 0.28);
+      starPath.lineTo(0, 1);
+      starPath.lineTo(-0.28, 0.28);
+      starPath.lineTo(-1, 0);
+      starPath.lineTo(-0.28, -0.28);
+      starPath.close();
+
+      return {
+        fillPaint,
+        strokePaint,
+        petalPath,
+        petalVeinPath,
+        ribbonPath,
+        starPath,
+        whiteColor: Skia.Color('#FFFFFF'),
+        starFillColor: Skia.Color('#FFFBEB'),
+      };
+    }, []);
+
+    const pictureSV = useSharedValue<SkPicture>(emptyPicture);
+    const prevPicSV = useSharedValue<SkPicture | null>(null);
+    const retiredPicSV = useSharedValue<SkPicture | null>(null);
+    const particlesSV = useSharedValue<NativeParticle[]>([]);
+    const shockwavesSV = useSharedValue<NativeShockwave[]>([]);
+    const boundsSV = useSharedValue<{ width: number; height: number }>({
+      width: safeWidth,
+      height: safeHeight,
+    });
+
+    useEffect(() => {
+      boundsSV.value = { width: safeWidth, height: safeHeight };
+    }, [boundsSV, safeHeight, safeWidth]);
+
+    const getCachedColor = useCallback((hex: string): SkColor => {
+      let cached = colorCacheRef.current.get(hex);
+      if (!cached) {
+        cached = Skia.Color(hex);
+        colorCacheRef.current.set(hex, cached);
+      }
+      return cached;
+    }, []);
+
+    const toNativeParticles = useCallback(
+      (list: Particle[]): NativeParticle[] =>
+        list.map((p) => ({
+          ...p,
+          skColor: getCachedColor(p.color),
+          skSecondaryColor: getCachedColor(p.secondaryColor),
+        })),
+      [getCachedColor]
+    );
+
+    const toNativeShockwaves = useCallback(
+      (list: Shockwave[]): NativeShockwave[] =>
+        list.map((w) => ({
+          ...w,
+          skColor: getCachedColor(w.color),
+        })),
+      [getCachedColor]
+    );
+
+    const frameCallbackRef = useRef<{ setActive: (active: boolean) => void } | null>(null);
+
+    const handleLoopIdle = useCallback(() => {
+      if (!isMountedRef.current) return;
+      if (pendingTimersRef.current.length === 0) {
+        frameCallbackRef.current?.setActive(false);
       }
     }, []);
 
-    const stepPhysics = useCallback(
-      (now: number) => {
-        if (!lastTimeRef.current) {
-          lastTimeRef.current = now;
-        }
-        // Frame-rate independent delta time normalized to 60fps, clamped against tab spikes
-        const dtMs = Math.min(34, Math.max(4, now - lastTimeRef.current));
-        const dt = dtMs / 16.6667;
-        lastTimeRef.current = now;
+    const frameCallback = useFrameCallback((frameInfo) => {
+      'worklet';
+      const particles = particlesSV.value;
+      const waves = shockwavesSV.value;
 
-        const particles = particlesRef.current;
-        for (let i = particles.length - 1; i >= 0; i--) {
-          const p = particles[i];
-          p.age += dtMs;
-          if (p.age >= p.maxLife || p.y > height + 64 || p.x < -70 || p.x > width + 70) {
-            particles.splice(i, 1);
-            continue;
+      if (particles.length === 0 && waves.length === 0) {
+        pictureSV.value = emptyPicture;
+        runOnJS(handleLoopIdle)();
+        return;
+      }
+
+      const rawDt = frameInfo.timeSincePreviousFrame;
+      const dtMs =
+        rawDt === null || rawDt <= 0 ? 16.6667 : Math.min(34, Math.max(1, rawDt));
+      const { width: bw, height: bh } = boundsSV.value;
+
+      const hasActive = stepParticlesPhysics(particles, waves, dtMs, bw, bh);
+
+      const staleRetired = retiredPicSV.value;
+      if (staleRetired && staleRetired !== emptyPicture) {
+        disposePictureSafely(staleRetired);
+      }
+      retiredPicSV.value = prevPicSV.value;
+
+      if (!hasActive) {
+        prevPicSV.value = null;
+        pictureSV.value = emptyPicture;
+        runOnJS(handleLoopIdle)();
+        return;
+      }
+
+      const rec = Skia.PictureRecorder();
+      const canvas = rec.beginRecording(Skia.XYWHRect(0, 0, bw, bh));
+      const {
+        fillPaint,
+        strokePaint,
+        petalPath,
+        petalVeinPath,
+        ribbonPath,
+        starPath,
+        whiteColor,
+        starFillColor,
+      } = resources;
+
+      for (let i = 0; i < waves.length; i++) {
+        const w = waves[i];
+        strokePaint.setColor(w.skColor);
+        strokePaint.setAlphaf(Math.max(0, Math.min(1, w.opacity)));
+        strokePaint.setStrokeWidth(w.strokeWidth);
+        canvas.drawCircle(w.x, w.y, w.radius, strokePaint);
+      }
+
+      for (let i = 0; i < particles.length; i++) {
+        const p = particles[i];
+        if (p.opacity <= 0.005) continue;
+
+        const tumbleScaleX = Math.max(0.22, Math.abs(Math.cos(p.tilt)));
+        const glintAlpha = Math.max(0, Math.sin(p.tilt)) * 0.52;
+
+        canvas.save();
+        canvas.translate(p.x, p.y);
+        canvas.rotate(p.rotation, 0, 0);
+
+        if (p.kind === 'star') {
+          const s = p.size;
+          fillPaint.setColor(p.skColor);
+          fillPaint.setAlphaf(p.opacity * 0.24);
+          canvas.drawCircle(0, 0, s * 1.1, fillPaint);
+
+          canvas.scale(s, s);
+          fillPaint.setColor(starFillColor);
+          fillPaint.setAlphaf(p.opacity);
+          canvas.drawPath(starPath, fillPaint);
+        } else if (p.kind === 'petal') {
+          const s = p.size;
+          canvas.scale(tumbleScaleX * s, s);
+          fillPaint.setColor(p.skColor);
+          fillPaint.setAlphaf(p.opacity);
+          canvas.drawPath(petalPath, fillPaint);
+
+          strokePaint.setColor(p.skSecondaryColor);
+          strokePaint.setAlphaf(p.opacity * 0.72);
+          strokePaint.setStrokeWidth(0.9 / s);
+          canvas.drawPath(petalVeinPath, strokePaint);
+        } else if (p.kind === 'ribbon') {
+          const s = p.size * 1.15;
+          canvas.scale(tumbleScaleX * s, s);
+          strokePaint.setColor(p.skColor);
+          strokePaint.setAlphaf(p.opacity);
+          strokePaint.setStrokeWidth(2.6 / s);
+          canvas.drawPath(ribbonPath, strokePaint);
+
+          if (glintAlpha > 0.01) {
+            strokePaint.setColor(whiteColor);
+            strokePaint.setAlphaf(p.opacity * glintAlpha);
+            strokePaint.setStrokeWidth(0.8 / s);
+            canvas.drawPath(ribbonPath, strokePaint);
           }
-
-          // Aerodynamic drag & gentle gravity
-          const dragFactor = Math.pow(p.drag, dt);
-          p.vx *= dragFactor;
-          p.vy = p.vy * dragFactor + p.gravity * dt;
-
-          // Zero-mean natural left-right sinusoidal flutter (eliminates rightward drift)
-          p.swayPhase += p.swayFreq * dt;
-          const swayStepX = Math.cos(p.swayPhase) * p.swayAmp * dt;
-
-          p.x += p.vx * dt + swayStepX;
-          p.y += p.vy * dt;
-          p.rotation += p.rotSpeed * dt;
-          p.tilt += p.tiltSpeed * dt;
-
-          // Smooth fade-in and smooth bottom fade-out
-          const fadeIn = Math.min(1, p.age / 160);
-          const lifeRemaining = Math.max(0, (p.maxLife - p.age) / 720);
-          const bottomFade = p.y > height - 95 ? Math.max(0, (height + 25 - p.y) / 120) : 1;
-          p.opacity = Math.min(fadeIn, Math.min(1, lifeRemaining), bottomFade);
-        }
-
-        const waves = shockwavesRef.current;
-        for (let i = waves.length - 1; i >= 0; i--) {
-          const w = waves[i];
-          w.radius += (w.maxRadius - w.radius) * 0.14 * dt + 1.8 * dt;
-          w.opacity -= 0.032 * dt;
-          w.strokeWidth = Math.max(0.6, w.strokeWidth * Math.pow(0.97, dt));
-          if (w.opacity <= 0.01 || w.radius >= w.maxRadius) {
-            waves.splice(i, 1);
-          }
-        }
-
-        setTick((t) => (t + 1) % 100000);
-
-        if (particles.length > 0 || waves.length > 0) {
-          rafRef.current = requestAnimationFrame(stepPhysics);
         } else {
-          stopLoopIfIdle();
-        }
-      },
-      [height, width, stopLoopIfIdle]
-    );
+          const w = p.size * 1.05;
+          const h = p.size * 0.62;
+          canvas.scale(tumbleScaleX, 1);
+          fillPaint.setColor(p.skColor);
+          fillPaint.setAlphaf(p.opacity);
+          canvas.drawRRect(Skia.RRectXY(Skia.XYWHRect(-w / 2, -h / 2, w, h), 1.6, 1.6), fillPaint);
 
-    const ensureLoopRunning = useCallback(() => {
-      if (rafRef.current === null) {
-        lastTimeRef.current = 0;
-        rafRef.current = requestAnimationFrame(stepPhysics);
+          if (glintAlpha > 0.01) {
+            fillPaint.setColor(whiteColor);
+            fillPaint.setAlphaf(p.opacity * glintAlpha);
+            canvas.drawRRect(
+              Skia.RRectXY(Skia.XYWHRect(-w / 2, -h / 2, w, h * 0.45), 1.2, 1.2),
+              fillPaint
+            );
+          }
+        }
+
+        canvas.restore();
       }
-    }, [stepPhysics]);
 
-    const pushParticle = useCallback((p: Omit<Particle, 'id'>) => {
-      const list = particlesRef.current;
-      if (list.length >= MAX_PARTICLES) {
-        list.shift();
-      }
-      list.push({ ...p, id: nextIdRef.current++ });
-    }, []);
+      const nextPic = rec.finishRecordingAsPicture();
+      rec.dispose();
+      prevPicSV.value = nextPic;
+      pictureSV.value = nextPic;
+    }, false);
 
-    const spawnShockwaves = useCallback((x: number, y: number, accentColors: string[]) => {
-      const primary = accentColors[1] || '#10B981';
-      const secondary = accentColors[0] || '#FDE047';
-      shockwavesRef.current.push(
-        {
-          id: nextIdRef.current++,
-          x,
-          y,
-          radius: 78,
-          maxRadius: 176,
-          color: primary,
-          opacity: 0.65,
-          strokeWidth: 3.2,
-        },
-        {
-          id: nextIdRef.current++,
-          x,
-          y,
-          radius: 62,
-          maxRadius: 152,
-          color: secondary,
-          opacity: 0.52,
-          strokeWidth: 2.2,
-        }
-      );
-    }, []);
+    useEffect(() => {
+      frameCallbackRef.current = frameCallback;
+    }, [frameCallback]);
 
-    const createParticle = useCallback(
-      (
-        x: number,
-        y: number,
-        vx: number,
-        vy: number,
-        accentColors: string[],
-        forcedKind?: ParticleKind
-      ): Omit<Particle, 'id'> => {
-        const rand = Math.random();
-        const kind: ParticleKind =
-          forcedKind ??
-          (rand < 0.34 ? 'petal' : rand < 0.66 ? 'foil' : rand < 0.84 ? 'ribbon' : 'star');
-
-        const palette = [...accentColors, ...BASE_PALETTE];
-        const color = palette[Math.floor(Math.random() * palette.length)];
-        const petalPair = PETAL_PALETTE[Math.floor(Math.random() * PETAL_PALETTE.length)];
-
-        const isPetal = kind === 'petal';
-        const isStar = kind === 'star';
-
-        return {
-          kind,
-          x,
-          y,
-          vx,
-          vy,
-          size: isPetal
-            ? 8 + Math.random() * 5.5
-            : isStar
-            ? 5.5 + Math.random() * 4.5
-            : 6.5 + Math.random() * 5,
-          color: isPetal ? petalPair[0] : color,
-          secondaryColor: isPetal ? petalPair[1] : '#FFFFFF',
-          rotation: Math.random() * 360,
-          rotSpeed: (Math.random() - 0.5) * (isPetal ? 3.2 : 6.4),
-          tilt: Math.random() * Math.PI * 2,
-          tiltSpeed: 0.08 + Math.random() * 0.14,
-          swayPhase: Math.random() * Math.PI * 2,
-          swayFreq: isPetal ? 0.045 + Math.random() * 0.025 : 0.055 + Math.random() * 0.035,
-          swayAmp: isPetal ? 0.65 + Math.random() * 0.55 : 0.35 + Math.random() * 0.45,
-          gravity: isPetal ? 0.055 + Math.random() * 0.035 : 0.085 + Math.random() * 0.05,
-          drag: isPetal ? 0.978 : 0.984,
-          opacity: 0,
-          age: 0,
-          maxLife: 2900 + Math.random() * 1700,
-        };
+    const pushBurstToUI = useCallback(
+      (newParticles: NativeParticle[], newWaves: NativeShockwave[]) => {
+        runOnUI((pList: NativeParticle[], wList: NativeShockwave[]) => {
+          'worklet';
+          const list = particlesSV.value;
+          for (let i = 0; i < pList.length; i++) {
+            if (list.length >= MAX_PARTICLES) {
+              list.shift();
+            }
+            list.push(pList[i]);
+          }
+          const waves = shockwavesSV.value;
+          for (let i = 0; i < wList.length; i++) {
+            waves.push(wList[i]);
+          }
+        })(newParticles, newWaves);
+        frameCallback.setActive(true);
       },
-      []
-    );
-
-    const spawnRadialBurst = useCallback(
-      (ox: number, oy: number, count: number, accentColors: string[]) => {
-        for (let i = 0; i < count; i++) {
-          const angle = (Math.PI * 2 * i) / count + (Math.random() - 0.5) * 0.35;
-          const speed = 3.2 + Math.random() * 4.8;
-          pushParticle(
-            createParticle(
-              ox + Math.cos(angle) * 20,
-              oy + Math.sin(angle) * 20,
-              Math.cos(angle) * speed,
-              Math.sin(angle) * speed - 1.6,
-              accentColors
-            )
-          );
-        }
-      },
-      [createParticle, pushParticle]
-    );
-
-    const spawnSideCannons = useCallback(
-      (accentColors: string[]) => {
-        const cannonY = Math.min(height * 0.34, 240);
-        for (let i = 0; i < 10; i++) {
-          // Left cannon
-          const leftAngle = -Math.PI * (0.18 + Math.random() * 0.24);
-          const leftSpeed = 4.6 + Math.random() * 3.8;
-          pushParticle(
-            createParticle(
-              10,
-              cannonY + (Math.random() - 0.5) * 30,
-              Math.cos(leftAngle) * leftSpeed,
-              Math.sin(leftAngle) * leftSpeed,
-              accentColors
-            )
-          );
-          // Right cannon (mirrored symmetrically)
-          const rightAngle = -Math.PI * (0.58 + Math.random() * 0.24);
-          const rightSpeed = 4.6 + Math.random() * 3.8;
-          pushParticle(
-            createParticle(
-              width - 10,
-              cannonY + (Math.random() - 0.5) * 30,
-              Math.cos(rightAngle) * rightSpeed,
-              Math.sin(rightAngle) * rightSpeed,
-              accentColors
-            )
-          );
-        }
-      },
-      [createParticle, height, pushParticle, width]
-    );
-
-    const spawnCanopyShower = useCallback(
-      (count: number, accentColors: string[]) => {
-        const sliceWidth = Math.max(1, (width - 24) / count);
-        for (let i = 0; i < count; i++) {
-          // Stratified horizontal placement guarantees balanced left-center-right coverage
-          const x = 12 + sliceWidth * (i + Math.random() * 0.85);
-          const y = -12 - Math.random() * 64;
-          const vx = (Math.random() - 0.5) * 0.8;
-          const vy = 0.7 + Math.random() * 1.4;
-          pushParticle(createParticle(x, y, vx, vy, accentColors));
-        }
-      },
-      [createParticle, pushParticle, width]
+      [frameCallback, particlesSV, shockwavesSV]
     );
 
     const clearPendingTimers = useCallback(() => {
@@ -325,58 +348,85 @@ export const CelebrationShower = forwardRef<CelebrationShowerHandle, Celebration
       pendingTimersRef.current = [];
     }, []);
 
+    const allocId = useCallback(() => nextIdRef.current++, []);
+
     useImperativeHandle(
       ref,
       () => ({
         launchFullCelebration: (originX, originY, accentColors) => {
           clearPendingTimers();
-          spawnShockwaves(originX, originY, accentColors);
-          spawnRadialBurst(originX, originY, 24, accentColors);
-          ensureLoopRunning();
+          const waves = toNativeShockwaves(
+            buildShockwavePair(originX, originY, accentColors, allocId)
+          );
+          const burst = toNativeParticles(
+            buildRadialBurstParticles(originX, originY, 24, accentColors, allocId)
+          );
+          pushBurstToUI(burst, waves);
 
           const t1 = setTimeout(() => {
-            spawnSideCannons(accentColors);
-            ensureLoopRunning();
+            pendingTimersRef.current = pendingTimersRef.current.filter((item) => item !== t1);
+            if (!isMountedRef.current) return;
+            pushBurstToUI(
+              toNativeParticles(buildSideCannonParticles(safeWidth, safeHeight, accentColors, allocId)),
+              []
+            );
           }, 170);
 
           const t2 = setTimeout(() => {
-            spawnCanopyShower(18, accentColors);
-            ensureLoopRunning();
+            pendingTimersRef.current = pendingTimersRef.current.filter((item) => item !== t2);
+            if (!isMountedRef.current) return;
+            pushBurstToUI(
+              toNativeParticles(buildCanopyShowerParticles(safeWidth, 18, accentColors, allocId)),
+              []
+            );
           }, 420);
 
           const t3 = setTimeout(() => {
-            spawnCanopyShower(14, accentColors);
-            ensureLoopRunning();
+            pendingTimersRef.current = pendingTimersRef.current.filter((item) => item !== t3);
+            if (!isMountedRef.current) return;
+            pushBurstToUI(
+              toNativeParticles(buildCanopyShowerParticles(safeWidth, 14, accentColors, allocId)),
+              []
+            );
           }, 860);
 
           pendingTimersRef.current.push(t1, t2, t3);
         },
 
         launchMedallionBurst: (originX, originY, accentColors) => {
-          spawnShockwaves(originX, originY, accentColors);
-          spawnRadialBurst(originX, originY, 28, accentColors);
-          ensureLoopRunning();
+          const waves = toNativeShockwaves(
+            buildShockwavePair(originX, originY, accentColors, allocId)
+          );
+          const burst = toNativeParticles(
+            buildRadialBurstParticles(originX, originY, 28, accentColors, allocId)
+          );
+          pushBurstToUI(burst, waves);
         },
 
         applyTouchWind: (x, y) => {
           const prev = lastTouchRef.current;
           lastTouchRef.current = { x, y };
-          if (!prev || particlesRef.current.length === 0) return;
+          if (!prev) return;
 
           const moveDx = Math.max(-18, Math.min(18, x - prev.x));
           const moveDy = Math.max(-18, Math.min(18, y - prev.y));
 
-          for (const p of particlesRef.current) {
-            const dx = p.x - x;
-            const dy = p.y - y;
-            const distSq = dx * dx + dy * dy;
-            if (distSq < 115 * 115) {
-              const influence = 1 - Math.sqrt(distSq) / 115;
-              p.vx += moveDx * 0.12 * influence;
-              p.vy += moveDy * 0.08 * influence;
-              p.rotSpeed += moveDx * 0.14 * influence;
+          runOnUI((tx: number, ty: number, dxImpulse: number, dyImpulse: number) => {
+            'worklet';
+            const list = particlesSV.value;
+            for (let i = 0; i < list.length; i++) {
+              const p = list[i];
+              const dx = p.x - tx;
+              const dy = p.y - ty;
+              const distSq = dx * dx + dy * dy;
+              if (distSq < 115 * 115) {
+                const influence = 1 - Math.sqrt(distSq) / 115;
+                p.vx += dxImpulse * 0.12 * influence;
+                p.vy += dyImpulse * 0.08 * influence;
+                p.rotSpeed += dxImpulse * 0.14 * influence;
+              }
             }
-          }
+          })(x, y, moveDx, moveDy);
         },
 
         resetTouchWind: () => {
@@ -384,135 +434,55 @@ export const CelebrationShower = forwardRef<CelebrationShowerHandle, Celebration
         },
       }),
       [
+        allocId,
         clearPendingTimers,
-        ensureLoopRunning,
-        spawnCanopyShower,
-        spawnRadialBurst,
-        spawnShockwaves,
-        spawnSideCannons,
+        particlesSV,
+        pushBurstToUI,
+        safeHeight,
+        safeWidth,
+        toNativeParticles,
+        toNativeShockwaves,
       ]
     );
 
     useEffect(() => {
+      isMountedRef.current = true;
       return () => {
+        isMountedRef.current = false;
         clearPendingTimers();
-        if (rafRef.current !== null) {
-          cancelAnimationFrame(rafRef.current);
-        }
+        frameCallback.setActive(false);
+        const prev = prevPicSV.value;
+        const retired = retiredPicSV.value;
+        pictureSV.value = emptyPicture;
+        prevPicSV.value = null;
+        retiredPicSV.value = null;
+        particlesSV.value = [];
+        shockwavesSV.value = [];
+        setTimeout(() => {
+          disposePictureSafely(prev);
+          disposePictureSafely(retired);
+          disposePictureSafely(emptyPicture);
+        }, 120);
       };
-    }, [clearPendingTimers]);
-
-    const particles = particlesRef.current;
-    const shockwaves = shockwavesRef.current;
-
-    if (particles.length === 0 && shockwaves.length === 0) {
-      return null;
-    }
+    }, [
+      clearPendingTimers,
+      emptyPicture,
+      frameCallback,
+      particlesSV,
+      pictureSV,
+      prevPicSV,
+      retiredPicSV,
+      shockwavesSV,
+    ]);
 
     return (
       <View style={StyleSheet.absoluteFill} pointerEvents="none">
-        <Svg width={width} height={height} style={StyleSheet.absoluteFill}>
-          {/* Dual Expanding Shockwave Rings */}
-          {shockwaves.map((w) => (
-            <Circle
-              key={`sw-${w.id}`}
-              cx={w.x}
-              cy={w.y}
-              r={w.radius}
-              fill="none"
-              stroke={w.color}
-              strokeWidth={w.strokeWidth}
-              opacity={w.opacity}
-            />
-          ))}
-
-          {/* Realistic Particles */}
-          {particles.map((p) => {
-            const tumbleScaleX = Math.max(0.22, Math.abs(Math.cos(p.tilt)));
-            const glintAlpha = Math.max(0, Math.sin(p.tilt)) * 0.52;
-            const transform = `translate(${p.x.toFixed(1)}, ${p.y.toFixed(1)}) rotate(${p.rotation.toFixed(1)}) scale(${tumbleScaleX.toFixed(2)}, 1)`;
-
-            if (p.kind === 'petal') {
-              const s = p.size;
-              return (
-                <G key={p.id} transform={transform} opacity={p.opacity}>
-                  <Path
-                    d={`M 0 ${-s} C ${s * 0.72} ${-s * 0.35}, ${s * 0.56} ${s * 0.65}, 0 ${s} C ${-s * 0.56} ${s * 0.65}, ${-s * 0.72} ${-s * 0.35}, 0 ${-s} Z`}
-                    fill={p.color}
-                  />
-                  <Path
-                    d={`M 0 ${-s * 0.78} C ${s * 0.34} ${-s * 0.2}, ${s * 0.26} ${s * 0.4}, 0 ${s * 0.72}`}
-                    stroke={p.secondaryColor}
-                    strokeWidth="0.9"
-                    strokeOpacity="0.72"
-                    fill="none"
-                  />
-                </G>
-              );
-            }
-
-            if (p.kind === 'ribbon') {
-              const s = p.size * 1.15;
-              return (
-                <G key={p.id} transform={transform} opacity={p.opacity}>
-                  <Path
-                    d={`M ${-s} ${-s * 0.3} Q ${-s * 0.3} ${s * 0.55} 0 0 T ${s} ${s * 0.25}`}
-                    fill="none"
-                    stroke={p.color}
-                    strokeWidth="2.6"
-                    strokeLinecap="round"
-                  />
-                  <Path
-                    d={`M ${-s} ${-s * 0.3} Q ${-s * 0.3} ${s * 0.55} 0 0 T ${s} ${s * 0.25}`}
-                    fill="none"
-                    stroke="#FFFFFF"
-                    strokeWidth="0.8"
-                    strokeLinecap="round"
-                    opacity={glintAlpha}
-                  />
-                </G>
-              );
-            }
-
-            if (p.kind === 'star') {
-              const s = p.size;
-              return (
-                <G
-                  key={p.id}
-                  transform={`translate(${p.x.toFixed(1)}, ${p.y.toFixed(1)}) rotate(${p.rotation.toFixed(1)})`}
-                  opacity={p.opacity}
-                >
-                  {/* Pass 1: Soft Bokeh Halo */}
-                  <Circle cx="0" cy="0" r={s * 1.1} fill={p.color} opacity="0.24" />
-                  {/* Pass 2: Crisp 4-Point Luminous Star */}
-                  <Path
-                    d={`M 0 ${-s} L ${s * 0.28} ${-s * 0.28} L ${s} 0 L ${s * 0.28} ${s * 0.28} L 0 ${s} L ${-s * 0.28} ${s * 0.28} L ${-s} 0 L ${-s * 0.28} ${-s * 0.28} Z`}
-                    fill="#FFFBEB"
-                  />
-                </G>
-              );
-            }
-
-            // 3D Tumbling Metallic Foil with Specular Glint
-            const w = p.size * 1.05;
-            const h = p.size * 0.62;
-            return (
-              <G key={p.id} transform={transform} opacity={p.opacity}>
-                <Rect x={-w / 2} y={-h / 2} width={w} height={h} rx={1.6} fill={p.color} />
-                <Rect
-                  x={-w / 2}
-                  y={-h / 2}
-                  width={w}
-                  height={h * 0.45}
-                  rx={1.2}
-                  fill="#FFFFFF"
-                  opacity={glintAlpha}
-                />
-              </G>
-            );
-          })}
-        </Svg>
+        <Canvas style={StyleSheet.absoluteFill} pointerEvents="none">
+          <Picture picture={pictureSV} />
+        </Canvas>
       </View>
     );
   }
 );
+
+CelebrationShower.displayName = 'CelebrationShower';

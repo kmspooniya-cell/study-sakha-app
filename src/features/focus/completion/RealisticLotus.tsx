@@ -1,5 +1,5 @@
-import React, { memo, useEffect, useRef } from 'react';
-import { Animated, Easing, StyleSheet, View } from 'react-native';
+import React, { memo, useEffect, useState } from 'react';
+import { Animated, Easing, StyleSheet } from 'react-native';
 import Svg, {
   Circle,
   Defs,
@@ -18,9 +18,9 @@ interface RealisticLotusProps {
 
 export const RealisticLotus: React.FC<RealisticLotusProps> = memo(
   ({ size = 104, replayTrigger }) => {
-    const bloomScale = useRef(new Animated.Value(0.84)).current;
-    const bloomOpacity = useRef(new Animated.Value(0)).current;
-    const breatheAnim = useRef(new Animated.Value(0)).current;
+    const [bloomScale] = useState(() => new Animated.Value(0.84));
+    const [bloomOpacity] = useState(() => new Animated.Value(0));
+    const [breatheAnim] = useState(() => new Animated.Value(0));
 
     useEffect(() => {
       const breatheLoop = Animated.loop(
@@ -95,7 +95,10 @@ export const RealisticLotus: React.FC<RealisticLotusProps> = memo(
         <Animated.View
           style={[
             styles.shadowWrap,
-            { transform: [{ scaleX: shadowScale }] },
+            {
+              bottom: Math.round(size * 0.058),
+              transform: [{ scaleX: shadowScale }],
+            },
           ]}
         >
           <Svg width={size} height={size * 0.25} viewBox="0 0 120 30">
@@ -112,6 +115,8 @@ export const RealisticLotus: React.FC<RealisticLotusProps> = memo(
 
         {/* Breathing 6-Layer Lotus SVG */}
         <Animated.View
+          collapsable={false}
+          renderToHardwareTextureAndroid
           style={{
             transform: [
               { translateY: lotusTranslateY },
@@ -393,8 +398,9 @@ const styles = StyleSheet.create({
   },
   shadowWrap: {
     position: 'absolute',
-    bottom: 6,
     alignItems: 'center',
     justifyContent: 'center',
   },
 });
+
+RealisticLotus.displayName = 'RealisticLotus';

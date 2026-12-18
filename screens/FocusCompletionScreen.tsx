@@ -107,6 +107,7 @@ function FocusCompletionContent() {
 
   const [markedCompleted, setMarkedCompleted] = useState(false);
   const [shareModalVisible, setShareModalVisible] = useState(false);
+  const [hasOpenedShareModal, setHasOpenedShareModal] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [toastOpacityAnim] = useState(() => new Animated.Value(0));
@@ -399,7 +400,12 @@ function FocusCompletionContent() {
   }, [navigation]);
 
   const handlePressShare = useCallback(() => {
+    setHasOpenedShareModal(true);
     setShareModalVisible(true);
+  }, []);
+
+  const handleCloseShare = useCallback(() => {
+    setShareModalVisible(false);
   }, []);
 
   const handlePressHome = useCallback(() => {
@@ -430,26 +436,28 @@ function FocusCompletionContent() {
         onPressHome={handlePressHome}
       />
 
-      <StudyProofShareModal
-        visible={shareModalVisible}
-        onClose={() => setShareModalVisible(false)}
-        onShowToast={showToast}
-        onPostToGroup={handlePostToGroup}
-        darkMode={darkMode}
-        sessionType={sessionType}
-        percent={sharePercent}
-        focusedTimeText={formatDuration(focusedSeconds)}
-        dailyPlain={dailyPlain}
-        streak={streak}
-        weekStreak={weekStreak}
-        selectedSubject={selectedSubject}
-        mood={mood}
-        sessionMode={session.mode}
-        sessionDisplayId={sessionDisplayId}
-        sessionDateLabel={sessionDateLabel}
-        sessionTimeLabel={sessionTimeLabel}
-        sessionEndedAt={sessionEndedAt}
-      />
+      {hasOpenedShareModal ? (
+        <StudyProofShareModal
+          visible={shareModalVisible}
+          onClose={handleCloseShare}
+          onShowToast={showToast}
+          onPostToGroup={handlePostToGroup}
+          darkMode={darkMode}
+          sessionType={sessionType}
+          percent={sharePercent}
+          focusedTimeText={formatDuration(focusedSeconds)}
+          dailyPlain={dailyPlain}
+          streak={streak}
+          weekStreak={weekStreak}
+          selectedSubject={selectedSubject}
+          mood={mood}
+          sessionMode={session.mode}
+          sessionDisplayId={sessionDisplayId}
+          sessionDateLabel={sessionDateLabel}
+          sessionTimeLabel={sessionTimeLabel}
+          sessionEndedAt={sessionEndedAt}
+        />
+      ) : null}
 
       {toastMessage ? (
         <Animated.View

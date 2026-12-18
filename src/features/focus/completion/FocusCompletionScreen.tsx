@@ -1,4 +1,5 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+/* eslint-disable react-hooks/immutability -- Reanimated shared values coordinate UI-thread animations without re-renders. */
+import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Animated,
   Easing,
@@ -12,7 +13,14 @@ import {
   View,
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import Reanimated, {
+  Easing as ReanimatedEasing,
+  type SharedValue,
+  useAnimatedStyle,
+  useSharedValue,
+  withTiming,
+} from 'react-native-reanimated';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Path, Rect } from 'react-native-svg';
 import { CelebrationShower, CelebrationShowerHandle } from './CelebrationShower';
 import {
@@ -28,32 +36,656 @@ import { DynamicFlowBackground } from './DynamicFlowBackground';
 import { FocusMedallion } from './FocusMedallion';
 import { CompletionLanguage, FocusCompletionScreenProps } from './types';
 
-export const FocusCompletionScreen: React.FC<FocusCompletionScreenProps> = (props) => {
-  const merged = { ...props.route?.params, ...props };
+export interface CompletionLayoutMetrics {
+  medallionSize: number;
+  outerRingOverhang: number;
+  horizontalPadding: number;
+  contentMaxWidth: number;
+  scrollPaddingTop: number;
+  scrollPaddingBottom: number;
+  heroToGreetingGap: number;
+  sectionGap: number;
+  isTablet: boolean;
+  isCompactHeight: boolean;
+}
 
-  const initialCompletion = clampPercentage(merged.initialCompletion ?? 100);
-  const initialPlannedMinutes = merged.plannedMinutes ?? 45;
-  const baseStreakDays = merged.currentStreakDays ?? 12;
-  const weeklyHistory = merged.weeklyStreakHistory ?? [
-    true,
-    true,
-    true,
-    true,
-    true,
-    true,
-    false,
-  ];
-  const showTestControls = merged.showTestControls ?? false;
+export function computeCompletionLayoutMetrics({
+  screenWidth,
+  screenHeight,
+  insetTop,
+  insetBottom,
+  showTestControls,
+}: {
+  screenWidth: number;
+  screenHeight: number;
+  insetTop: number;
+  insetBottom: number;
+  showTestControls: boolean;
+}): CompletionLayoutMetrics {
+  const testBarReserve = showTestControls ? 82 : 0;
+  const usableHeight = Math.max(480, screenHeight - insetTop - insetBottom - testBarReserve);
+  const isTablet = screenWidth >= 600;
+  const isCompactHeight = usableHeight < 640;
+
+  const horizontalPadding = isTablet
+    ? Math.min(48, Math.round(screenWidth * 0.06))
+    : screenWidth < 360
+      ? 14
+      : 18;
+  const contentMaxWidth = isTablet
+    ? Math.min(540, screenWidth - horizontalPadding * 2)
+    : screenWidth - horizontalPadding * 2;
+
+  const scrollPaddingTop = isCompactHeight ? 8 : isTablet ? 22 : 12;
+  const scrollPaddingBottom = isCompactHeight ? 10 : isTablet ? 22 : 14;
+  const heroToGreetingGap = isCompactHeight ? 10 : isTablet ? 20 : 14;
+  const sectionGap = isCompactHeight ? 12 : isTablet ? 20 : 16;
+
+  // Vertical reserve for greeting, metric cards, two action rows, gaps, and outer padding
+  const estimatedChromeHeight = isCompactHeight ? 352 : isTablet ? 416 : 386;
+  const availableHeroFootprint = usableHeight - estimatedChromeHeight;
+
+  // Outer orbital ring & percentage badge extend ~14/208 beyond medallionSize on top & bottom
+  const maxByHeight = Math.floor(availableHeroFootprint / 1.135);
+  const maxOuterWidth = Math.min(screenWidth - 24, isTablet ? 520 : screenWidth - 24);
+  const maxByWidth = Math.floor(maxOuterWidth * (208 / 236));
+  const maxCap = isTablet ? 400 : 340;
+  const medallionSize = Math.max(196, Math.min(maxCap, maxByHeight, maxByWidth));
+  const outerRingOverhang = Math.ceil((medallionSize * 28) / 208 / 2);
+
+  return {
+    medallionSize,
+    outerRingOverhang,
+    horizontalPadding,
+    contentMaxWidth,
+    scrollPaddingTop,
+    scrollPaddingBottom,
+    heroToGreetingGap,
+    sectionGap,
+    isTablet,
+    isCompactHeight,
+  };
+}
+
+interface ScreenPalette {
+  bg: string;
+  title: string;
+  subtitle: string;
+  cardBg: string;
+  cardBorder: string;
+  mutedLabel: string;
+  barTrack: string;
+  secBtnBg: string;
+  secBtnBorder: string;
+  secBtnText: string;
+  controlBarBg: string;
+}
+
+const DEFAULT_WEEKLY_HISTORY: [boolean, boolean, boolean, boolean, boolean, boolean, boolean] = [
+  true,
+  true,
+  true,
+  true,
+  true,
+  true,
+  false,
+];
+
+const CardBackdropGradient = memo<{ isDark: boolean; variant: 'focused' | 'streak' }>(
+  ({ isDark, variant }) => (
+    <LinearGradient
+      colors={
+        variant === 'focused'
+          ? isDark
+            ? ['rgba(52,211,153,0.10)', 'rgba(18,26,46,0)']
+            : ['rgba(204,244,238,0.42)', 'rgba(255,255,255,0)']
+          : isDark
+            ? ['rgba(251,146,60,0.10)', 'rgba(18,26,46,0)']
+            : ['rgba(254,243,199,0.52)', 'rgba(255,255,255,0)']
+      }
+      start={variant === 'focused' ? { x: 0, y: 0 } : { x: 1, y: 0 }}
+      end={variant === 'focused' ? { x: 1, y: 1 } : { x: 0, y: 1 }}
+      style={StyleSheet.absoluteFill}
+    />
+  )
+);
+
+CardBackdropGradient.displayName = 'CardBackdropGradient';
+
+interface GreetingSectionProps {
+  greetingAnim: Animated.Value;
+  title: string;
+  subtitle: string;
+  palette: ScreenPalette;
+}
+
+const GreetingSection: React.FC<GreetingSectionProps> = memo(
+  ({ greetingAnim, title, subtitle, palette }) => (
+    <Animated.View
+      style={[
+        styles.greetingWrap,
+        {
+          opacity: greetingAnim,
+          transform: [
+            {
+              translateY: greetingAnim.interpolate({
+                inputRange: [0, 1],
+                outputRange: [14, 0],
+              }),
+            },
+          ],
+        },
+      ]}
+    >
+      <Text style={[styles.greetingTitle, { color: palette.title }]}>{title}</Text>
+      <Text style={[styles.greetingSubtitle, { color: palette.subtitle }]}>{subtitle}</Text>
+    </Animated.View>
+  )
+);
+
+GreetingSection.displayName = 'GreetingSection';
+
+interface FocusedTimeCardProps {
+  isDark: boolean;
+  palette: ScreenPalette;
+  focusedTimeLabel: string;
+  derivedFocusedSeconds: number;
+  plannedMinutes: number;
+  paceLabel: string;
+  pillTextColor: string;
+  roundedCompletion: number;
+  barColor: string;
+  progressSV: SharedValue<number>;
+  onCyclePlannedMinutes: () => void;
+}
+
+const FocusedTimeCard: React.FC<FocusedTimeCardProps> = memo(
+  ({
+    isDark,
+    palette,
+    focusedTimeLabel,
+    derivedFocusedSeconds,
+    plannedMinutes,
+    paceLabel,
+    pillTextColor,
+    roundedCompletion,
+    barColor,
+    progressSV,
+    onCyclePlannedMinutes,
+  }) => {
+    const barWidthSV = useSharedValue(120);
+
+    const handleBarTrackLayout = useCallback(
+      (event: LayoutChangeEvent) => {
+        const w = event.nativeEvent.layout.width;
+        if (w > 0) {
+          barWidthSV.value = w;
+        }
+      },
+      [barWidthSV]
+    );
+
+    const microBarAnimatedStyle = useAnimatedStyle(() => {
+      'worklet';
+      const scale = Math.max(0.01, Math.min(1, progressSV.value / 100));
+      const trackW = barWidthSV.value;
+      return {
+        transform: [{ translateX: -trackW * (1 - scale) * 0.5 }, { scaleX: scale }],
+      };
+    });
+
+    return (
+      <Pressable
+        onPress={onCyclePlannedMinutes}
+        style={({ pressed }) => [
+          styles.metricCard,
+          {
+            backgroundColor: palette.cardBg,
+            borderColor: palette.cardBorder,
+            transform: [{ scale: pressed ? 0.985 : 1 }],
+          },
+        ]}
+      >
+        <CardBackdropGradient isDark={isDark} variant="focused" />
+
+        <Text style={[styles.cardHeaderLabel, { color: palette.mutedLabel }]}>
+          {focusedTimeLabel}
+        </Text>
+
+        {/* Exact Single-Line Focused Time / Planned Time preserving original font sizes */}
+        <View style={styles.focusedInlineRow}>
+          <Text
+            style={[styles.focusedValueText, { color: palette.title }]}
+            numberOfLines={1}
+            adjustsFontSizeToFit
+          >
+            {formatFocusedDuration(derivedFocusedSeconds)}
+          </Text>
+          <Text style={[styles.plannedInlineText, { color: palette.mutedLabel }]} numberOfLines={1}>
+            {' '}
+            / {plannedMinutes}m ↻
+          </Text>
+        </View>
+
+        <View style={styles.cardMetaRow}>
+          <Text style={[styles.paceLabelText, { color: pillTextColor }]} numberOfLines={1}>
+            {paceLabel}
+          </Text>
+          <Text style={[styles.cardPctText, { color: palette.mutedLabel }]}>
+            {roundedCompletion}%
+          </Text>
+        </View>
+
+        <View
+          style={[styles.microBarTrack, { backgroundColor: palette.barTrack }]}
+          onLayout={handleBarTrackLayout}
+        >
+          <Reanimated.View
+            style={[
+              styles.microBarFill,
+              { backgroundColor: barColor },
+              microBarAnimatedStyle,
+            ]}
+          />
+        </View>
+      </Pressable>
+    );
+  }
+);
+
+FocusedTimeCard.displayName = 'FocusedTimeCard';
+
+interface StreakCardProps {
+  isDark: boolean;
+  palette: ScreenPalette;
+  streakLabel: string;
+  plusOneTodayLabel: string;
+  daysLabel: string;
+  isFullComplete: boolean;
+  displayedStreakDays: number;
+  weeklyHistory: [boolean, boolean, boolean, boolean, boolean, boolean, boolean];
+  flamePulse: Animated.Value;
+  streakDotAnims: Animated.Value[];
+}
+
+const StreakCard: React.FC<StreakCardProps> = memo(
+  ({
+    isDark,
+    palette,
+    streakLabel,
+    plusOneTodayLabel,
+    daysLabel,
+    isFullComplete,
+    displayedStreakDays,
+    weeklyHistory,
+    flamePulse,
+    streakDotAnims,
+  }) => (
+    <View
+      style={[
+        styles.metricCard,
+        {
+          backgroundColor: palette.cardBg,
+          borderColor: palette.cardBorder,
+        },
+      ]}
+    >
+      <CardBackdropGradient isDark={isDark} variant="streak" />
+
+      <View style={styles.streakTopRow}>
+        <Text style={[styles.cardHeaderLabel, { color: palette.mutedLabel }]}>{streakLabel}</Text>
+        {isFullComplete && (
+          <View
+            style={[
+              styles.plusTodayPill,
+              {
+                backgroundColor: isDark ? 'rgba(16,185,129,0.22)' : '#DCFCE7',
+              },
+            ]}
+          >
+            <Text
+              style={[
+                styles.plusTodayText,
+                { color: isDark ? '#6EE7B7' : '#047857' },
+              ]}
+            >
+              {plusOneTodayLabel}
+            </Text>
+          </View>
+        )}
+      </View>
+
+      <View style={styles.streakValueRow}>
+        <Animated.View style={{ transform: [{ scale: flamePulse }] }}>
+          <Svg width={20} height={20} viewBox="0 0 24 24" fill="none">
+            <Path
+              d="M12.3 2.4C12.3 2.4 7 7.6 7 13.2a5.2 5.2 0 0 0 10.4 0c0-2.6-1.3-4.8-2.6-6.5-.2 1.8-1.1 2.8-2.3 2.8-1.1 0-1.4-1.5-.2-7.1Z"
+              fill="#F97316"
+            />
+            <Path
+              d="M12.2 10.2c-.8 1.5-2.2 2.7-2.2 4.5a2.3 2.3 0 0 0 4.6 0c0-1.4-.9-2.8-2.4-4.5Z"
+              fill="#FDE047"
+            />
+          </Svg>
+        </Animated.View>
+        <Text style={[styles.streakValueText, { color: palette.title }]}>
+          {displayedStreakDays} {daysLabel}
+        </Text>
+      </View>
+
+      {/* 7-Day Micro Dot Tracker */}
+      <View style={styles.weekDotsRow}>
+        {DAY_LABELS.map((day, index) => {
+          const isToday = index === 6;
+          const activePast = !isToday && weeklyHistory[index];
+          const todayCompleted = isToday && isFullComplete;
+
+          const dotColor = todayCompleted
+            ? '#10B981'
+            : activePast
+              ? '#F59E0B'
+              : isToday
+                ? '#FBBF24'
+                : isDark
+                  ? 'rgba(255,255,255,0.16)'
+                  : '#CBD5E1';
+
+          return (
+            <Animated.View
+              key={`${day}-${index}`}
+              style={[
+                styles.dayDotCol,
+                {
+                  opacity: streakDotAnims[index],
+                  transform: [{ scale: streakDotAnims[index] }],
+                },
+              ]}
+            >
+              <View
+                style={[
+                  styles.dayDot,
+                  { backgroundColor: dotColor },
+                  todayCompleted && styles.todayDotGlow,
+                ]}
+              />
+              <Text style={[styles.dayDotLabel, { color: palette.mutedLabel }]}>{day}</Text>
+            </Animated.View>
+          );
+        })}
+      </View>
+    </View>
+  )
+);
+
+StreakCard.displayName = 'StreakCard';
+
+interface ActionsSectionProps {
+  actionsAnim: Animated.Value;
+  primarySheen: Animated.Value;
+  isFullComplete: boolean;
+  palette: ScreenPalette;
+  labels: (typeof UI_LABELS)['english'];
+  onStartAnother: () => void;
+  onResume: () => void;
+  onMarkAsCompleted: () => void;
+  onStatistics: () => void;
+  onShare: () => void;
+  onHome: () => void;
+}
+
+const ActionsSection: React.FC<ActionsSectionProps> = memo(
+  ({
+    actionsAnim,
+    primarySheen,
+    isFullComplete,
+    palette,
+    labels,
+    onStartAnother,
+    onResume,
+    onMarkAsCompleted,
+    onStatistics,
+    onShare,
+    onHome,
+  }) => {
+    const primarySheenTranslate = primarySheen.interpolate({
+      inputRange: [-1, 1],
+      outputRange: [-180, 360],
+    });
+
+    return (
+      <Animated.View
+        style={[
+          styles.actionsWrap,
+          {
+            opacity: actionsAnim,
+            transform: [
+              {
+                translateY: actionsAnim.interpolate({
+                  inputRange: [0, 1],
+                  outputRange: [18, 0],
+                }),
+              },
+            ],
+          },
+        ]}
+      >
+        {/* Row 1: Conditional Primary Action(s) */}
+        {isFullComplete ? (
+          <Pressable
+            onPress={onStartAnother}
+            style={({ pressed }) => [
+              styles.primaryBtnShadow,
+              { transform: [{ scale: pressed ? 0.985 : 1 }] },
+            ]}
+          >
+            <LinearGradient
+              colors={['#6366F1', '#5B4CE6', '#4F46E5']}
+              start={{ x: 0, y: 0 }}
+              end={{ x: 1, y: 1 }}
+              style={styles.primaryFullBtn}
+            >
+              <Animated.View
+                pointerEvents="none"
+                style={[
+                  styles.btnSheenStrip,
+                  {
+                    transform: [{ translateX: primarySheenTranslate }, { rotate: '20deg' }],
+                  },
+                ]}
+              />
+              <Svg width={17} height={17} viewBox="0 0 24 24" fill="none">
+                <Path
+                  d="M12 22c5.523 0 10-4.477 10-10S17.523 2 12 2 2 6.477 2 12s4.477 10 10 10Z"
+                  stroke="#FFFFFF"
+                  strokeWidth="2"
+                />
+                <Path d="M10 8.5l6 3.5-6 3.5v-7Z" fill="#FFFFFF" />
+              </Svg>
+              <Text style={styles.primaryBtnText} numberOfLines={1}>
+                {labels.startAnother}
+              </Text>
+            </LinearGradient>
+          </Pressable>
+        ) : (
+          <View style={styles.conditionalTwoBtnRow}>
+            {/* Resume Button */}
+            <Pressable
+              onPress={onResume}
+              style={({ pressed }) => [
+                styles.halfBtnFlex,
+                styles.primaryBtnShadow,
+                { transform: [{ scale: pressed ? 0.98 : 1 }] },
+              ]}
+            >
+              <LinearGradient
+                colors={['#6366F1', '#5B4CE6', '#4F46E5']}
+                start={{ x: 0, y: 0 }}
+                end={{ x: 1, y: 1 }}
+                style={styles.primaryHalfBtn}
+              >
+                <Svg width={14} height={14} viewBox="0 0 24 24" fill="none">
+                  <Path d="M7 5.5l12 6.5-12 6.5v-13Z" fill="#FFFFFF" />
+                </Svg>
+                <Text style={styles.primaryHalfBtnText} numberOfLines={1} adjustsFontSizeToFit>
+                  {labels.resume}
+                </Text>
+              </LinearGradient>
+            </Pressable>
+
+            {/* Mark as Completed Button */}
+            <Pressable
+              onPress={onMarkAsCompleted}
+              style={({ pressed }) => [
+                styles.halfBtnFlex,
+                styles.completeBtnShadow,
+                { transform: [{ scale: pressed ? 0.98 : 1 }] },
+              ]}
+            >
+              <LinearGradient
+                colors={['#10B981', '#059669']}
+                start={{ x: 0, y: 0 }}
+                end={{ x: 1, y: 1 }}
+                style={styles.primaryHalfBtn}
+              >
+                <Svg width={15} height={15} viewBox="0 0 24 24" fill="none">
+                  <Path
+                    d="M12 22c5.523 0 10-4.477 10-10S17.523 2 12 2 2 6.477 2 12s4.477 10 10 10Z"
+                    stroke="#FFFFFF"
+                    strokeWidth="2"
+                  />
+                  <Path
+                    d="M8.5 12.2l2.3 2.3 4.8-5"
+                    stroke="#FFFFFF"
+                    strokeWidth="2.1"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                </Svg>
+                <Text style={styles.primaryHalfBtnText} numberOfLines={1} adjustsFontSizeToFit>
+                  {labels.markCompleted}
+                </Text>
+              </LinearGradient>
+            </Pressable>
+          </View>
+        )}
+
+        {/* Row 2: Exact Sequence — Statistics | Share | Home */}
+        <View style={styles.secondaryThreeRow}>
+          {/* 1. Statistics */}
+          <Pressable
+            onPress={onStatistics}
+            style={({ pressed }) => [
+              styles.secondaryBtn,
+              {
+                backgroundColor: palette.secBtnBg,
+                borderColor: palette.secBtnBorder,
+                transform: [{ scale: pressed ? 0.97 : 1 }],
+              },
+            ]}
+          >
+            <Svg width={15} height={15} viewBox="0 0 24 24" fill="none">
+              <Rect x="4" y="13" width="3.5" height="7" rx="1" stroke="#6366F1" strokeWidth="1.9" />
+              <Rect x="10.25" y="9" width="3.5" height="11" rx="1" stroke="#6366F1" strokeWidth="1.9" />
+              <Rect x="16.5" y="5" width="3.5" height="15" rx="1" stroke="#6366F1" strokeWidth="1.9" />
+            </Svg>
+            <Text style={[styles.secondaryBtnText, { color: palette.secBtnText }]} numberOfLines={1}>
+              {labels.statistics}
+            </Text>
+          </Pressable>
+
+          {/* 2. Share */}
+          <Pressable
+            onPress={onShare}
+            style={({ pressed }) => [
+              styles.secondaryBtn,
+              {
+                backgroundColor: palette.secBtnBg,
+                borderColor: palette.secBtnBorder,
+                transform: [{ scale: pressed ? 0.97 : 1 }],
+              },
+            ]}
+          >
+            <Svg width={15} height={15} viewBox="0 0 24 24" fill="none">
+              <Path
+                d="M18 8a3 3 0 1 0 0-6 3 3 0 0 0 0 6ZM6 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6ZM18 22a3 3 0 1 0 0-6 3 3 0 0 0 0 6ZM8.59 13.51l6.83 3.98M15.41 6.51l-6.82 3.98"
+                stroke="#7C3AED"
+                strokeWidth="1.9"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            </Svg>
+            <Text style={[styles.secondaryBtnText, { color: palette.secBtnText }]} numberOfLines={1}>
+              {labels.share}
+            </Text>
+          </Pressable>
+
+          {/* 3. Home */}
+          <Pressable
+            onPress={onHome}
+            style={({ pressed }) => [
+              styles.secondaryBtn,
+              {
+                backgroundColor: palette.secBtnBg,
+                borderColor: palette.secBtnBorder,
+                transform: [{ scale: pressed ? 0.97 : 1 }],
+              },
+            ]}
+          >
+            <Svg width={15} height={15} viewBox="0 0 24 24" fill="none">
+              <Path
+                d="M3 10.5L12 3l9 7.5V20a1 1 0 0 1-1 1h-5.5v-6.5h-5V21H4a1 1 0 0 1-1-1v-9.5Z"
+                stroke="#059669"
+                strokeWidth="1.9"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            </Svg>
+            <Text style={[styles.secondaryBtnText, { color: palette.secBtnText }]} numberOfLines={1}>
+              {labels.home}
+            </Text>
+          </Pressable>
+        </View>
+      </Animated.View>
+    );
+  }
+);
+
+ActionsSection.displayName = 'ActionsSection';
+
+export const FocusCompletionScreen: React.FC<FocusCompletionScreenProps> = (props) => {
+  const routeParams = props.route?.params;
+  const initialCompletion = clampPercentage(
+    props.initialCompletion ?? routeParams?.initialCompletion ?? 100
+  );
+  const initialPlannedMinutes = props.plannedMinutes ?? routeParams?.plannedMinutes ?? 45;
+  const propFocusedSeconds = props.focusedSeconds ?? routeParams?.focusedSeconds;
+  const baseStreakDays = props.currentStreakDays ?? routeParams?.currentStreakDays ?? 12;
+  const weeklyHistory =
+    props.weeklyStreakHistory ?? routeParams?.weeklyStreakHistory ?? DEFAULT_WEEKLY_HISTORY;
+  const propInitialLanguage = props.initialLanguage ?? routeParams?.initialLanguage ?? 'hinglish';
+  const propIsDark = props.isDark ?? routeParams?.isDark;
+  const showTestControls = props.showTestControls ?? routeParams?.showTestControls ?? false;
 
   const { width: screenWidth, height: screenHeight } = useWindowDimensions();
-
-  const [isDark, setIsDark] = useState<boolean>(merged.isDark ?? false);
-  const [language, setLanguage] = useState<CompletionLanguage>(
-    merged.initialLanguage ?? 'hinglish'
+  const insets = useSafeAreaInsets();
+  const layoutMetrics = useMemo(
+    () =>
+      computeCompletionLayoutMetrics({
+        screenWidth,
+        screenHeight,
+        insetTop: insets.top,
+        insetBottom: insets.bottom,
+        showTestControls,
+      }),
+    [insets.bottom, insets.top, screenHeight, screenWidth, showTestControls]
   );
+
+  const [localIsDark, setLocalIsDark] = useState<boolean>(propIsDark ?? false);
+  const isDark = typeof propIsDark === 'boolean' ? propIsDark : localIsDark;
+  const [language, setLanguage] = useState<CompletionLanguage>(propInitialLanguage);
   const [soundEnabled, setSoundEnabled] = useState<boolean>(true);
   const [targetCompletion, setTargetCompletion] = useState<number>(initialCompletion);
-  const [displayCompletion, setDisplayCompletion] = useState<number>(1);
+  const [roundedCompletion, setRoundedCompletion] = useState<number>(1);
   const [plannedMinutes, setPlannedMinutes] = useState<number>(initialPlannedMinutes);
   const [replayTrigger, setReplayTrigger] = useState<number>(0);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
@@ -64,22 +696,54 @@ export const FocusCompletionScreen: React.FC<FocusCompletionScreenProps> = (prop
     y: 175,
   });
   const growthRafRef = useRef<number | null>(null);
+  const entranceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const toastAnim = useRef(new Animated.Value(0)).current;
+  const isMountedRef = useRef<boolean>(true);
+  const roundedCompletionRef = useRef<number>(1);
+  const soundEnabledRef = useRef<boolean>(soundEnabled);
 
-  // Staggered entrance animation values
-  const greetingAnim = useRef(new Animated.Value(0)).current;
-  const cardsAnim = useRef(new Animated.Value(0)).current;
-  const actionsAnim = useRef(new Animated.Value(0)).current;
-  const primarySheen = useRef(new Animated.Value(-1)).current;
-  const streakDotAnims = useRef(DAY_LABELS.map(() => new Animated.Value(0))).current;
-  const flamePulse = useRef(new Animated.Value(1)).current;
+  const callbacksRef = useRef({
+    onStartAnotherSession: props.onStartAnotherSession,
+    onResumeSession: props.onResumeSession,
+    onMarkCompleted: props.onMarkCompleted,
+    onPressStatistics: props.onPressStatistics,
+    onPressShare: props.onPressShare,
+    onPressHome: props.onPressHome,
+    onPlayChime: props.onPlayChime,
+  });
 
   useEffect(() => {
-    if (typeof merged.isDark === 'boolean') {
-      setIsDark(merged.isDark);
-    }
-  }, [merged.isDark]);
+    soundEnabledRef.current = soundEnabled;
+    callbacksRef.current = {
+      onStartAnotherSession: props.onStartAnotherSession,
+      onResumeSession: props.onResumeSession,
+      onMarkCompleted: props.onMarkCompleted,
+      onPressStatistics: props.onPressStatistics,
+      onPressShare: props.onPressShare,
+      onPressHome: props.onPressHome,
+      onPlayChime: props.onPlayChime,
+    };
+  }, [
+    props.onMarkCompleted,
+    props.onPlayChime,
+    props.onPressHome,
+    props.onPressShare,
+    props.onPressStatistics,
+    props.onResumeSession,
+    props.onStartAnotherSession,
+    soundEnabled,
+  ]);
+
+  // UI-thread completion value for silky 60/120fps ring & progress bar sweeps
+  const progressSV = useSharedValue(1);
+
+  const [toastAnim] = useState(() => new Animated.Value(0));
+  const [greetingAnim] = useState(() => new Animated.Value(0));
+  const [cardsAnim] = useState(() => new Animated.Value(0));
+  const [actionsAnim] = useState(() => new Animated.Value(0));
+  const [primarySheen] = useState(() => new Animated.Value(-1));
+  const [streakDotAnims] = useState(() => DAY_LABELS.map(() => new Animated.Value(0)));
+  const [flamePulse] = useState(() => new Animated.Value(1));
 
   // Subtle flame pulse & primary button sheen loop
   useEffect(() => {
@@ -89,12 +753,14 @@ export const FocusCompletionScreen: React.FC<FocusCompletionScreenProps> = (prop
           toValue: 1.12,
           duration: 900,
           easing: Easing.inOut(Easing.sin),
+          isInteraction: false,
           useNativeDriver: true,
         }),
         Animated.timing(flamePulse, {
           toValue: 1,
           duration: 900,
           easing: Easing.inOut(Easing.sin),
+          isInteraction: false,
           useNativeDriver: true,
         }),
       ])
@@ -107,11 +773,13 @@ export const FocusCompletionScreen: React.FC<FocusCompletionScreenProps> = (prop
           toValue: 1,
           duration: 1100,
           easing: Easing.inOut(Easing.cubic),
+          isInteraction: false,
           useNativeDriver: true,
         }),
         Animated.timing(primarySheen, {
           toValue: -1,
           duration: 0,
+          isInteraction: false,
           useNativeDriver: true,
         }),
         Animated.delay(3200),
@@ -139,24 +807,25 @@ export const FocusCompletionScreen: React.FC<FocusCompletionScreenProps> = (prop
       }).start();
 
       toastTimerRef.current = setTimeout(() => {
+        if (!isMountedRef.current) return;
         Animated.timing(toastAnim, {
           toValue: 0,
           duration: 220,
           useNativeDriver: true,
-        }).start(() => setToastMessage(null));
+        }).start(() => {
+          if (isMountedRef.current) {
+            setToastMessage(null);
+          }
+        });
       }, 2200);
     },
     [toastAnim]
   );
 
-  // Smooth real-growth animation (from startPct -> endPct) crossing 4 color tiers live
+  // Smooth real-growth animation: ring & bar run on UI thread via progressSV;
+  // JS only updates integer readout when Math.round changes.
   const animateCompletionGrowth = useCallback(
-    (
-      fromPct: number,
-      toPct: number,
-      durationMs: number,
-      onComplete?: () => void
-    ) => {
+    (fromPct: number, toPct: number, durationMs: number, onComplete?: () => void) => {
       if (growthRafRef.current !== null) {
         cancelAnimationFrame(growthRafRef.current);
         growthRafRef.current = null;
@@ -164,32 +833,55 @@ export const FocusCompletionScreen: React.FC<FocusCompletionScreenProps> = (prop
 
       const startVal = clampPercentage(fromPct);
       const endVal = clampPercentage(toPct);
-      const startTime = Date.now();
 
+      progressSV.value = startVal;
+      progressSV.value = withTiming(endVal, {
+        duration: durationMs,
+        easing: ReanimatedEasing.out(ReanimatedEasing.cubic),
+      });
+
+      if (roundedCompletionRef.current !== startVal) {
+        roundedCompletionRef.current = startVal;
+        setRoundedCompletion(startVal);
+      }
+
+      const startTime = Date.now();
       const step = () => {
+        if (!isMountedRef.current) return;
         const elapsed = Date.now() - startTime;
         const t = Math.min(1, elapsed / durationMs);
-        // Cubic ease-out for organic ring growth
         const eased = 1 - Math.pow(1 - t, 3);
-        const current = startVal + (endVal - startVal) * eased;
-        setDisplayCompletion(current);
+        const currentRounded = Math.round(startVal + (endVal - startVal) * eased);
+
+        if (currentRounded !== roundedCompletionRef.current) {
+          roundedCompletionRef.current = currentRounded;
+          setRoundedCompletion(currentRounded);
+        }
 
         if (t < 1) {
           growthRafRef.current = requestAnimationFrame(step);
         } else {
           growthRafRef.current = null;
-          setDisplayCompletion(endVal);
+          if (roundedCompletionRef.current !== endVal) {
+            roundedCompletionRef.current = endVal;
+            setRoundedCompletion(endVal);
+          }
           onComplete?.();
         }
       };
 
       growthRafRef.current = requestAnimationFrame(step);
     },
-    []
+    [progressSV]
   );
 
   const runChoreographedEntrance = useCallback(
     (targetPct: number, launchShower: boolean) => {
+      if (entranceTimerRef.current) {
+        clearTimeout(entranceTimerRef.current);
+        entranceTimerRef.current = null;
+      }
+
       greetingAnim.setValue(0);
       cardsAnim.setValue(0);
       actionsAnim.setValue(0);
@@ -232,31 +924,37 @@ export const FocusCompletionScreen: React.FC<FocusCompletionScreenProps> = (prop
 
       if (launchShower) {
         const tier = getTierForCompletion(targetPct);
-        setTimeout(() => {
+        entranceTimerRef.current = setTimeout(() => {
+          entranceTimerRef.current = null;
+          if (!isMountedRef.current) return;
           const { x, y } = medallionCenterRef.current;
           showerRef.current?.launchFullCelebration(x, y, tier.ringStops);
-          if (soundEnabled) {
-            merged.onPlayChime?.();
+          if (soundEnabledRef.current) {
+            callbacksRef.current.onPlayChime?.();
           }
         }, 260);
       }
     },
-    [
-      actionsAnim,
-      animateCompletionGrowth,
-      cardsAnim,
-      greetingAnim,
-      merged,
-      soundEnabled,
-      streakDotAnims,
-    ]
+    [actionsAnim, animateCompletionGrowth, cardsAnim, greetingAnim, streakDotAnims]
   );
 
   useEffect(() => {
+    isMountedRef.current = true;
     runChoreographedEntrance(initialCompletion, true);
     return () => {
-      if (growthRafRef.current !== null) cancelAnimationFrame(growthRafRef.current);
-      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+      isMountedRef.current = false;
+      if (entranceTimerRef.current) {
+        clearTimeout(entranceTimerRef.current);
+        entranceTimerRef.current = null;
+      }
+      if (growthRafRef.current !== null) {
+        cancelAnimationFrame(growthRafRef.current);
+        growthRafRef.current = null;
+      }
+      if (toastTimerRef.current) {
+        clearTimeout(toastTimerRef.current);
+        toastTimerRef.current = null;
+      }
     };
     // Run once on initial mount
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -274,8 +972,10 @@ export const FocusCompletionScreen: React.FC<FocusCompletionScreenProps> = (prop
         cancelAnimationFrame(growthRafRef.current);
         growthRafRef.current = null;
       }
+      progressSV.value = clamped;
+      roundedCompletionRef.current = clamped;
       setTargetCompletion(clamped);
-      setDisplayCompletion(clamped);
+      setRoundedCompletion(clamped);
 
       if (withCelebration) {
         const tier = getTierForCompletion(clamped);
@@ -283,17 +983,17 @@ export const FocusCompletionScreen: React.FC<FocusCompletionScreenProps> = (prop
         showerRef.current?.launchFullCelebration(x, y, tier.ringStops);
       }
     },
-    []
+    [progressSV]
   );
 
   const handleCircleTap = useCallback(() => {
-    const tier = getTierForCompletion(displayCompletion);
+    const tier = getTierForCompletion(roundedCompletionRef.current);
     const { x, y } = medallionCenterRef.current;
     showerRef.current?.launchMedallionBurst(x, y, tier.ringStops);
-    if (soundEnabled) {
-      merged.onPlayChime?.();
+    if (soundEnabledRef.current) {
+      callbacksRef.current.onPlayChime?.();
     }
-  }, [displayCompletion, merged, soundEnabled]);
+  }, []);
 
   const handleMedallionContainerLayout = useCallback((event: LayoutChangeEvent) => {
     const { x, y, width, height } = event.nativeEvent.layout;
@@ -304,71 +1004,101 @@ export const FocusCompletionScreen: React.FC<FocusCompletionScreenProps> = (prop
   }, []);
 
   const handleCyclePlannedMinutes = useCallback(() => {
-    const idx = PLANNED_MINUTE_PRESETS.indexOf(
-      plannedMinutes as (typeof PLANNED_MINUTE_PRESETS)[number]
-    );
-    const nextVal = PLANNED_MINUTE_PRESETS[(idx + 1) % PLANNED_MINUTE_PRESETS.length];
-    setPlannedMinutes(nextVal);
-    showToast(`${UI_LABELS[language].toastPlanUpdated}: ${nextVal}m`);
-  }, [language, plannedMinutes, showToast]);
+    setPlannedMinutes((prev) => {
+      const idx = PLANNED_MINUTE_PRESETS.indexOf(
+        prev as (typeof PLANNED_MINUTE_PRESETS)[number]
+      );
+      const nextVal = PLANNED_MINUTE_PRESETS[(idx + 1) % PLANNED_MINUTE_PRESETS.length];
+      showToast(`${UI_LABELS[language].toastPlanUpdated}: ${nextVal}m`);
+      return nextVal;
+    });
+  }, [language, showToast]);
 
   const handleMarkAsCompleted = useCallback(() => {
-    const startPct = Math.round(displayCompletion);
+    const startPct = roundedCompletionRef.current;
     setTargetCompletion(100);
     animateCompletionGrowth(startPct, 100, 760, () => {
       const tier = getTierForCompletion(100);
       const { x, y } = medallionCenterRef.current;
       showerRef.current?.launchFullCelebration(x, y, tier.ringStops);
-      if (soundEnabled) {
-        merged.onPlayChime?.();
+      if (soundEnabledRef.current) {
+        callbacksRef.current.onPlayChime?.();
       }
-      if (merged.onMarkCompleted) {
-        merged.onMarkCompleted(plannedMinutes * 60);
+      if (callbacksRef.current.onMarkCompleted) {
+        callbacksRef.current.onMarkCompleted(plannedMinutes * 60);
       } else {
         showToast(UI_LABELS[language].toastMarked);
       }
     });
-  }, [
-    animateCompletionGrowth,
-    displayCompletion,
-    language,
-    merged,
-    plannedMinutes,
-    showToast,
-    soundEnabled,
-  ]);
+  }, [animateCompletionGrowth, language, plannedMinutes, showToast]);
 
-  const liveTier = useMemo(
-    () => getTierForCompletion(displayCompletion),
-    [displayCompletion]
-  );
-  const roundedCompletion = Math.round(displayCompletion);
-  const isFullComplete = targetCompletion >= 100 && roundedCompletion >= 100;
-
-  const greetingCopy = TIER_GREETINGS[language][liveTier.key];
   const labels = UI_LABELS[language];
+
+  const handleStartAnother = useCallback(() => {
+    if (callbacksRef.current.onStartAnotherSession) {
+      callbacksRef.current.onStartAnotherSession();
+    } else {
+      showToast(labels.toastStarting);
+    }
+  }, [labels.toastStarting, showToast]);
+
+  const handleResume = useCallback(() => {
+    if (callbacksRef.current.onResumeSession) {
+      callbacksRef.current.onResumeSession(roundedCompletionRef.current);
+    } else {
+      showToast(labels.toastResuming);
+    }
+  }, [labels.toastResuming, showToast]);
+
+  const handleStatistics = useCallback(() => {
+    if (callbacksRef.current.onPressStatistics) {
+      callbacksRef.current.onPressStatistics();
+    } else {
+      showToast(labels.toastStats);
+    }
+  }, [labels.toastStats, showToast]);
+
+  const handleShare = useCallback(() => {
+    if (callbacksRef.current.onPressShare) {
+      callbacksRef.current.onPressShare();
+    } else {
+      showToast(labels.toastShare);
+    }
+  }, [labels.toastShare, showToast]);
+
+  const handleHome = useCallback(() => {
+    if (callbacksRef.current.onPressHome) {
+      callbacksRef.current.onPressHome();
+    } else {
+      showToast(labels.toastHome);
+    }
+  }, [labels.toastHome, showToast]);
+
+  const liveTier = useMemo(() => getTierForCompletion(roundedCompletion), [roundedCompletion]);
+  const isFullComplete = targetCompletion >= 100 && roundedCompletion >= 100;
+  const greetingCopy = TIER_GREETINGS[language][liveTier.key];
 
   const derivedFocusedSeconds = useMemo(() => {
     if (
-      typeof merged.focusedSeconds === 'number' &&
+      typeof propFocusedSeconds === 'number' &&
       targetCompletion === initialCompletion &&
       plannedMinutes === initialPlannedMinutes
     ) {
-      return merged.focusedSeconds;
+      return propFocusedSeconds;
     }
     return Math.round((plannedMinutes * 60 * roundedCompletion) / 100);
   }, [
     initialCompletion,
     initialPlannedMinutes,
-    merged.focusedSeconds,
     plannedMinutes,
+    propFocusedSeconds,
     roundedCompletion,
     targetCompletion,
   ]);
 
   const displayedStreakDays = isFullComplete ? baseStreakDays + 1 : baseStreakDays;
 
-  const palette = useMemo(
+  const palette = useMemo<ScreenPalette>(
     () => ({
       bg: isDark ? '#0B1020' : '#F8F9FD',
       title: isDark ? '#F8FAFC' : '#0F172A',
@@ -385,10 +1115,16 @@ export const FocusCompletionScreen: React.FC<FocusCompletionScreenProps> = (prop
     [isDark]
   );
 
-  const primarySheenTranslate = primarySheen.interpolate({
-    inputRange: [-1, 1],
-    outputRange: [-180, 360],
-  });
+  const handleRootTouchMove = useCallback(
+    (e: { nativeEvent: { pageX: number; pageY: number } }) => {
+      showerRef.current?.applyTouchWind(e.nativeEvent.pageX, e.nativeEvent.pageY);
+    },
+    []
+  );
+
+  const handleRootTouchEnd = useCallback(() => {
+    showerRef.current?.resetTouchWind();
+  }, []);
 
   return (
     <SafeAreaView
@@ -402,14 +1138,9 @@ export const FocusCompletionScreen: React.FC<FocusCompletionScreenProps> = (prop
 
       <View
         style={[styles.screenRoot, { backgroundColor: palette.bg }]}
-        onTouchMove={(e) => {
-          showerRef.current?.applyTouchWind(
-            e.nativeEvent.pageX,
-            e.nativeEvent.pageY
-          );
-        }}
-        onTouchEnd={() => showerRef.current?.resetTouchWind()}
-        onTouchCancel={() => showerRef.current?.resetTouchWind()}
+        onTouchMove={handleRootTouchMove}
+        onTouchEnd={handleRootTouchEnd}
+        onTouchCancel={handleRootTouchEnd}
       >
         {/* Static 5-Layer "Dynamic Flow State" Background */}
         <DynamicFlowBackground isDark={isDark} haloColor={liveTier.haloColor} />
@@ -427,7 +1158,7 @@ export const FocusCompletionScreen: React.FC<FocusCompletionScreenProps> = (prop
           >
             <View style={styles.testControlRow}>
               <Pressable
-                onPress={() => setIsDark((d) => !d)}
+                onPress={() => setLocalIsDark((d) => !d)}
                 style={[styles.testChip, { borderColor: palette.cardBorder }]}
               >
                 <Text style={[styles.testChipText, { color: palette.title }]}>
@@ -505,494 +1236,115 @@ export const FocusCompletionScreen: React.FC<FocusCompletionScreenProps> = (prop
 
         {/* Main Scrollable Content (No Top Header) */}
         <ScrollView
-          contentContainerStyle={styles.scrollContent}
+          contentContainerStyle={[
+            styles.scrollContent,
+            {
+              paddingHorizontal: layoutMetrics.horizontalPadding,
+              paddingTop: layoutMetrics.scrollPaddingTop,
+              paddingBottom: layoutMetrics.scrollPaddingBottom,
+            },
+          ]}
           showsVerticalScrollIndicator={false}
           bounces={false}
         >
           {/* Centered 3D Medallion + Lotus + Overlapping Badge */}
           <View
-            style={styles.heroMedallionSlot}
+            style={[
+              styles.heroMedallionSlot,
+              {
+                paddingVertical: layoutMetrics.outerRingOverhang,
+                marginBottom: layoutMetrics.heroToGreetingGap,
+              },
+            ]}
             onLayout={handleMedallionContainerLayout}
           >
             <FocusMedallion
-              displayCompletion={displayCompletion}
+              progressSV={progressSV}
+              roundedCompletion={roundedCompletion}
               tier={liveTier}
               isDark={isDark}
               replayTrigger={replayTrigger}
               onCircleTap={handleCircleTap}
+              size={layoutMetrics.medallionSize}
             />
           </View>
 
-          {/* Dynamic Tier-Synced Greeting Lines */}
-          <Animated.View
+          <View
             style={[
-              styles.greetingWrap,
+              styles.bottomContentStack,
               {
-                opacity: greetingAnim,
-                transform: [
-                  {
-                    translateY: greetingAnim.interpolate({
-                      inputRange: [0, 1],
-                      outputRange: [14, 0],
-                    }),
-                  },
-                ],
+                maxWidth: layoutMetrics.contentMaxWidth,
+                gap: layoutMetrics.sectionGap,
               },
             ]}
           >
-            <Text style={[styles.greetingTitle, { color: palette.title }]}>
-              {greetingCopy.title}
-            </Text>
-            <Text style={[styles.greetingSubtitle, { color: palette.subtitle }]}>
-              {greetingCopy.subtitle}
-            </Text>
-          </Animated.View>
+            {/* Dynamic Tier-Synced Greeting Lines */}
+            <GreetingSection
+              greetingAnim={greetingAnim}
+              title={greetingCopy.title}
+              subtitle={greetingCopy.subtitle}
+              palette={palette}
+            />
 
-          {/* 2 Innovative Cards: Focused Time & Streak */}
-          <Animated.View
-            style={[
-              styles.cardsRow,
-              {
-                opacity: cardsAnim,
-                transform: [
-                  {
-                    translateY: cardsAnim.interpolate({
-                      inputRange: [0, 1],
-                      outputRange: [18, 0],
-                    }),
-                  },
-                ],
-              },
-            ]}
-          >
-            {/* Card 1: Focused Time (Single-line Focused Time / Planned Time) */}
-            <Pressable
-              onPress={handleCyclePlannedMinutes}
-              style={({ pressed }) => [
-                styles.metricCard,
-                {
-                  backgroundColor: palette.cardBg,
-                  borderColor: palette.cardBorder,
-                  transform: [{ scale: pressed ? 0.985 : 1 }],
-                },
-              ]}
-            >
-              <LinearGradient
-                colors={
-                  isDark
-                    ? ['rgba(52,211,153,0.10)', 'rgba(18,26,46,0)']
-                    : ['rgba(204,244,238,0.42)', 'rgba(255,255,255,0)']
-                }
-                start={{ x: 0, y: 0 }}
-                end={{ x: 1, y: 1 }}
-                style={StyleSheet.absoluteFill}
-              />
-
-              <Text style={[styles.cardHeaderLabel, { color: palette.mutedLabel }]}>
-                {labels.focusedTime}
-              </Text>
-
-              {/* Exact Single-Line Focused Time / Planned Time preserving original font sizes */}
-              <View style={styles.focusedInlineRow}>
-                <Text
-                  style={[styles.focusedValueText, { color: palette.title }]}
-                  numberOfLines={1}
-                  adjustsFontSizeToFit
-                >
-                  {formatFocusedDuration(derivedFocusedSeconds)}
-                </Text>
-                <Text
-                  style={[styles.plannedInlineText, { color: palette.mutedLabel }]}
-                  numberOfLines={1}
-                >
-                  {' '}
-                  / {plannedMinutes}m ↻
-                </Text>
-              </View>
-
-              <View style={styles.cardMetaRow}>
-                <Text
-                  style={[
-                    styles.paceLabelText,
-                    { color: isDark ? liveTier.pillTextDark : liveTier.pillTextLight },
-                  ]}
-                  numberOfLines={1}
-                >
-                  {greetingCopy.paceLabel}
-                </Text>
-                <Text style={[styles.cardPctText, { color: palette.mutedLabel }]}>
-                  {roundedCompletion}%
-                </Text>
-              </View>
-
-              <View style={[styles.microBarTrack, { backgroundColor: palette.barTrack }]}>
-                <View
-                  style={[
-                    styles.microBarFill,
-                    {
-                      width: `${roundedCompletion}%`,
-                      backgroundColor: liveTier.barColor,
-                    },
-                  ]}
-                />
-              </View>
-            </Pressable>
-
-            {/* Card 2: Streak (No "Almost locked" badge; "+1 Today" only at 100%) */}
-            <View
+            {/* 2 Innovative Cards: Focused Time & Streak */}
+            <Animated.View
               style={[
-                styles.metricCard,
+                styles.cardsRow,
                 {
-                  backgroundColor: palette.cardBg,
-                  borderColor: palette.cardBorder,
+                  opacity: cardsAnim,
+                  transform: [
+                    {
+                      translateY: cardsAnim.interpolate({
+                        inputRange: [0, 1],
+                        outputRange: [18, 0],
+                      }),
+                    },
+                  ],
                 },
               ]}
             >
-              <LinearGradient
-                colors={
-                  isDark
-                    ? ['rgba(251,146,60,0.10)', 'rgba(18,26,46,0)']
-                    : ['rgba(254,243,199,0.52)', 'rgba(255,255,255,0)']
-                }
-                start={{ x: 1, y: 0 }}
-                end={{ x: 0, y: 1 }}
-                style={StyleSheet.absoluteFill}
+              <FocusedTimeCard
+                isDark={isDark}
+                palette={palette}
+                focusedTimeLabel={labels.focusedTime}
+                derivedFocusedSeconds={derivedFocusedSeconds}
+                plannedMinutes={plannedMinutes}
+                paceLabel={greetingCopy.paceLabel}
+                pillTextColor={isDark ? liveTier.pillTextDark : liveTier.pillTextLight}
+                roundedCompletion={roundedCompletion}
+                barColor={liveTier.barColor}
+                progressSV={progressSV}
+                onCyclePlannedMinutes={handleCyclePlannedMinutes}
               />
 
-              <View style={styles.streakTopRow}>
-                <Text style={[styles.cardHeaderLabel, { color: palette.mutedLabel }]}>
-                  {labels.streak}
-                </Text>
-                {isFullComplete && (
-                  <View
-                    style={[
-                      styles.plusTodayPill,
-                      {
-                        backgroundColor: isDark
-                          ? 'rgba(16,185,129,0.22)'
-                          : '#DCFCE7',
-                      },
-                    ]}
-                  >
-                    <Text
-                      style={[
-                        styles.plusTodayText,
-                        { color: isDark ? '#6EE7B7' : '#047857' },
-                      ]}
-                    >
-                      {labels.plusOneToday}
-                    </Text>
-                  </View>
-                )}
-              </View>
+              <StreakCard
+                isDark={isDark}
+                palette={palette}
+                streakLabel={labels.streak}
+                plusOneTodayLabel={labels.plusOneToday}
+                daysLabel={labels.days}
+                isFullComplete={isFullComplete}
+                displayedStreakDays={displayedStreakDays}
+                weeklyHistory={weeklyHistory}
+                flamePulse={flamePulse}
+                streakDotAnims={streakDotAnims}
+              />
+            </Animated.View>
 
-              <View style={styles.streakValueRow}>
-                <Animated.View style={{ transform: [{ scale: flamePulse }] }}>
-                  <Svg width={20} height={20} viewBox="0 0 24 24" fill="none">
-                    <Path
-                      d="M12.3 2.4C12.3 2.4 7 7.6 7 13.2a5.2 5.2 0 0 0 10.4 0c0-2.6-1.3-4.8-2.6-6.5-.2 1.8-1.1 2.8-2.3 2.8-1.1 0-1.4-1.5-.2-7.1Z"
-                      fill="#F97316"
-                    />
-                    <Path
-                      d="M12.2 10.2c-.8 1.5-2.2 2.7-2.2 4.5a2.3 2.3 0 0 0 4.6 0c0-1.4-.9-2.8-2.4-4.5Z"
-                      fill="#FDE047"
-                    />
-                  </Svg>
-                </Animated.View>
-                <Text style={[styles.streakValueText, { color: palette.title }]}>
-                  {displayedStreakDays} {labels.days}
-                </Text>
-              </View>
-
-              {/* 7-Day Micro Dot Tracker */}
-              <View style={styles.weekDotsRow}>
-                {DAY_LABELS.map((day, index) => {
-                  const isToday = index === 6;
-                  const activePast = !isToday && weeklyHistory[index];
-                  const todayCompleted = isToday && isFullComplete;
-
-                  const dotColor = todayCompleted
-                    ? '#10B981'
-                    : activePast
-                    ? '#F59E0B'
-                    : isToday
-                    ? '#FBBF24'
-                    : isDark
-                    ? 'rgba(255,255,255,0.16)'
-                    : '#CBD5E1';
-
-                  return (
-                    <Animated.View
-                      key={`${day}-${index}`}
-                      style={[
-                        styles.dayDotCol,
-                        {
-                          opacity: streakDotAnims[index],
-                          transform: [{ scale: streakDotAnims[index] }],
-                        },
-                      ]}
-                    >
-                      <View
-                        style={[
-                          styles.dayDot,
-                          { backgroundColor: dotColor },
-                          todayCompleted && styles.todayDotGlow,
-                        ]}
-                      />
-                      <Text style={[styles.dayDotLabel, { color: palette.mutedLabel }]}>
-                        {day}
-                      </Text>
-                    </Animated.View>
-                  );
-                })}
-              </View>
-            </View>
-          </Animated.View>
-
-          {/* Action Buttons Block */}
-          <Animated.View
-            style={[
-              styles.actionsWrap,
-              {
-                opacity: actionsAnim,
-                transform: [
-                  {
-                    translateY: actionsAnim.interpolate({
-                      inputRange: [0, 1],
-                      outputRange: [18, 0],
-                    }),
-                  },
-                ],
-              },
-            ]}
-          >
-            {/* Row 1: Conditional Primary Action(s) */}
-            {isFullComplete ? (
-              <Pressable
-                onPress={() => {
-                  if (merged.onStartAnotherSession) {
-                    merged.onStartAnotherSession();
-                  } else {
-                    showToast(labels.toastStarting);
-                  }
-                }}
-                style={({ pressed }) => [
-                  styles.primaryBtnShadow,
-                  { transform: [{ scale: pressed ? 0.985 : 1 }] },
-                ]}
-              >
-                <LinearGradient
-                  colors={['#6366F1', '#5B4CE6', '#4F46E5']}
-                  start={{ x: 0, y: 0 }}
-                  end={{ x: 1, y: 1 }}
-                  style={styles.primaryFullBtn}
-                >
-                  <Animated.View
-                    pointerEvents="none"
-                    style={[
-                      styles.btnSheenStrip,
-                      {
-                        transform: [
-                          { translateX: primarySheenTranslate },
-                          { rotate: '20deg' },
-                        ],
-                      },
-                    ]}
-                  />
-                  <Svg width={17} height={17} viewBox="0 0 24 24" fill="none">
-                    <Path
-                      d="M12 22c5.523 0 10-4.477 10-10S17.523 2 12 2 2 6.477 2 12s4.477 10 10 10Z"
-                      stroke="#FFFFFF"
-                      strokeWidth="2"
-                    />
-                    <Path d="M10 8.5l6 3.5-6 3.5v-7Z" fill="#FFFFFF" />
-                  </Svg>
-                  <Text style={styles.primaryBtnText} numberOfLines={1}>
-                    {labels.startAnother}
-                  </Text>
-                </LinearGradient>
-              </Pressable>
-            ) : (
-              <View style={styles.conditionalTwoBtnRow}>
-                {/* Resume Button */}
-                <Pressable
-                  onPress={() => {
-                    if (merged.onResumeSession) {
-                      merged.onResumeSession(roundedCompletion);
-                    } else {
-                      showToast(labels.toastResuming);
-                    }
-                  }}
-                  style={({ pressed }) => [
-                    styles.halfBtnFlex,
-                    styles.primaryBtnShadow,
-                    { transform: [{ scale: pressed ? 0.98 : 1 }] },
-                  ]}
-                >
-                  <LinearGradient
-                    colors={['#6366F1', '#5B4CE6', '#4F46E5']}
-                    start={{ x: 0, y: 0 }}
-                    end={{ x: 1, y: 1 }}
-                    style={styles.primaryHalfBtn}
-                  >
-                    <Svg width={14} height={14} viewBox="0 0 24 24" fill="none">
-                      <Path d="M7 5.5l12 6.5-12 6.5v-13Z" fill="#FFFFFF" />
-                    </Svg>
-                    <Text
-                      style={styles.primaryHalfBtnText}
-                      numberOfLines={1}
-                      adjustsFontSizeToFit
-                    >
-                      {labels.resume}
-                    </Text>
-                  </LinearGradient>
-                </Pressable>
-
-                {/* Mark as Completed Button */}
-                <Pressable
-                  onPress={handleMarkAsCompleted}
-                  style={({ pressed }) => [
-                    styles.halfBtnFlex,
-                    styles.completeBtnShadow,
-                    { transform: [{ scale: pressed ? 0.98 : 1 }] },
-                  ]}
-                >
-                  <LinearGradient
-                    colors={['#10B981', '#059669']}
-                    start={{ x: 0, y: 0 }}
-                    end={{ x: 1, y: 1 }}
-                    style={styles.primaryHalfBtn}
-                  >
-                    <Svg width={15} height={15} viewBox="0 0 24 24" fill="none">
-                      <Path
-                        d="M12 22c5.523 0 10-4.477 10-10S17.523 2 12 2 2 6.477 2 12s4.477 10 10 10Z"
-                        stroke="#FFFFFF"
-                        strokeWidth="2"
-                      />
-                      <Path
-                        d="M8.5 12.2l2.3 2.3 4.8-5"
-                        stroke="#FFFFFF"
-                        strokeWidth="2.1"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                      />
-                    </Svg>
-                    <Text
-                      style={styles.primaryHalfBtnText}
-                      numberOfLines={1}
-                      adjustsFontSizeToFit
-                    >
-                      {labels.markCompleted}
-                    </Text>
-                  </LinearGradient>
-                </Pressable>
-              </View>
-            )}
-
-            {/* Row 2: Exact Sequence — Statistics | Share | Home (No Modals/Popups) */}
-            <View style={styles.secondaryThreeRow}>
-              {/* 1. Statistics */}
-              <Pressable
-                onPress={() => {
-                  if (merged.onPressStatistics) {
-                    merged.onPressStatistics();
-                  } else {
-                    showToast(labels.toastStats);
-                  }
-                }}
-                style={({ pressed }) => [
-                  styles.secondaryBtn,
-                  {
-                    backgroundColor: palette.secBtnBg,
-                    borderColor: palette.secBtnBorder,
-                    transform: [{ scale: pressed ? 0.97 : 1 }],
-                  },
-                ]}
-              >
-                <Svg width={15} height={15} viewBox="0 0 24 24" fill="none">
-                  <Rect x="4" y="13" width="3.5" height="7" rx="1" stroke="#6366F1" strokeWidth="1.9" />
-                  <Rect x="10.25" y="9" width="3.5" height="11" rx="1" stroke="#6366F1" strokeWidth="1.9" />
-                  <Rect x="16.5" y="5" width="3.5" height="15" rx="1" stroke="#6366F1" strokeWidth="1.9" />
-                </Svg>
-                <Text
-                  style={[styles.secondaryBtnText, { color: palette.secBtnText }]}
-                  numberOfLines={1}
-                >
-                  {labels.statistics}
-                </Text>
-              </Pressable>
-
-              {/* 2. Share */}
-              <Pressable
-                onPress={() => {
-                  if (merged.onPressShare) {
-                    merged.onPressShare();
-                  } else {
-                    showToast(labels.toastShare);
-                  }
-                }}
-                style={({ pressed }) => [
-                  styles.secondaryBtn,
-                  {
-                    backgroundColor: palette.secBtnBg,
-                    borderColor: palette.secBtnBorder,
-                    transform: [{ scale: pressed ? 0.97 : 1 }],
-                  },
-                ]}
-              >
-                <Svg width={15} height={15} viewBox="0 0 24 24" fill="none">
-                  <Path
-                    d="M18 8a3 3 0 1 0 0-6 3 3 0 0 0 0 6ZM6 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6ZM18 22a3 3 0 1 0 0-6 3 3 0 0 0 0 6ZM8.59 13.51l6.83 3.98M15.41 6.51l-6.82 3.98"
-                    stroke="#7C3AED"
-                    strokeWidth="1.9"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                  />
-                </Svg>
-                <Text
-                  style={[styles.secondaryBtnText, { color: palette.secBtnText }]}
-                  numberOfLines={1}
-                >
-                  {labels.share}
-                </Text>
-              </Pressable>
-
-              {/* 3. Home */}
-              <Pressable
-                onPress={() => {
-                  if (merged.onPressHome) {
-                    merged.onPressHome();
-                  } else {
-                    showToast(labels.toastHome);
-                  }
-                }}
-                style={({ pressed }) => [
-                  styles.secondaryBtn,
-                  {
-                    backgroundColor: palette.secBtnBg,
-                    borderColor: palette.secBtnBorder,
-                    transform: [{ scale: pressed ? 0.97 : 1 }],
-                  },
-                ]}
-              >
-                <Svg width={15} height={15} viewBox="0 0 24 24" fill="none">
-                  <Path
-                    d="M3 10.5L12 3l9 7.5V20a1 1 0 0 1-1 1h-5.5v-6.5h-5V21H4a1 1 0 0 1-1-1v-9.5Z"
-                    stroke="#059669"
-                    strokeWidth="1.9"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                  />
-                </Svg>
-                <Text
-                  style={[styles.secondaryBtnText, { color: palette.secBtnText }]}
-                  numberOfLines={1}
-                >
-                  {labels.home}
-                </Text>
-              </Pressable>
-            </View>
-          </Animated.View>
+            <ActionsSection
+              actionsAnim={actionsAnim}
+              primarySheen={primarySheen}
+              isFullComplete={isFullComplete}
+              palette={palette}
+              labels={labels}
+              onStartAnother={handleStartAnother}
+              onResume={handleResume}
+              onMarkAsCompleted={handleMarkAsCompleted}
+              onStatistics={handleStatistics}
+              onShare={handleShare}
+              onHome={handleHome}
+            />
+          </View>
         </ScrollView>
 
         {/* 60/120fps Celebration Shower Overlay (Non-blocking pointerEvents="none") */}
@@ -1028,6 +1380,8 @@ export const FocusCompletionScreen: React.FC<FocusCompletionScreenProps> = (prop
     </SafeAreaView>
   );
 };
+
+FocusCompletionScreen.displayName = 'FocusCompletionScreen';
 
 const styles = StyleSheet.create({
   safeArea: {
@@ -1094,20 +1448,22 @@ const styles = StyleSheet.create({
   },
   scrollContent: {
     flexGrow: 1,
-    justifyContent: 'center',
-    paddingHorizontal: 18,
-    paddingTop: 28,
-    paddingBottom: 24,
+    justifyContent: 'space-between',
+    alignItems: 'center',
   },
   heroMedallionSlot: {
+    flexGrow: 1,
+    width: '100%',
     alignItems: 'center',
     justifyContent: 'center',
-    marginTop: 8,
+  },
+  bottomContentStack: {
+    width: '100%',
+    alignSelf: 'center',
   },
   greetingWrap: {
     alignItems: 'center',
     paddingHorizontal: 10,
-    marginBottom: 24,
   },
   greetingTitle: {
     fontSize: 26,
@@ -1117,17 +1473,16 @@ const styles = StyleSheet.create({
     lineHeight: 32,
   },
   greetingSubtitle: {
-    marginTop: 8,
+    marginTop: 6,
     fontSize: 13.5,
     fontWeight: '500',
     textAlign: 'center',
     lineHeight: 20,
-    maxWidth: 310,
+    maxWidth: 320,
   },
   cardsRow: {
     flexDirection: 'row',
     gap: 12,
-    marginBottom: 18,
   },
   metricCard: {
     flex: 1,
@@ -1181,6 +1536,7 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
   },
   microBarFill: {
+    width: '100%',
     height: '100%',
     borderRadius: 999,
   },

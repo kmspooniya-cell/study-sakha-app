@@ -113,6 +113,7 @@ module.exports = function withAlarmEngine(config) {
     manifest['uses-permission'] = permissions;
     manifest.queries = manifest.queries ?? [];
     addQueryIntent(manifest.queries, 'android.media.action.IMAGE_CAPTURE');
+    addQueryIntent(manifest.queries, 'android.intent.action.RINGTONE_PICKER');
     const application = manifest.application?.[0];
     if (!application) return mod;
     application.provider = application.provider ?? [];

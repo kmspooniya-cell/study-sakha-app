@@ -15,30 +15,28 @@ AppState,
 BackHandler,
 Easing,
 Image,
+KeyboardAvoidingView,
 Modal,
+PanResponder,
 Platform,
 Pressable,
 ScrollView,
 StatusBar,
 StyleSheet,
+TextInput,
+TouchableOpacity,
 Vibration,
 View,
+type LayoutChangeEvent,
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { LucideIcon } from 'lucide-react-native';
 import {
 SSDSBaseCard,
 SSDSButton,
-SSDSActionMenu,
 SSDSBottomSheet,
 SSDSDialog,
 SSDSIcon,
-SSDSIconButton,
-SSDSSearchInput,
-SSDSSegmentedControl,
-SSDSScreenHeader,
-SSDSSlider,
-SSDSSwitch,
 SSDSTextInput,
 SSDSText as Text,
 type SSDSIconProps,
@@ -60,16 +58,21 @@ import {
   consumePendingNativeAction,
   deleteNativeReferencePhoto,
   getAlarmPermissionStatus,
+  getNativeSystemRingtones,
   openExactAlarmSettings,
   openFullScreenIntentSettings,
+  openNativeSystemRingtonePicker,
   openNotificationSettings,
   peekPendingNativeAlarm,
+  previewNativeRingtone,
   scheduleNativeSnooze,
   stopNativeAlarm,
+  stopNativeRingtonePreview,
   subscribeToNativeAlarm,
   subscribeToNativeAlarmAction,
   syncNativeAlarms,
   type AlarmPermissionStatus,
+  type SystemRingtoneEntry,
 } from './alarmNative';
 import {
   type ActiveMissionSession,
@@ -110,7 +113,6 @@ Circle,
 Defs,
 Line,
 LinearGradient as SvgLinearGradient,
-Path,
 Polyline,
 Polygon,
 Rect,
@@ -126,6 +128,7 @@ function withSSDSIcon(icon: LucideIcon) {
 }
 
 const AlarmClock = withSSDSIcon(LucideIcons.AlarmClock);
+const ArrowLeft = withSSDSIcon(LucideIcons.ArrowLeft);
 const BarChart3 = withSSDSIcon(LucideIcons.BarChart3);
 const BedDouble = withSSDSIcon(LucideIcons.BedDouble);
 const Bell = withSSDSIcon(LucideIcons.Bell);
@@ -134,22 +137,21 @@ const Brain = withSSDSIcon(LucideIcons.Brain);
 const Calculator = withSSDSIcon(LucideIcons.Calculator);
 const Camera = withSSDSIcon(LucideIcons.Camera);
 const CheckCircle2 = withSSDSIcon(LucideIcons.CheckCircle2);
-const ChevronDown = withSSDSIcon(LucideIcons.ChevronDown);
+const ChevronRight = withSSDSIcon(LucideIcons.ChevronRight);
 const Clock = withSSDSIcon(LucideIcons.Clock);
 const Eye = withSSDSIcon(LucideIcons.Eye);
-const FileText = withSSDSIcon(LucideIcons.FileText);
 const Flame = withSSDSIcon(LucideIcons.Flame);
 const Footprints = withSSDSIcon(LucideIcons.Footprints);
+const HistoryIcon = withSSDSIcon(LucideIcons.History);
+const HomeIcon = withSSDSIcon(LucideIcons.Home);
 const Keyboard = withSSDSIcon(LucideIcons.Keyboard);
 const Music = withSSDSIcon(LucideIcons.Music);
 const Palette = withSSDSIcon(LucideIcons.Palette);
 const QrCode = withSSDSIcon(LucideIcons.QrCode);
-const RefreshCw = withSSDSIcon(LucideIcons.RefreshCw);
+const SettingsIcon = withSSDSIcon(LucideIcons.Settings);
 const Smartphone = withSSDSIcon(LucideIcons.Smartphone);
 const Sparkles = withSSDSIcon(LucideIcons.Sparkles);
 const Sun = withSSDSIcon(LucideIcons.Sun);
-const Timer = withSSDSIcon(LucideIcons.Timer);
-const User = withSSDSIcon(LucideIcons.User);
 const Users = withSSDSIcon(LucideIcons.Users);
 const Vibrate = withSSDSIcon(LucideIcons.Vibrate);
 const Volume2 = withSSDSIcon(LucideIcons.Volume2);
@@ -168,6 +170,8 @@ export type AlarmCategoryId =
 export type AlarmScreenId =
 | 'dashboard'
 | 'editor'
+| 'editor-mission'
+| 'editor-sound'
 | 'ringing'
 | 'morning'
 | 'sleep'
@@ -176,6 +180,7 @@ export type AlarmScreenId =
 | 'themes'
 | 'settings'
 | 'friends';
+export type CoreAlarmCategoryId = 'wakeup' | 'study' | 'bedtime';
 export interface AlarmItem {
 id: string;
 hour: number;
@@ -187,6 +192,10 @@ days: string[];
 enabled: boolean;
 skippedOnce: boolean;
 soundId: string;
+soundTitle?: string;
+soundUri?: string;
+ringtoneTitle?: string;
+ringtoneUri?: string;
 volume: number;
 gradualVolume: boolean;
 vibration: boolean;
@@ -314,7 +323,7 @@ globalBottomNav?: React.ReactNode;
 // 2. STATIC LIBRARIES: CATEGORIES, SOUNDS, FOUR THEMES, MISSIONS, DEMO DATA
 // ============================================================================
 const ALARM_CATEGORIES: {
-id: AlarmCategoryId;
+id: CoreAlarmCategoryId;
 label: string;
 color: string;
 bg: string;
@@ -322,31 +331,36 @@ icon: React.ComponentType<{ size?: number; color?: string }>;
 }[] = [
 { id: 'wakeup', label: 'Wake-up', color: '#F59E0B', bg: 'rgba(245,158,11,0.14)', icon: Sun },
 { id: 'study', label: 'Study', color: '#14B8A6', bg: 'rgba(20,184,166,0.14)', icon: BookOpen },
-{ id: 'revision', label: 'Revision', color: '#6366F1', bg: 'rgba(99,102,241,0.14)', icon: RefreshCw },
-{ id: 'mocktest', label: 'Mock Test', color: '#F43F5E', bg: 'rgba(244,63,94,0.14)', icon: FileText },
-{ id: 'focus', label: 'Focus Session', color: '#8B5CF6', bg: 'rgba(139,92,246,0.14)', icon: Timer },
-{ id: 'personal', label: 'Personal', color: '#0EA5E9', bg: 'rgba(14,165,233,0.14)', icon: User },
 { id: 'bedtime', label: 'Bedtime', color: '#A855F7', bg: 'rgba(168,85,247,0.14)', icon: BedDouble },
 ];
 const SOUND_LIBRARY = [
 { id: 'sunrise', name: 'Sunrise', category: 'Gentle Wake-up', duration: '0:32' },
 { id: 'morning_birds', name: 'Morning Birds', category: 'Nature Sounds', duration: '0:45' },
 { id: 'soft_piano', name: 'Soft Piano', category: 'Gentle Wake-up', duration: '0:40' },
-{ id: 'ocean_waves', name: 'Ocean Waves', category: 'Ambient Sounds', duration: '1:00' },
+{ id: 'ocean_waves', name: 'Ocean Waves', category: 'Nature Sounds', duration: '1:00' },
 { id: 'forest_morning', name: 'Forest Morning', category: 'Nature Sounds', duration: '0:52' },
-{ id: 'digital_pulse', name: 'Digital Pulse', category: 'Digital Tones', duration: '0:20' },
+{ id: 'digital_pulse', name: 'Digital Pulse', category: 'Classic Alarm', duration: '0:20' },
 { id: 'classic_bell', name: 'Classic Bell', category: 'Classic Alarm', duration: '0:18' },
-{ id: 'gentle_chimes', name: 'Gentle Chimes', category: 'Ambient Sounds', duration: '0:38' },
-{ id: 'focus_motivate', name: 'Rise & Conquer', category: 'Motivational Sounds', duration: '0:30' },
+{ id: 'gentle_chimes', name: 'Gentle Chimes', category: 'Gentle Wake-up', duration: '0:38' },
+{ id: 'focus_motivate', name: 'Rise & Conquer', category: 'Classic Alarm', duration: '0:30' },
 ];
 const SOUND_CATEGORIES = [
 'All',
 'Classic Alarm',
 'Nature Sounds',
 'Gentle Wake-up',
-'Digital Tones',
-'Motivational Sounds',
-'Ambient Sounds',
+];
+const FALLBACK_SYSTEM_RINGTONES: { id: string; title: string; uri: string; badge?: string }[] = [
+{ id: 'sys-calm', title: 'Calm', uri: '', badge: '3D' },
+{ id: 'sys-temple', title: 'Temple', uri: '', badge: '3D' },
+{ id: 'sys-dreamy', title: 'Dreamy jazz', uri: '', badge: '3D' },
+{ id: 'sys-house', title: 'House music', uri: '', badge: '3D' },
+{ id: 'sys-electronica', title: 'Electronica', uri: '', badge: '3D' },
+{ id: 'sys-funk', title: 'Funk', uri: '' },
+{ id: 'sys-morning', title: 'Fresh morning', uri: '' },
+{ id: 'sys-holiday', title: 'Holiday', uri: '' },
+{ id: 'sys-cicada', title: 'Cicada', uri: '' },
+{ id: 'sys-emerge', title: 'Emerge', uri: '' },
 ];
 const MISSION_TYPES: {
 id: MissionId;
@@ -371,188 +385,6 @@ const ALARM_THEMES: AlarmThemeConfig[] = [
 { id: 'obsidian', name: 'Obsidian', group: 'Dark AMOLED', colors: ['#000000', '#0A0A0A', '#000000'], accent: '#14B8A6' },
 ];
 const DAYS_LIST = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
-const INITIAL_ALARMS: AlarmItem[] = [
-{
-id: 'alm-1',
-hour: 6,
-minute: 0,
-title: 'Wake Up — RAS Preparation',
-description: 'Start the morning with fresh energy and Rajasthan History notes.',
-category: 'wakeup',
-days: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'],
-enabled: true,
-skippedOnce: false,
-soundId: 'sunrise',
-volume: 80,
-gradualVolume: true,
-vibration: true,
-vibrationPattern: 'Escalating',
-snoozeEnabled: true,
-snoozeDuration: 5,
-maxSnooze: 2,
-antiSnooze: true,
-smartWakeup: true,
-smartWindow: 30,
-heavySleeper: true,
-missions: ['math'],
-missionDifficulty: 'Medium',
-missionCount: 2,
-randomMission: false,
-missionBeforeSnooze: false,
-motivationalMsg: 'Small steps every morning build extraordinary rank!',
-spokenMessage: true,
-flashAlert: false,
-preventAccidental: true,
-holidayExclusion: false,
-linkedModule: 'planner',
-specificDate: '',
-sharedWithFriends: false,
-},
-{
-id: 'alm-2',
-hour: 8,
-minute: 0,
-title: 'Indian Polity Revision',
-description: 'Fundamental Rights & Constitutional Amendments (Laxmikanth).',
-category: 'revision',
-days: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri'],
-enabled: true,
-skippedOnce: false,
-soundId: 'soft_piano',
-volume: 70,
-gradualVolume: true,
-vibration: true,
-vibrationPattern: 'Pulse',
-snoozeEnabled: true,
-snoozeDuration: 10,
-maxSnooze: 3,
-antiSnooze: false,
-smartWakeup: false,
-smartWindow: 15,
-heavySleeper: false,
-missions: ['typing'],
-missionDifficulty: 'Easy',
-missionCount: 1,
-randomMission: false,
-missionBeforeSnooze: false,
-motivationalMsg: 'Revision turns reading into retention.',
-spokenMessage: false,
-flashAlert: false,
-preventAccidental: false,
-holidayExclusion: true,
-linkedModule: 'revision',
-specificDate: '',
-sharedWithFriends: false,
-},
-{
-id: 'alm-3',
-hour: 16,
-minute: 0,
-title: 'Geography PYQ Practice (50 Qs)',
-description: 'Rajasthan Physical Divisions — Previous Year Questions.',
-category: 'study',
-days: ['Mon', 'Wed', 'Fri', 'Sat'],
-enabled: true,
-skippedOnce: false,
-soundId: 'gentle_chimes',
-volume: 65,
-gradualVolume: false,
-vibration: true,
-vibrationPattern: 'Pulse',
-snoozeEnabled: true,
-snoozeDuration: 5,
-maxSnooze: 2,
-antiSnooze: false,
-smartWakeup: false,
-smartWindow: 15,
-heavySleeper: false,
-missions: ['memory'],
-missionDifficulty: 'Medium',
-missionCount: 1,
-randomMission: false,
-missionBeforeSnooze: false,
-motivationalMsg: 'Every PYQ solved is a real exam question mastered.',
-spokenMessage: false,
-flashAlert: false,
-preventAccidental: false,
-holidayExclusion: false,
-linkedModule: 'pyq',
-specificDate: '',
-sharedWithFriends: false,
-},
-{
-id: 'alm-4',
-hour: 20,
-minute: 0,
-title: 'RAS Prelims Full Mock Test',
-description: '150 Questions · 180 Minutes · Negative Marking Practice.',
-category: 'mocktest',
-days: ['Sun'],
-enabled: true,
-skippedOnce: false,
-soundId: 'digital_pulse',
-volume: 85,
-gradualVolume: false,
-vibration: true,
-vibrationPattern: 'Strong',
-snoozeEnabled: false,
-snoozeDuration: 5,
-maxSnooze: 0,
-antiSnooze: true,
-smartWakeup: false,
-smartWindow: 15,
-heavySleeper: true,
-missions: ['shake'],
-missionDifficulty: 'Medium',
-missionCount: 1,
-randomMission: false,
-missionBeforeSnooze: true,
-motivationalMsg: 'Simulate the exam hall today to dominate tomorrow.',
-spokenMessage: true,
-flashAlert: true,
-preventAccidental: true,
-holidayExclusion: false,
-linkedModule: 'mocktest',
-specificDate: '',
-sharedWithFriends: false,
-},
-{
-id: 'alm-5',
-hour: 22,
-minute: 45,
-title: 'Wind-down & Bedtime',
-description: 'Put phone away, light review, and sleep for 7.5 hours.',
-category: 'bedtime',
-days: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'],
-enabled: false,
-skippedOnce: false,
-soundId: 'ocean_waves',
-volume: 45,
-gradualVolume: true,
-vibration: false,
-vibrationPattern: 'Pulse',
-snoozeEnabled: true,
-snoozeDuration: 15,
-maxSnooze: 1,
-antiSnooze: false,
-smartWakeup: false,
-smartWindow: 15,
-heavySleeper: false,
-missions: [],
-missionDifficulty: 'Easy',
-missionCount: 1,
-randomMission: false,
-missionBeforeSnooze: false,
-motivationalMsg: 'Deep sleep consolidates everything you studied today.',
-spokenMessage: false,
-flashAlert: false,
-preventAccidental: false,
-holidayExclusion: false,
-linkedModule: 'sleep',
-specificDate: '',
-sharedWithFriends: false,
-},
-];
 const INITIAL_SLEEP_DATA: SleepRecordItem[] = [
 { day: 'Mon', hours: 7.4, bedtime: '10:40 PM', wakeup: '06:05 AM', quality: 88 },
 { day: 'Tue', hours: 6.8, bedtime: '11:15 PM', wakeup: '06:00 AM', quality: 80 },
@@ -618,28 +450,29 @@ if (days.length === 6 && !days.includes('Sun')) return 'Mon to Sat';
 return days.join(', ');
 }
 const getSecondsUntilAlarm = getStoredSecondsUntilAlarm;
-function formatCountdown(totalSec: number) {
-const h = Math.floor(totalSec / 3600);
-const m = Math.floor((totalSec % 3600) / 60);
-const s = totalSec % 60;
-  return `${String(h).padStart(2, '0')}h ${String(m).padStart(2, '0')}m ${String(s).padStart(2, '0')}s`;
+function normalizeAlarmCategory(catId: string | undefined): CoreAlarmCategoryId {
+if (!catId) return 'wakeup';
+const normalized = catId.trim().toLowerCase();
+if (normalized === 'bedtime') return 'bedtime';
+if (normalized === 'study' || normalized === 'revision' || normalized === 'mocktest' || normalized === 'focus') {
+  return 'study';
 }
+return 'wakeup';
+}
+
 function getCategoryMeta(
-  catId: AlarmCategoryId,
+  catId: AlarmCategoryId | string | undefined,
   colors?: ReturnType<typeof useSSDSTheme>['tokens']['colors'],
 ) {
-const category = ALARM_CATEGORIES.find((c) => c.id === catId) || ALARM_CATEGORIES[0];
+const coreId = normalizeAlarmCategory(catId);
+const category = ALARM_CATEGORIES.find((c) => c.id === coreId) || ALARM_CATEGORIES[0];
 if (!colors) return category;
-const categoryColors: Record<AlarmCategoryId, { color: string; bg: string }> = {
+const categoryColors: Record<CoreAlarmCategoryId, { color: string; bg: string }> = {
   wakeup: { color: colors.accent, bg: colors.warningBackground },
   study: { color: colors.secondary, bg: colors.secondaryLight },
-  revision: { color: colors.primary, bg: colors.primaryLight },
-  mocktest: { color: colors.danger, bg: colors.dangerBackground },
-  focus: { color: colors.secondaryDark, bg: colors.secondaryLight },
-  personal: { color: colors.info, bg: colors.infoBackground },
   bedtime: { color: colors.primary, bg: colors.primaryLight },
 };
-return { ...category, ...categoryColors[catId] };
+return { ...category, ...categoryColors[coreId] };
 }
 function getPalette(colors: ReturnType<typeof useSSDSTheme>['tokens']['colors']) {
 return {
@@ -670,7 +503,7 @@ charcoal: colors.backgroundTertiary,
 // ============================================================================
 // 4. REUSABLE NATIVE COMPONENTS (WHEEL PICKER, TOGGLE, AVATARS, CHARTS)
 // ============================================================================
-const WHEEL_ITEM_HEIGHT = 44;
+const WHEEL_ITEM_HEIGHT = 34;
 
 function parseAlarmSpecificDate(value: string): Date | null {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec((value || '').trim());
@@ -755,10 +588,10 @@ function WheelColumn({
           >
             <Text
               style={{
-                fontSize: selected ? 22 : 16,
-                fontWeight: selected ? '800' : '500',
-                color: selected ? accentColor : mutedColor,
-                opacity: selected ? 1 : Math.abs(idx - clampedIndex) === 1 ? 0.72 : 0.4,
+                fontSize: selected ? 20 : Math.abs(idx - clampedIndex) === 1 ? 14 : 12,
+                fontWeight: selected ? '800' : Math.abs(idx - clampedIndex) === 1 ? '600' : '500',
+                color: selected ? textColor : mutedColor,
+                opacity: selected ? 1 : Math.abs(idx - clampedIndex) === 1 ? 0.72 : 0.42,
                 fontVariant: ['tabular-nums'],
               }}
             >
@@ -774,83 +607,87 @@ function WheelColumn({
 function CustomToggle({
 value,
 onChange,
+activeColor,
+dark = false,
 }: {
 value: boolean;
 onChange: (next: boolean) => void;
 activeColor?: string;
 dark?: boolean;
 }) {
-return <SSDSSwitch checked={value} onChange={onChange} />;
+const anim = useRef(new Animated.Value(value ? 1 : 0)).current;
+useEffect(() => {
+  Animated.spring(anim, {
+    toValue: value ? 1 : 0,
+    useNativeDriver: true,
+    speed: 22,
+    bounciness: 6,
+  }).start();
+}, [value, anim]);
+const translateX = anim.interpolate({ inputRange: [0, 1], outputRange: [0, 18] });
+const trackOn = activeColor || (dark ? '#3b82f6' : '#1e242b');
+const trackOff = dark ? '#334155' : '#cbd5e1';
+return (
+  <Pressable
+    onPress={() => onChange(!value)}
+    accessibilityRole="switch"
+    accessibilityState={{ checked: value }}
+    hitSlop={6}
+    style={[styles.toggleTrack, { backgroundColor: value ? trackOn : trackOff }]}
+  >
+    <Animated.View style={[styles.toggleThumb, { transform: [{ translateX }] }]} />
+  </Pressable>
+);
 }
-function FriendBuddyAvatar({
-type = 'circle',
-size = 'md',
+function CompactVolumeSlider({
+value,
+onChange,
+accentColor,
+trackBg,
 }: {
-type?: 'circle' | 'square' | 'clover' | 'cloud';
-size?: 'sm' | 'md' | 'lg';
+value: number;
+onChange: (val: number) => void;
+accentColor: string;
+trackBg: string;
 }) {
-const px = size === 'lg' ? 80 : size === 'sm' ? 40 : 48;
-if (type === 'square') {
+const trackWidthRef = useRef(1);
+const calcValueFromX = useCallback(
+  (locationX: number) => {
+    const ratio = Math.max(0, Math.min(1, locationX / Math.max(1, trackWidthRef.current)));
+    onChange(Math.max(10, Math.round((ratio * 100) / 5) * 5));
+  },
+  [onChange],
+);
+const panResponder = useMemo(
+  () =>
+    PanResponder.create({
+      onStartShouldSetPanResponder: () => true,
+      onMoveShouldSetPanResponder: () => true,
+      onPanResponderGrant: (evt) => calcValueFromX(evt.nativeEvent.locationX),
+      onPanResponderMove: (evt) => calcValueFromX(evt.nativeEvent.locationX),
+    }),
+  [calcValueFromX],
+);
+const onLayout = (e: LayoutChangeEvent) => {
+  trackWidthRef.current = e.nativeEvent.layout.width;
+};
+const clamped = Math.max(0, Math.min(100, value));
 return (
-<Svg width={px} height={px} viewBox="0 0 80 80">
-<Rect x={6} y={6} width={68} height={68} rx={22} fill="#F59E0B" />
-<Circle cx={31} cy={36} r={6} fill="#FFFFFF" />
-<Circle cx={49} cy={36} r={6} fill="#FFFFFF" />
-<Circle cx={32} cy={37} r={3} fill="#1E293B" />
-<Circle cx={50} cy={37} r={3} fill="#1E293B" />
-<Path d="M24 33 L38 33 M42 33 L56 33" stroke="#1E293B" strokeWidth={2.5} strokeLinecap="round" />
-<Path d="M35 49 Q40 53 45 49" fill="none" stroke="#1E293B" strokeWidth={2.4} strokeLinecap="round" />
-</Svg>
+  <View style={styles.sliderContainer} onLayout={onLayout} {...panResponder.panHandlers}>
+    <View style={[styles.sliderTrackBg, { backgroundColor: trackBg }]}>
+      <View style={[styles.sliderTrackFill, { width: `${clamped}%`, backgroundColor: accentColor }]} />
+    </View>
+    <View
+      pointerEvents="none"
+      style={[
+        styles.sliderThumb,
+        { left: `${clamped}%`, backgroundColor: accentColor },
+      ]}
+    />
+  </View>
 );
 }
-if (type === 'clover') {
-return (
-<Svg width={px} height={px} viewBox="0 0 80 80">
-<Circle cx={26} cy={26} r={20} fill="#F59E0B" />
-<Circle cx={54} cy={26} r={20} fill="#F59E0B" />
-<Circle cx={26} cy={54} r={20} fill="#F59E0B" />
-<Circle cx={54} cy={54} r={20} fill="#F59E0B" />
-<Rect x={24} y={24} width={32} height={32} fill="#F59E0B" />
-<Circle cx={32} cy={35} r={6.5} fill="#FFFFFF" />
-<Circle cx={48} cy={35} r={6.5} fill="#FFFFFF" />
-<Circle cx={33.5} cy={35} r={3.4} fill="#1E293B" />
-<Circle cx={49.5} cy={35} r={3.4} fill="#1E293B" />
-<Rect x={31} y={46} width={18} height={7} rx={3.5} fill="#FFFFFF" stroke="#1E293B" strokeWidth={1.8} />
-<Line x1={37} y1={46} x2={37} y2={53} stroke="#1E293B" strokeWidth={1.2} />
-<Line x1={43} y1={46} x2={43} y2={53} stroke="#1E293B" strokeWidth={1.2} />
-</Svg>
-);
-}
-if (type === 'cloud') {
-return (
-<Svg width={px} height={px} viewBox="0 0 80 80">
-<Rect x={14} y={8} width={52} height={64} rx={14} fill="#333847" />
-<Circle cx={16} cy={22} r={12} fill="#333847" />
-<Circle cx={64} cy={22} r={12} fill="#333847" />
-<Circle cx={16} cy={40} r={12} fill="#333847" />
-<Circle cx={64} cy={40} r={12} fill="#333847" />
-<Circle cx={16} cy={58} r={12} fill="#333847" />
-<Circle cx={64} cy={58} r={12} fill="#333847" />
-<Circle cx={32} cy={34} r={6.5} fill="#FFFFFF" />
-<Circle cx={48} cy={34} r={6.5} fill="#FFFFFF" />
-<Circle cx={33.5} cy={34} r={3.4} fill="#0F172A" />
-<Circle cx={49.5} cy={34} r={3.4} fill="#0F172A" />
-<Path d="M33 46 Q40 54 47 46 Z" fill="#1E293B" />
-<Path d="M36 49 Q40 53 44 49" fill="#FB7185" />
-</Svg>
-);
-}
-return (
-<Svg width={px} height={px} viewBox="0 0 80 80">
-<Circle cx={40} cy={40} r={34} fill="#333847" />
-<Circle cx={33} cy={35} r={6.5} fill="#FFFFFF" />
-<Circle cx={47} cy={35} r={6.5} fill="#FFFFFF" />
-<Circle cx={34.5} cy={35} r={3.4} fill="#0F172A" />
-<Circle cx={48.5} cy={35} r={3.4} fill="#0F172A" />
-<Path d="M29 47 Q40 55 51 47" fill="none" stroke="#1E293B" strokeWidth={2.5} strokeLinecap="round" />
-</Svg>
-);
-}
+
 // Native SVG Sleep Duration Bar Chart (zero brittle chart library dependencies)
 function NativeSleepBarChart({ data, dark }: { data: SleepRecordItem[]; dark: boolean }) {
 const chartW = 310;
@@ -1212,14 +1049,28 @@ setBedtimeConfig,
 hydrated,
 } = useAlarmStore();
 const insets = useSafeAreaInsets();
-const [localDark, setLocalDark] = useState(Boolean(isDarkMode));
-const darkMode = isDarkMode !== undefined ? isDarkMode : localDark;
-const setDarkMode = (next: boolean) => {
-setLocalDark(next);
-if (onToggleDarkMode) onToggleDarkMode(next);
-};
+const darkMode = Boolean(isDarkMode);
 const { tokens } = useSSDSTheme();
 const P = useMemo(() => getPalette(tokens.colors), [tokens.colors]);
+const G = useMemo(() => ({
+  appBg: darkMode ? P.bg : '#f4f6fa',
+  surface: darkMode ? P.card : '#ffffff',
+  surfaceAlt: darkMode ? P.cardAlt : '#f1f5f9',
+  surfaceDisabled: darkMode ? P.cardAlt : 'rgba(241, 245, 249, 0.85)',
+  border: darkMode ? P.borderSubtle : 'rgba(226, 232, 240, 0.85)',
+  borderStrong: darkMode ? P.border : '#e2e8f0',
+  divider: darkMode ? P.borderSubtle : '#f1f5f9',
+  text: darkMode ? P.text : '#0f172a',
+  textSecondary: darkMode ? P.textSecondary : '#475569',
+  textMuted: darkMode ? P.textMuted : '#64748b',
+  textFaint: darkMode ? P.textMuted : '#94a3b8',
+  accentPrimary: darkMode ? P.primary : '#1e242b',
+  accentPrimaryText: darkMode ? P.textInverse : '#ffffff',
+  segmentedBg: darkMode ? P.cardAlt : 'rgba(226, 232, 240, 0.65)',
+  segmentedActiveBg: darkMode ? P.card : '#ffffff',
+  selectedCardBg: darkMode ? P.cardAlt : '#f8fafc',
+  selectedCardBorder: darkMode ? P.primary : '#0f172a',
+}), [darkMode, P]);
 const [activeScreen, setActiveScreen] = useState<AlarmScreenId>(initialScreen);
 const [editingAlarm, setEditingAlarm] = useState<AlarmItem | null>(null);
 const [ringingAlarm, setRingingAlarm] = useState<AlarmItem | null>(null);
@@ -1232,7 +1083,15 @@ alarmTitle: string;
 mins: number;
 secondsLeft: number;
 } | null>(null);
-const [dashboardCategory, setDashboardCategory] = useState<'all' | AlarmCategoryId>('all');
+type EditorPopupModal =
+  | null
+  | 'alarm-details'
+  | 'repeat-schedule'
+  | 'snooze-settings'
+  | 'system-ringtones'
+  | 'alarm-menu'
+  | 'confirm-delete';
+const [dashboardCategory, setDashboardCategory] = useState<'all' | CoreAlarmCategoryId>('all');
 const [openMenuId, setOpenMenuId] = useState<string | null>(null);
 const [previewSoundId, setPreviewSoundId] = useState<string | null>(null);
 const [toastMsg, setToastMsg] = useState<string | null>(null);
@@ -1240,14 +1099,17 @@ const [toastMsg, setToastMsg] = useState<string | null>(null);
 const [soundFilterCat, setSoundFilterCat] = useState('All');
 const [historyFilter, setHistoryFilter] = useState('All');
 const [historySearch, setHistorySearch] = useState('');
+const [systemRingtones, setSystemRingtones] = useState<(SystemRingtoneEntry & { badge?: string })[]>(FALLBACK_SYSTEM_RINGTONES);
 // Modals
-const [headerMenuOpen, setHeaderMenuOpen] = useState(false);
-const [showCategoryModal, setShowCategoryModal] = useState(false);
+const [editorModal, setEditorModal] = useState<EditorPopupModal>(null);
 const [showSpecificDatePicker, setShowSpecificDatePicker] = useState(false);
 const [themePreviewVisible, setThemePreviewVisible] = useState(false);
-const [showSaveConfirm, setShowSaveConfirm] = useState(false);
 const [showResetConfirm, setShowResetConfirm] = useState(false);
 const [showInviteFriendModal, setShowInviteFriendModal] = useState(false);
+// Seamless stage opacity & FAB animation (zero blink / zero slide)
+const stageOpacity = useRef(new Animated.Value(1)).current;
+const fabAnim = useRef(new Animated.Value(1)).current;
+const soundTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 // Modal Form Inputs
 const [inviteInput, setInviteInput] = useState('');
 // Real Supabase Friends & Accountability state
@@ -1307,19 +1169,65 @@ toastTimerRef.current = null;
 }, []);
 useEffect(() => () => {
 if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+if (soundTimerRef.current) clearTimeout(soundTimerRef.current);
+void stopNativeRingtonePreview().catch(() => {});
 }, []);
+const triggerSeamlessStage = useCallback(() => {
+stageOpacity.setValue(0.92);
+Animated.timing(stageOpacity, {
+  toValue: 1,
+  duration: 110,
+  easing: Easing.out(Easing.cubic),
+  useNativeDriver: true,
+}).start();
+}, [stageOpacity]);
+const navigateToScreen = useCallback((nextScreen: AlarmScreenId) => {
+if (soundTimerRef.current) {
+  clearTimeout(soundTimerRef.current);
+  soundTimerRef.current = null;
+}
+setPreviewSoundId(null);
+void stopNativeRingtonePreview().catch(() => {});
+setEditorModal(null);
+setOpenMenuId(null);
+setActiveScreen((prev) => {
+  if (prev !== nextScreen) triggerSeamlessStage();
+  return nextScreen;
+});
+}, [triggerSeamlessStage]);
+useEffect(() => {
+const showFab = activeScreen === 'dashboard';
+Animated.timing(fabAnim, {
+  toValue: showFab ? 1 : 0,
+  duration: 120,
+  easing: Easing.out(Easing.ease),
+  useNativeDriver: true,
+}).start();
+}, [activeScreen, fabAnim]);
 useEffect(() => {
 if (Platform.OS !== 'android') return undefined;
 const sub = BackHandler.addEventListener('hardwareBackPress', () => {
 if (activeScreen === 'ringing') return true;
+if (editorModal) {
+  setEditorModal(null);
+  return true;
+}
+if (activeScreen === 'editor-mission' || activeScreen === 'editor-sound') {
+  navigateToScreen('editor');
+  return true;
+}
+if (activeScreen === 'themes') {
+  navigateToScreen('settings');
+  return true;
+}
 if (activeScreen !== 'dashboard') {
-setActiveScreen('dashboard');
-return true;
+  navigateToScreen('dashboard');
+  return true;
 }
 return false;
 });
 return () => sub.remove();
-}, [activeScreen]);
+}, [activeScreen, editorModal, navigateToScreen]);
 const activeTheme = useMemo(
 () => ALARM_THEMES.find((t) => t.id === activeThemeId) || ALARM_THEMES[0],
 [activeThemeId]
@@ -1373,20 +1281,63 @@ return `${String(Math.floor(average / 60)).padStart(2, '0')}:${String(average % 
 streak: studyStreak,
 };
 }, [history, studyStreak]);
-// --- Sound Preview Simulation (tactile + visual playback state; hook expo-av Sound here for bundled MP3s) ---
-const toggleSoundPreview = (soundId: string) => {
-if (previewSoundId === soundId) {
+// --- Sound Preview & Native System Ringtone Picker ---
+const stopSoundPreview = useCallback(() => {
+if (soundTimerRef.current) {
+  clearTimeout(soundTimerRef.current);
+  soundTimerRef.current = null;
+}
 setPreviewSoundId(null);
-} else {
+void stopNativeRingtonePreview().catch(() => {});
+}, []);
+const toggleSoundPreview = useCallback((soundId: string, soundUri?: string, labelOverride?: string) => {
+if (previewSoundId === soundId) {
+  stopSoundPreview();
+  return;
+}
+stopSoundPreview();
 Vibration.vibrate(40);
 setPreviewSoundId(soundId);
 const track = SOUND_LIBRARY.find((s) => s.id === soundId);
-    showToast(`Previewing "${track?.name || soundId}"`);
-setTimeout(() => {
-setPreviewSoundId((cur) => (cur === soundId ? null : cur));
-}, 3200);
+const sysTrack = systemRingtones.find((s) => s.id === soundId);
+const label = labelOverride || track?.name || sysTrack?.title || soundId;
+showToast(`Previewing "${label}"`);
+if (soundUri || sysTrack?.uri || soundId.startsWith('sys-')) {
+  void previewNativeRingtone(soundUri || sysTrack?.uri || null).catch(() => {});
 }
-};
+soundTimerRef.current = setTimeout(() => {
+  setPreviewSoundId((cur) => (cur === soundId ? null : cur));
+  soundTimerRef.current = null;
+}, 3200);
+}, [previewSoundId, showToast, stopSoundPreview, systemRingtones]);
+const handleOpenSystemRingtones = useCallback(async () => {
+if (!editingAlarm) return;
+const currentUri = editingAlarm.soundUri || editingAlarm.ringtoneUri || null;
+const picked = await openNativeSystemRingtonePicker(currentUri).catch(() => ({ ok: false as const, reason: 'picker_unavailable' }));
+if (picked.ok) {
+  setEditingAlarm((prev) => (prev ? {
+    ...prev,
+    soundId: picked.id,
+    soundTitle: picked.title,
+    ringtoneTitle: picked.title,
+    soundUri: picked.uri,
+    ringtoneUri: picked.uri,
+  } : prev));
+  toggleSoundPreview(picked.id, picked.uri, picked.title);
+  showToast(`Selected "${picked.title}"`);
+  return;
+}
+if (picked.reason === 'cancelled') {
+  return;
+}
+const nativeRingtones = await getNativeSystemRingtones().catch(() => []);
+if (nativeRingtones.length > 0) {
+  setSystemRingtones(nativeRingtones);
+} else {
+  setSystemRingtones(FALLBACK_SYSTEM_RINGTONES);
+}
+setEditorModal('system-ringtones');
+}, [editingAlarm, showToast, toggleSoundPreview]);
 // --- Alarm CRUD ---
 const openCreateAlarm = (prefill: Partial<AlarmItem> = {}) => {
 setEditingAlarm({
@@ -1395,11 +1346,15 @@ hour: 6,
 minute: 30,
 title: '',
 description: '',
-category: 'study',
+category: 'wakeup',
 days: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri'],
 enabled: true,
 skippedOnce: false,
 soundId: settings.defaultRingtone,
+soundTitle: SOUND_LIBRARY.find((s) => s.id === settings.defaultRingtone)?.name || 'Sunrise',
+soundUri: '',
+ringtoneTitle: '',
+ringtoneUri: '',
 volume: settings.defaultVolume,
 gradualVolume: settings.gradualVolume,
 vibration: settings.vibration,
@@ -1435,7 +1390,7 @@ specificDate: '',
 sharedWithFriends: false,
 ...prefill,
 });
-setActiveScreen('editor');
+navigateToScreen('editor');
 };
 const openEditAlarm = (alarm: AlarmItem) => {
 setEditingAlarm({
@@ -1443,7 +1398,8 @@ setEditingAlarm({
   perMission: alarm.perMission ? { ...alarm.perMission } : undefined,
 });
 setOpenMenuId(null);
-setActiveScreen('editor');
+setEditorModal(null);
+navigateToScreen('editor');
 };
 const commitSaveAlarm = (testImmediately = false) => {
 if (!editingAlarm) return;
@@ -1467,12 +1423,12 @@ let next = cleaned;
 while (prev.some((a) => a.id === next.id)) next = { ...next, id: `alm-${Date.now()}-${Math.floor(Math.random() * 1000)}` };
 return [next, ...prev];
 });
-setShowSaveConfirm(false);
+setEditorModal(null);
 showToast(editingAlarm.id ? 'Alarm updated successfully' : 'New Smart Alarm created');
 if (testImmediately) {
 triggerAlarmRinging(cleaned);
 } else {
-setActiveScreen('dashboard');
+navigateToScreen('dashboard');
 }
 };
 const toggleAlarmEnabled = (id: string) => {
@@ -1579,6 +1535,10 @@ days: [],
 enabled: true,
 skippedOnce: false,
 soundId: settings.defaultRingtone,
+soundTitle: SOUND_LIBRARY.find((s) => s.id === settings.defaultRingtone)?.name || 'Sunrise',
+soundUri: '',
+ringtoneTitle: '',
+ringtoneUri: '',
 volume: settings.defaultVolume,
 gradualVolume: settings.gradualVolume,
 vibration: settings.vibration,
@@ -1623,6 +1583,7 @@ alarmId: alarm.id,
 atMillis: Date.now() + mins * 60 * 1000,
 title: alarm.title,
 soundId: alarm.soundId,
+soundUri: alarm.soundUri ?? alarm.ringtoneUri ?? '',
 volume: alarm.volume,
 vibration: alarm.vibration,
 gradualVolume: alarm.gradualVolume,
@@ -1939,71 +1900,229 @@ void loadFriendsDashboard();
 // ============================================================================
 // 9. SCREEN RENDERERS
 // ============================================================================
-// --- SCREEN 1: MAIN ALARM DASHBOARD ---
-const renderAlarmHeader = (
-  title: string,
-  subtitle: string,
-  onBackPress: () => void,
-  rightActions?: React.ReactNode,
-) => (
-  <SSDSScreenHeader
-    title={title}
-    subtitle={subtitle}
-    onBackPress={onBackPress}
-    rightActions={rightActions}
-  />
-);
+// --- FIXED TOP HEADER & FLOATING HORIZONTAL TABS ---
+const renderFixedHeader = () => {
+if (activeScreen === 'ringing' || activeScreen === 'morning') return null;
 
+if (activeScreen === 'editor') {
+return (
+  <View style={[styles.headerContainer, styles.headerEditorRow, { backgroundColor: G.surface, borderBottomColor: G.border }]}>
+    <Text style={[styles.headerTitleLg, { color: G.text }]}>
+      {editingAlarm?.id ? 'Edit Smart Alarm' : 'Add Smart Alarm'}
+    </Text>
+    <View style={styles.rowGap10}>
+      <TouchableOpacity
+        onPress={() => navigateToScreen('dashboard')}
+        activeOpacity={0.7}
+        style={styles.headerCancelBtn}
+      >
+        <Text style={[styles.headerCancelText, { color: G.textSecondary }]}>Cancel</Text>
+      </TouchableOpacity>
+      <TouchableOpacity
+        onPress={() => commitSaveAlarm(false)}
+        activeOpacity={0.85}
+        style={[styles.headerSaveBtn, { backgroundColor: G.accentPrimary }]}
+        testID="alarm-editor-save-btn"
+      >
+        <Text style={[styles.headerSaveText, { color: G.accentPrimaryText }]}>Save</Text>
+      </TouchableOpacity>
+    </View>
+  </View>
+);
+}
+
+if (activeScreen === 'editor-mission' || activeScreen === 'editor-sound') {
+const title = activeScreen === 'editor-mission' ? 'Heavy Sleeper Mode' : 'Sound & Vibration';
+const subtitle = activeScreen === 'editor-mission' ? 'Configure wake-up mission' : 'Choose tone, volume & alerts';
+return (
+  <View style={[styles.headerContainer, styles.headerRow, { backgroundColor: G.surface, borderBottomColor: G.border }]}>
+    <View style={styles.headerLeftGroup}>
+      <TouchableOpacity
+        onPress={() => navigateToScreen('editor')}
+        activeOpacity={0.7}
+        accessibilityRole="button"
+        accessibilityLabel="Back to editor"
+        style={styles.iconCircleBtn}
+      >
+        <ArrowLeft size={17} color={G.textSecondary} />
+      </TouchableOpacity>
+      <View style={styles.flexShrink1}>
+        <Text style={[styles.headerTitleMd, { color: G.text }]} numberOfLines={1}>{title}</Text>
+        <Text style={[styles.headerSubtitle, { color: G.textMuted }]} numberOfLines={1}>{subtitle}</Text>
+      </View>
+    </View>
+    <TouchableOpacity
+      onPress={() => navigateToScreen('editor')}
+      activeOpacity={0.85}
+      style={[styles.headerDoneBtn, { backgroundColor: G.accentPrimary }]}
+    >
+      <Text style={[styles.headerDoneText, { color: G.accentPrimaryText }]}>Done</Text>
+    </TouchableOpacity>
+  </View>
+);
+}
+
+if (activeScreen === 'settings') {
+return (
+  <View style={[styles.headerContainer, styles.headerRow, { backgroundColor: G.surface, borderBottomColor: G.border }]}>
+    <View style={styles.headerLeftGroup}>
+      <TouchableOpacity
+        onPress={() => navigateToScreen('dashboard')}
+        activeOpacity={0.7}
+        accessibilityRole="button"
+        accessibilityLabel="Back to Smart Alarm"
+        style={styles.iconCircleBtn}
+      >
+        <ArrowLeft size={17} color={G.textSecondary} />
+      </TouchableOpacity>
+      <View style={styles.flexShrink1}>
+        <Text style={[styles.headerTitle, { color: G.text }]} numberOfLines={1}>Alarm Settings</Text>
+        <Text style={[styles.headerSubtitle, { color: G.textMuted }]} numberOfLines={1}>Personalization & system defaults</Text>
+      </View>
+    </View>
+  </View>
+);
+}
+
+if (activeScreen === 'themes') {
+return (
+  <View style={[styles.headerContainer, styles.headerRow, { backgroundColor: G.surface, borderBottomColor: G.border }]}>
+    <View style={styles.headerLeftGroup}>
+      <TouchableOpacity
+        onPress={() => navigateToScreen('settings')}
+        activeOpacity={0.7}
+        accessibilityRole="button"
+        accessibilityLabel="Back to settings"
+        style={styles.iconCircleBtn}
+      >
+        <ArrowLeft size={17} color={G.textSecondary} />
+      </TouchableOpacity>
+      <View style={styles.flexShrink1}>
+        <Text style={[styles.headerTitle, { color: G.text }]} numberOfLines={1}>Alarm Themes</Text>
+        <Text style={[styles.headerSubtitle, { color: G.textMuted }]} numberOfLines={1}>{ALARM_THEMES.length} curated themes</Text>
+      </View>
+    </View>
+    <View style={styles.rowGap6}>
+      <TouchableOpacity
+        onPress={() => setThemePreviewVisible(true)}
+        activeOpacity={0.8}
+        accessibilityLabel="Preview alarm theme"
+        testID="alarm-theme-preview-btn"
+        style={[styles.outlineSmallBtn, { backgroundColor: G.surface, borderColor: G.borderStrong, flexDirection: 'row', alignItems: 'center', gap: 5 }]}
+      >
+        <Eye size={13} color={G.textSecondary} />
+        <Text style={[styles.outlineSmallBtnText, { color: G.textSecondary }]}>Preview</Text>
+      </TouchableOpacity>
+      <TouchableOpacity
+        onPress={() => navigateToScreen('settings')}
+        activeOpacity={0.85}
+        accessibilityLabel="Done selecting alarm theme"
+        testID="alarm-theme-done-btn"
+        style={[styles.headerDoneBtn, { backgroundColor: G.accentPrimary }]}
+      >
+        <Text style={[styles.headerDoneText, { color: G.accentPrimaryText }]}>Done</Text>
+      </TouchableOpacity>
+    </View>
+  </View>
+);
+}
+
+return (
+<View style={[styles.headerContainer, styles.headerRow, { backgroundColor: G.surface, borderBottomColor: G.border }]}>
+  <View style={styles.headerLeftGroup}>
+    <TouchableOpacity
+      onPress={() => {
+        if (onExitToHome) onExitToHome();
+        else showToast('Connected to Study Sakha Home');
+      }}
+      activeOpacity={0.7}
+      accessibilityRole="button"
+      accessibilityLabel="Back"
+      style={styles.iconCircleBtn}
+    >
+      <ArrowLeft size={17} color={G.textSecondary} />
+    </TouchableOpacity>
+    <View style={styles.flexShrink1}>
+      <Text style={[styles.headerTitle, { color: G.text }]} numberOfLines={1}>Smart Alarm</Text>
+      <Text style={[styles.headerSubtitle, { color: G.textMuted }]} numberOfLines={1}>Wake up. Show up. Stay consistent.</Text>
+    </View>
+  </View>
+  <TouchableOpacity
+    onPress={() => navigateToScreen('settings')}
+    activeOpacity={0.75}
+    accessibilityRole="button"
+    accessibilityLabel="Alarm Settings"
+    testID="alarm-header-settings-button"
+    style={[styles.settingsIconBtn, { backgroundColor: G.surfaceAlt }]}
+  >
+    <SettingsIcon size={17} color={G.textSecondary} />
+  </TouchableOpacity>
+</View>
+);
+};
+
+const renderHorizontalTabs = () => {
+const mainTabs: { id: AlarmScreenId; label: string; icon: React.ComponentType<{ size?: number; color?: string }> }[] = [
+  { id: 'dashboard', label: 'Home', icon: HomeIcon },
+  { id: 'sleep', label: 'Sleep', icon: BedDouble },
+  { id: 'stats', label: 'Analytics', icon: BarChart3 },
+  { id: 'history', label: 'History', icon: HistoryIcon },
+  { id: 'friends', label: 'Friends', icon: Users },
+];
+if (!mainTabs.some((t) => t.id === activeScreen)) return null;
+return (
+<View style={styles.tabsOuter}>
+  <ScrollView
+    horizontal
+    showsHorizontalScrollIndicator={false}
+    contentContainerStyle={styles.tabsTrack}
+  >
+    {mainTabs.map((tab) => {
+      const active = activeScreen === tab.id;
+      const IconComp = tab.icon;
+      return (
+        <TouchableOpacity
+          key={tab.id}
+          activeOpacity={0.8}
+          onPress={() => navigateToScreen(tab.id)}
+          testID={`alarm-tab-${tab.id}`}
+          style={[
+            styles.tabPill,
+            active
+              ? { backgroundColor: G.accentPrimary, borderColor: G.accentPrimary }
+              : [styles.tabPillInactive, { backgroundColor: G.surface, borderColor: G.border }],
+          ]}
+        >
+          <IconComp size={14} color={active ? G.accentPrimaryText : G.textSecondary} />
+          <Text style={[styles.tabPillText, { color: active ? G.accentPrimaryText : G.textSecondary }]}>
+            {tab.label}
+          </Text>
+        </TouchableOpacity>
+      );
+    })}
+  </ScrollView>
+</View>
+);
+};
+
+// --- SCREEN 1: MAIN ALARM DASHBOARD ---
 const renderDashboardScreen = () => {
 const filteredAlarms = alarms.filter((a) =>
-dashboardCategory === 'all' ? true : a.category === dashboardCategory
+dashboardCategory === 'all' ? true : normalizeAlarmCategory(a.category) === dashboardCategory
 );
 const nextFmt = nextAlarm ? formatAlarmTime(nextAlarm.hour, nextAlarm.minute, settings.use24h) : null;
-const actionMenuAlarm = filteredAlarms.find((alarm) => alarm.id === openMenuId) ?? null;
-const menuItems = [
-  { id: 'sleep', label: 'Sleep', icon: LucideIcons.BedDouble, onPress: () => setActiveScreen('sleep') },
-  { id: 'stats', label: 'Analytics', icon: LucideIcons.BarChart3, onPress: () => setActiveScreen('stats') },
-  { id: 'history', label: 'History', icon: LucideIcons.History, onPress: () => setActiveScreen('history') },
-  { id: 'friends', label: 'Friends', icon: LucideIcons.Users, onPress: () => setActiveScreen('friends') },
-  { id: 'settings', label: 'Settings', icon: LucideIcons.Settings, onPress: () => setActiveScreen('settings') },
+const filterOptions: { label: string; value: 'all' | CoreAlarmCategoryId }[] = [
+  { label: 'All', value: 'all' },
+  ...ALARM_CATEGORIES.map((cat) => ({ label: cat.label, value: cat.id })),
 ];
 return (
-<View style={{ flex: 1 }}>
-{renderAlarmHeader(
-  'Smart Alarm',
-  'Wake up. Show up. Stay consistent.',
-  () => {
-    if (onExitToHome) onExitToHome();
-    else showToast('Connected to Study Sakha Home');
-  },
-  <SSDSIconButton
-    icon={LucideIcons.MoreVertical}
-    label="Alarm menu"
-    onPress={() => setHeaderMenuOpen(true)}
-    testID="alarm-header-menu-button"
-  />,
-)}
-<SSDSActionMenu
-  open={headerMenuOpen}
-  onClose={() => setHeaderMenuOpen(false)}
-  title="Alarm"
-  items={menuItems}
-/>
-<SSDSActionMenu
-  open={Boolean(actionMenuAlarm)}
-  onClose={() => setOpenMenuId(null)}
-  title={actionMenuAlarm?.title ?? 'Alarm actions'}
-  items={actionMenuAlarm ? [
-    { id: 'preview', label: 'Preview Ringing', icon: LucideIcons.Play, onPress: () => triggerAlarmRinging(actionMenuAlarm) },
-    { id: 'edit', label: 'Edit Alarm', icon: LucideIcons.Pencil, onPress: () => openEditAlarm(actionMenuAlarm) },
-    { id: 'duplicate', label: 'Duplicate Alarm', icon: LucideIcons.Copy, onPress: () => duplicateAlarm(actionMenuAlarm) },
-    { id: 'skip', label: actionMenuAlarm.skippedOnce ? 'Restore Next' : 'Skip Next Alarm', icon: LucideIcons.SkipForward, onPress: () => skipNextAlarm(actionMenuAlarm.id) },
-    { id: 'delete', label: 'Delete Alarm', icon: LucideIcons.Trash2, destructive: true, onPress: () => deleteAlarm(actionMenuAlarm.id) },
-  ] : []}
-/>
-<ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 90, gap: 16 }}>
+<ScrollView
+  style={styles.flex1}
+  contentContainerStyle={styles.homeScrollContent}
+  showsVerticalScrollIndicator={false}
+>
 {Platform.OS === 'android' && permStatus && (!permStatus.canScheduleExactAlarms || !permStatus.canUseFullScreenIntent || !permStatus.notificationsEnabled) && (
-<SSDSBaseCard compact variant="filled" style={[styles.snoozeBanner, { backgroundColor: tokens.colors.dangerBackground, borderColor: tokens.colors.danger }]}>
+<View style={[styles.snoozeBanner, { backgroundColor: tokens.colors.dangerBackground, borderColor: tokens.colors.danger, borderWidth: 1, borderRadius: 14, padding: 12 }]}>
 <View style={{ flex: 1, paddingRight: 10 }}>
 <Text variant="InputLabel" color="danger">
 {!permStatus.canScheduleExactAlarms
@@ -2031,13 +2150,13 @@ return (
 >
 Enable
 </SSDSButton>
-</SSDSBaseCard>
+</View>
 )}
 {/* Active Snooze Banner */}
 {snoozedBanner && (
-<SSDSBaseCard compact variant="filled" style={[styles.snoozeBanner, { backgroundColor: tokens.colors.warningBackground, borderColor: tokens.colors.warning }]}>
+<View style={[styles.snoozeBanner, { backgroundColor: tokens.colors.warningBackground, borderColor: tokens.colors.warning, borderWidth: 1, borderRadius: 14, padding: 12 }]}>
 <View style={styles.rowCenter}>
-<Clock size={18} color={tokens.colors.warning} />
+<Clock size={16} color={tokens.colors.warning} />
 <View style={{ marginLeft: 10 }}>
 <Text variant="InputLabel" color="warning">
 Snoozed: {snoozedBanner.alarmTitle}
@@ -2048,220 +2167,192 @@ Ringing again in {Math.floor(snoozedBanner.secondsLeft / 60)}m {snoozedBanner.se
 </View>
 </View>
 <SSDSButton onPress={() => setSnoozedBanner(null)} size="small" variant="text">Dismiss</SSDSButton>
-</SSDSBaseCard>
+</View>
 )}
-{/* Next Alarm Hero Card */}
-<SSDSBaseCard variant="elevated" style={{ gap: 8 }}>
+{/* Hero Status Card */}
+<View style={[styles.gCard, { backgroundColor: G.surface, borderColor: G.border }]}>
 {nextAlarm && nextFmt ? (
-<>
-<View style={styles.rowBetween}>
-<View style={[styles.nextBadge, { backgroundColor: P.tealSoft, borderColor: P.teal }]}>
-<View style={[styles.tealDot, { backgroundColor: P.teal }]} />
-<Text variant="Overline" color="secondary">NEXT SCHEDULED ALARM</Text>
+<View style={styles.rowBetweenStart}>
+  <Pressable onPress={() => openEditAlarm(nextAlarm)} style={styles.flexShrink1}>
+    <View style={styles.activeBadge}>
+      <View style={styles.activeDot} />
+      <Text style={styles.activeBadgeText}>
+        {activeAlarms.length} Active Alarm{activeAlarms.length > 1 ? 's' : ''}
+      </Text>
+    </View>
+    <View style={styles.heroTimeRow}>
+      <Text style={[styles.heroTimeNum, { color: G.text }]}>{nextFmt.timeStr}</Text>
+      {!!nextFmt.period && <Text style={[styles.heroTimePeriod, { color: G.textSecondary }]}>{nextFmt.period}</Text>}
+    </View>
+    <Text style={[styles.heroNextText, { color: G.textMuted }]}>
+      Next: {formatAlarmOccurrenceLabel(nextAlarm, now) ?? getCategoryMeta(nextAlarm.category, tokens.colors).label} · {formatRepeatLabel(nextAlarm.days, nextAlarm.specificDate)}
+    </Text>
+  </Pressable>
+  <TouchableOpacity
+    activeOpacity={0.85}
+    onPress={() => openCreateAlarm()}
+    style={[styles.primaryBtn, { backgroundColor: G.accentPrimary }]}
+  >
+    <Text style={[styles.primaryBtnText, { color: G.accentPrimaryText }]}>Add Alarm</Text>
+  </TouchableOpacity>
 </View>
-<View style={[styles.heroCatPill, { backgroundColor: P.cardAlt }]}>
-<Text variant="Caption" color="textSecondary">
-{getCategoryMeta(nextAlarm.category, tokens.colors).label}
-</Text>
-</View>
-</View>
-<View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 6, marginTop: 12 }}>
-<Text variant="StatisticValue" style={[styles.heroTime, { color: P.text }]}>{nextFmt.timeStr}</Text>
-{!!nextFmt.period && <Text variant="BodySecondary" style={[styles.heroPeriod, { color: P.teal }]}>{nextFmt.period}</Text>}
-</View>
-<Text variant="CardTitle" style={{ color: P.text, marginTop: 4 }}>
-{nextAlarm.title}
-</Text>
-<Text variant="CardSubtitle" color="textSecondary" style={{ marginTop: 2 }}>
-{formatAlarmOccurrenceLabel(nextAlarm, now) ?? 'Scheduled'} · {formatRepeatLabel(nextAlarm.days, nextAlarm.specificDate)}
-</Text>
-<View style={[styles.rowGap8, { marginTop: 14 }]}>
-<SSDSButton
-  onPress={() => openEditAlarm(nextAlarm)}
-  size="small"
-  variant="outline"
-  leadingIcon={LucideIcons.Pencil}
-  style={{ flex: 1 }}
->
-  Edit
-</SSDSButton>
-<SSDSButton
-  onPress={() => toggleAlarmEnabled(nextAlarm.id)}
-  size="small"
-  variant="outline"
-  leadingIcon={LucideIcons.BellOff}
-  style={{ flex: 1 }}
->
-  Disable
-</SSDSButton>
-</View>
-</>
 ) : (
-<View style={{ alignItems: 'center', paddingVertical: 14 }}>
-<AlarmClock size={36} color={P.teal} />
-<Text variant="CardTitle" style={{ color: P.text, marginTop: 8 }}>
-No Active Alarms
-</Text>
-<Text variant="HelperText" color="textSecondary" style={{ marginTop: 4, textAlign: 'center' }}>
-Enable an alarm or create a new smart schedule.
-</Text>
-<SSDSButton
-  onPress={() => openCreateAlarm()}
-  size="small"
-  variant="primary"
-  style={styles.heroCreateBtn}
->
-Add Alarm
-</SSDSButton>
+<View style={styles.heroEmptyCenter}>
+  <View style={styles.mb8}>
+    <AlarmClock size={28} color={G.textSecondary} />
+  </View>
+  <Text style={[styles.heroTitle, { color: G.text }]}>No Active Alarms</Text>
+  <Text style={[styles.heroSubtitle, { color: G.textMuted }]}>Enable an alarm or create a new smart schedule.</Text>
+  <View style={styles.heroAddRow}>
+    <TouchableOpacity
+      activeOpacity={0.85}
+      onPress={() => openCreateAlarm()}
+      style={[styles.primaryBtn, { backgroundColor: G.accentPrimary }]}
+    >
+      <Text style={[styles.primaryBtnText, { color: G.accentPrimaryText }]}>Add Alarm</Text>
+    </TouchableOpacity>
+  </View>
 </View>
 )}
-</SSDSBaseCard>
-{/* Bulk Actions */}
-<View style={styles.rowBetween}>
-<Text variant="SectionTitle">All Alarms ({filteredAlarms.length})</Text>
-<View style={styles.rowGap8}>
-<SSDSButton onPress={() => toggleAllAlarms(true)} size="small" variant="text">Enable All</SSDSButton>
-<SSDSButton onPress={() => toggleAllAlarms(false)} size="small" variant="text">Disable All</SSDSButton>
+</View>
+{/* Section Header */}
+<View style={styles.sectionHeaderRow}>
+<Text style={[styles.sectionHeaderTitle, { color: G.text }]}>All Alarms ({alarms.length})</Text>
+<View style={styles.rowGap12}>
+<TouchableOpacity activeOpacity={0.7} onPress={() => toggleAllAlarms(true)}>
+  <Text style={[styles.bulkActionText, { color: G.textSecondary }]}>Enable All</Text>
+</TouchableOpacity>
+<TouchableOpacity activeOpacity={0.7} onPress={() => toggleAllAlarms(false)}>
+  <Text style={[styles.bulkActionText, { color: G.textSecondary }]}>Disable All</Text>
+</TouchableOpacity>
 </View>
 </View>
-{/* Category Filter Chips */}
-<ScrollView horizontal showsHorizontalScrollIndicator={false}>
-<SSDSSegmentedControl
-  options={[
-    { label: 'All', value: 'all' },
-    ...ALARM_CATEGORIES.map((cat) => ({ label: cat.label, value: cat.id })),
-  ]}
-  value={dashboardCategory}
-  onChange={setDashboardCategory}
-/>
-</ScrollView>
+{/* 4-Column Category Filter Strip */}
+<View style={[styles.segmentedBar4, { backgroundColor: G.segmentedBg }]}>
+{filterOptions.map((opt) => {
+  const active = dashboardCategory === opt.value;
+  return (
+    <TouchableOpacity
+      key={opt.value}
+      activeOpacity={0.8}
+      onPress={() => setDashboardCategory(opt.value)}
+      style={[styles.segmentedItem, active && [styles.segmentedItemActive, { backgroundColor: G.segmentedActiveBg }]]}
+    >
+      <Text style={[styles.segmentedText, { color: active ? G.text : G.textSecondary }]} numberOfLines={1}>
+        {opt.label}
+      </Text>
+    </TouchableOpacity>
+  );
+})}
+</View>
 {/* Alarm List or Empty State */}
 {filteredAlarms.length === 0 ? (
-<SSDSBaseCard style={[styles.emptyCard, { backgroundColor: P.card, borderColor: P.border }]}>
-<View style={[styles.emptyIconBox, { backgroundColor: P.tealSoft }]}>
-<AlarmClock size={28} color={P.teal} />
+<View style={[styles.emptyDashedCard, { backgroundColor: G.surface, borderColor: G.borderStrong }]}>
+  <Text style={[styles.emptyDashedTitle, { color: G.textSecondary }]}>
+    No alarms in this category
+  </Text>
+  <TouchableOpacity activeOpacity={0.7} onPress={() => openCreateAlarm()}>
+    <Text style={[styles.emptyDashedLink, { color: P.secondary }]}>Create one now</Text>
+  </TouchableOpacity>
 </View>
-<Text style={{ fontSize: 16, fontWeight: '800', color: P.text, marginTop: 10 }}>
-No alarms in this category
-</Text>
-<Text style={{ fontSize: 12, color: P.textSecondary, textAlign: 'center', marginTop: 4 }}>
-Build a consistent study & wake-up routine by creating your first Smart Alarm.
-</Text>
-</SSDSBaseCard>
 ) : (
-<View style={{ gap: 12 }}>
+<View style={styles.listGap10}>
 {filteredAlarms.map((alarm) => {
 const { timeStr, period } = formatAlarmTime(alarm.hour, alarm.minute, settings.use24h);
 const cat = getCategoryMeta(alarm.category, tokens.colors);
 const CatIcon = cat.icon;
-const isMenuOpen = openMenuId === alarm.id;
 const occurrenceLabel = alarm.enabled && !alarm.skippedOnce
   ? formatAlarmOccurrenceLabel(alarm, now)
   : null;
+const isActive = alarm.enabled && !alarm.skippedOnce;
 return (
-<SSDSBaseCard
-key={alarm.id}
-style={[
-{
-backgroundColor: P.card,
-borderColor: P.border,
-opacity: alarm.enabled && !alarm.skippedOnce ? 1 : 0.65,
-paddingVertical: 8,
-},
-]}
->
-<View style={styles.rowBetweenStart}>
 <Pressable
+  key={alarm.id}
   onPress={() => openEditAlarm(alarm)}
   accessibilityRole="button"
   accessibilityLabel={`Edit ${alarm.title}`}
-  style={{ flex: 1, paddingRight: 8 }}
+  style={[
+    styles.alarmCard,
+    isActive
+      ? { backgroundColor: G.surface, borderColor: G.borderStrong }
+      : { backgroundColor: G.surfaceDisabled, borderColor: G.border },
+  ]}
 >
-<View style={styles.badgeWrap}>
-<View style={[styles.miniBadge, { backgroundColor: cat.bg }]}>
-<CatIcon size={11} color={cat.color} />
-<Text style={[styles.miniBadgeText, { color: cat.color }]}>{cat.label}</Text>
+<View style={styles.rowBetweenCenter}>
+  <View style={styles.badgeWrapRow}>
+    <View style={[styles.catBadge, { backgroundColor: isActive ? G.surfaceAlt : G.surface }]}>
+      <CatIcon size={12} color={isActive ? G.textSecondary : G.textMuted} />
+      <Text style={[styles.catBadgeText, { color: isActive ? G.textSecondary : G.textMuted }]}>{cat.label}</Text>
+    </View>
+    {alarm.heavySleeper && (
+      <View style={[styles.missionBadge, darkMode && { backgroundColor: P.roseSoft }]}>
+        <Zap size={11} color="#e11d48" />
+        <Text style={styles.missionBadgeText}>Mission</Text>
+      </View>
+    )}
+    {alarm.smartWakeup && (
+      <View style={[styles.miniBadge, { backgroundColor: tokens.colors.warningBackground }]}>
+        <Sun size={11} color={tokens.colors.warning} />
+        <Text style={[styles.miniBadgeText, { color: tokens.colors.warning }]}>Smart {alarm.smartWindow}m</Text>
+      </View>
+    )}
+    {alarm.sharedWithFriends && (
+      <View style={[styles.miniBadge, { backgroundColor: tokens.colors.infoBackground }]}>
+        <Users size={11} color={tokens.colors.info} />
+        <Text style={[styles.miniBadgeText, { color: tokens.colors.info }]}>Squad</Text>
+      </View>
+    )}
+    {alarm.skippedOnce && (
+      <View style={[styles.miniBadge, { backgroundColor: G.surfaceAlt }]}>
+        <Text style={[styles.miniBadgeText, { color: G.textSecondary }]}>Skipped Next</Text>
+      </View>
+    )}
+  </View>
+  <View style={styles.rowGap6}>
+    <CustomToggle
+      value={alarm.enabled}
+      onChange={() => toggleAlarmEnabled(alarm.id)}
+      activeColor={G.accentPrimary}
+      dark={darkMode}
+    />
+    <TouchableOpacity
+      activeOpacity={0.7}
+      accessibilityLabel={`More actions for ${alarm.title}`}
+      onPress={() => {
+        setOpenMenuId(alarm.id);
+        setEditorModal('alarm-menu');
+      }}
+      style={styles.dotsBtn}
+    >
+      <LucideIcons.MoreVertical size={16} color={G.textMuted} />
+    </TouchableOpacity>
+  </View>
 </View>
-{alarm.heavySleeper && (
-<View style={[styles.miniBadge, { backgroundColor: P.roseSoft }]}>
-<Zap size={11} color={P.rose} />
-<Text style={[styles.miniBadgeText, { color: P.rose }]}>Mission</Text>
+<View style={styles.mt8}>
+  <View style={styles.alarmTimeRow}>
+    <Text style={[styles.alarmTimeNum, { color: isActive ? G.text : G.textSecondary }]}>{timeStr}</Text>
+    {!!period && (
+      <Text style={[styles.alarmTimePeriod, { color: isActive ? G.textSecondary : G.textMuted }]}>{period}</Text>
+    )}
+  </View>
+  <Text style={[styles.alarmRepeatText, { color: G.textMuted }]}>
+    {occurrenceLabel ? `${occurrenceLabel} · ${formatRepeatLabel(alarm.days, alarm.specificDate)}` : formatRepeatLabel(alarm.days, alarm.specificDate)}
+    {alarm.holidayExclusion ? ' · No holidays' : ''}
+  </Text>
 </View>
-)}
-{alarm.smartWakeup && (
-<View style={[styles.miniBadge, { backgroundColor: tokens.colors.warningBackground }]}>
-<Sun size={11} color={tokens.colors.warning} />
-<Text style={[styles.miniBadgeText, { color: tokens.colors.warning }]}>
-Smart {alarm.smartWindow}m
-</Text>
-</View>
-)}
-{alarm.sharedWithFriends && (
-<View style={[styles.miniBadge, { backgroundColor: tokens.colors.infoBackground }]}>
-<Users size={11} color={tokens.colors.info} />
-<Text style={[styles.miniBadgeText, { color: tokens.colors.info }]}>Squad</Text>
-</View>
-)}
-{alarm.skippedOnce && (
-<View style={[styles.miniBadge, { backgroundColor: P.cardAlt }]}>
-<Text style={[styles.miniBadgeText, { color: P.textSecondary }]}>Skipped Next</Text>
-</View>
-)}
-</View>
-<View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 5, marginTop: 6 }}>
-<Text style={[styles.alarmTimeText, { color: P.text }]}>{timeStr}</Text>
-{!!period && (
-<Text style={{ fontSize: 13, fontWeight: '700', color: P.textSecondary }}>{period}</Text>
-)}
-</View>
-<Text variant="CardTitle" numberOfLines={1} style={{ marginTop: 4 }}>
-{alarm.title}
-</Text>
-<Text variant="Caption" style={{ marginTop: 2 }}>
-{occurrenceLabel ? `${occurrenceLabel} · ${formatRepeatLabel(alarm.days, alarm.specificDate)}` : formatRepeatLabel(alarm.days, alarm.specificDate)}
-</Text>
 </Pressable>
-<View style={styles.rowCenter}>
-<CustomToggle
-value={alarm.enabled}
-onChange={() => toggleAlarmEnabled(alarm.id)}
-dark={darkMode}
-/>
-<SSDSIconButton
-icon={LucideIcons.MoreVertical}
-label={`More actions for ${alarm.title}`}
-onPress={() => setOpenMenuId(isMenuOpen ? null : alarm.id)}
-style={{ marginLeft: 4 }}
-/>
-</View>
-</View>
-</SSDSBaseCard>
 );
 })}
 </View>
 )}
 </ScrollView>
-{/* Floating Add Alarm Button */}
-<SSDSButton
-  onPress={() => openCreateAlarm()}
-  size="large"
-  variant="primary"
-  leadingIcon={LucideIcons.Plus}
-  style={{ borderRadius: 999 }}
-  containerStyle={[styles.fabWrap, { shadowColor: P.primary }]}
-  accessibilityLabel="Add Alarm"
->
-Add Alarm
-</SSDSButton>
-</View>
 );
 };
 // --- SCREEN 2: CREATE / EDIT ALARM ---
 const renderEditorScreen = () => {
 if (!editingAlarm) return null;
-const { timeStr, period } = formatAlarmTime(editingAlarm.hour, editingAlarm.minute, settings.use24h);
 const updateField = <K extends keyof AlarmItem>(k: K, v: AlarmItem[K]) =>
-setEditingAlarm((prev) => (prev ? { ...prev, [k]: v } : prev));
+  setEditingAlarm((prev) => (prev ? { ...prev, [k]: v } : prev));
 const hourItems12 = ['01', '02', '03', '04', '05', '06', '07', '08', '09', '10', '11', '12'] as const;
 const hourItems24 = Array.from({ length: 24 }, (_, i) => String(i).padStart(2, '0'));
 const minuteItems = Array.from({ length: 60 }, (_, i) => String(i).padStart(2, '0'));
@@ -2270,816 +2361,1291 @@ const selectedHourIndex = settings.use24h
   ? editingAlarm.hour
   : ((editingAlarm.hour % 12) === 0 ? 11 : (editingAlarm.hour % 12) - 1);
 const selectedPeriodIndex = editingAlarm.hour >= 12 ? 1 : 0;
-const selectedCategory = getCategoryMeta(editingAlarm.category, tokens.colors);
-const SelectedCategoryIcon = selectedCategory.icon;
-const toggleDay = (d: string) => {
-const exists = editingAlarm.days.includes(d);
-updateField('days', exists ? editingAlarm.days.filter((x) => x !== d) : [...editingAlarm.days, d]);
-updateField('specificDate', '');
+
+const sections: { label: string; onPress: () => void; testID: string }[] = [
+  { label: 'Alarm Details', onPress: () => setEditorModal('alarm-details'), testID: 'alarm-editor-row-details' },
+  { label: 'Repeat Schedule', onPress: () => setEditorModal('repeat-schedule'), testID: 'alarm-editor-row-repeat' },
+  { label: 'Heavy Sleeper Mode', onPress: () => navigateToScreen('editor-mission'), testID: 'alarm-editor-row-mission' },
+  { label: 'Sound & Vibration', onPress: () => navigateToScreen('editor-sound'), testID: 'alarm-editor-row-sound' },
+  { label: 'Snooze & Smart Wake-up', onPress: () => setEditorModal('snooze-settings'), testID: 'alarm-editor-row-snooze' },
+];
+
+return (
+<ScrollView
+  style={styles.flex1}
+  contentContainerStyle={styles.subScreenScrollContent}
+  showsVerticalScrollIndicator={false}
+>
+{/* Interactive Time Wheel Card */}
+<View style={[styles.cardCompact, { backgroundColor: G.surface, borderColor: G.border }]}>
+  <View style={styles.rowBetweenCenter}>
+    <Text style={[styles.microLabel, { color: G.textMuted }]}>TIME SELECTION</Text>
+    <TouchableOpacity
+      activeOpacity={0.75}
+      onPress={() => setSettings((s) => ({ ...s, use24h: !s.use24h }))}
+      style={[styles.formatToggleBtn, { backgroundColor: G.surface, borderColor: G.borderStrong }]}
+    >
+      <Text style={[styles.formatToggleText, { color: G.textSecondary }]}>
+        {settings.use24h ? '24-Hour' : '12-Hour'}
+      </Text>
+    </TouchableOpacity>
+  </View>
+  <View style={styles.wheelColumnsRow} testID="alarm-wheel-time-picker">
+    <View
+      pointerEvents="none"
+      style={[
+        styles.wheelSelectionBand,
+        {
+          backgroundColor: darkMode ? 'rgba(59, 130, 246, 0.14)' : 'rgba(241, 245, 249, 0.72)',
+          borderColor: darkMode ? P.primary : '#334155',
+        },
+      ]}
+    />
+    <View style={styles.wheelColumnWrap}>
+      <WheelColumn
+        testID="alarm-wheel-hour"
+        items={settings.use24h ? hourItems24 : hourItems12}
+        selectedIndex={selectedHourIndex}
+        onSelectIndex={(idx) => {
+          if (settings.use24h) {
+            updateField('hour', idx);
+          } else {
+            const hour12 = idx + 1;
+            const isPm = editingAlarm.hour >= 12;
+            const nextHour24 = isPm ? (hour12 % 12) + 12 : hour12 % 12;
+            updateField('hour', nextHour24);
+          }
+        }}
+        textColor={G.text}
+        mutedColor={G.textFaint}
+        accentColor={G.accentPrimary}
+      />
+    </View>
+    <Text style={[styles.wheelColon, { color: G.text }]}>:</Text>
+    <View style={styles.wheelColumnWrap}>
+      <WheelColumn
+        testID="alarm-wheel-minute"
+        items={minuteItems}
+        selectedIndex={editingAlarm.minute}
+        onSelectIndex={(idx) => updateField('minute', idx)}
+        textColor={G.text}
+        mutedColor={G.textFaint}
+        accentColor={G.accentPrimary}
+      />
+    </View>
+    {!settings.use24h && (
+      <View style={styles.wheelColumnWrap}>
+        <WheelColumn
+          testID="alarm-wheel-period"
+          items={periodItems}
+          selectedIndex={selectedPeriodIndex}
+          onSelectIndex={(idx) => {
+            if (idx === 0 && editingAlarm.hour >= 12) updateField('hour', editingAlarm.hour - 12);
+            if (idx === 1 && editingAlarm.hour < 12) updateField('hour', editingAlarm.hour + 12);
+          }}
+          textColor={G.text}
+          mutedColor={G.textFaint}
+          accentColor={G.accentPrimary}
+        />
+      </View>
+    )}
+  </View>
+  <Text style={[styles.wheelHint, { color: G.textFaint }]}>
+    Tap or swipe up/down on numbers to adjust time
+  </Text>
+</View>
+
+{/* 5 Minimal Section Rows */}
+{sections.map((sec) => (
+  <TouchableOpacity
+    key={sec.label}
+    activeOpacity={0.8}
+    onPress={sec.onPress}
+    testID={sec.testID}
+    style={[styles.editorSectionRow, { backgroundColor: G.surface, borderColor: G.border }]}
+  >
+    <Text style={[styles.settingRowTitle, { color: G.text }]}>{sec.label}</Text>
+    <ChevronRight size={16} color={G.textFaint} />
+  </TouchableOpacity>
+))}
+</ScrollView>
+);
 };
+// --- DEDICATED SUB-SCREEN: HEAVY SLEEPER MODE (NEUTRAL CARDS) ---
+const renderEditorMissionScreen = () => {
+if (!editingAlarm) return null;
+const updateField = <K extends keyof AlarmItem>(k: K, v: AlarmItem[K]) =>
+  setEditingAlarm((prev) => (prev ? { ...prev, [k]: v } : prev));
 const toggleMission = (mId: MissionId) => {
-const cur = editingAlarm.missions || [];
-const exists = cur.includes(mId);
-const next = exists ? cur.filter((x) => x !== mId) : [...cur, mId];
-const finalMissions = next.length > 0 ? next : [mId];
-updateField('missions', finalMissions);
-if (!editingAlarm.allowDuplicateMissions) {
-  updateField('missionCount', clampMissionCount(editingAlarm.missionCount, finalMissions, false));
-}
+  const cur = editingAlarm.missions || [];
+  const exists = cur.includes(mId);
+  const next = exists ? cur.filter((x) => x !== mId) : [...cur, mId];
+  const finalMissions = next.length > 0 ? next : [mId];
+  updateField('missions', finalMissions);
+  if (!editingAlarm.allowDuplicateMissions) {
+    updateField('missionCount', clampMissionCount(editingAlarm.missionCount, finalMissions, false));
+  }
 };
-const filteredSounds = SOUND_LIBRARY.filter((s) =>
-soundFilterCat === 'All' ? true : s.category === soundFilterCat
+const activeCount = clampMissionCount(
+  editingAlarm.missionCount,
+  editingAlarm.missions,
+  Boolean(editingAlarm.allowDuplicateMissions),
 );
 return (
-<View style={{ flex: 1 }}>
-<SSDSScreenHeader
-  title={editingAlarm.id ? 'Edit Smart Alarm' : 'Create Smart Alarm'}
-  rightActions={
-    <>
-      <SSDSButton onPress={() => setActiveScreen('dashboard')} size="small" variant="text">
-        Cancel
-      </SSDSButton>
-      <SSDSButton onPress={() => setShowSaveConfirm(true)} size="small" variant="primary">
-        Save
-      </SSDSButton>
-    </>
-  }
-/>
-<ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 28, gap: 16 }}>
-{/* A. Time Selection (Vertical Scrolling Wheel Picker) */}
-<SSDSBaseCard style={[styles.sectionCard, { backgroundColor: P.card, borderColor: P.borderSubtle }]}>
-<View style={styles.rowBetween}>
-<Text variant="Overline">TIME SELECTION</Text>
-<SSDSButton
-  onPress={() => setSettings((s) => ({ ...s, use24h: !s.use24h }))}
-  size="small"
-  variant="outline"
+<ScrollView
+  style={styles.flex1}
+  contentContainerStyle={styles.subScreenScrollContent}
+  showsVerticalScrollIndicator={false}
 >
-{settings.use24h ? '24-Hour' : '12-Hour'}
-</SSDSButton>
-</View>
-<View style={styles.wheelColumnsRow} testID="alarm-wheel-time-picker">
-<View
-pointerEvents="none"
-style={[
-styles.wheelSelectionBand,
-{ backgroundColor: P.tealSoft, borderColor: tokens.colors.borderSelected },
-]}
-/>
-<View style={styles.wheelColumnWrap}>
-<WheelColumn
-testID="alarm-wheel-hour"
-items={settings.use24h ? hourItems24 : hourItems12}
-selectedIndex={selectedHourIndex}
-onSelectIndex={(idx) => {
-  if (settings.use24h) {
-    updateField('hour', idx);
-  } else {
-    const hour12 = idx + 1;
-    const isPm = editingAlarm.hour >= 12;
-    const nextHour24 = isPm ? (hour12 % 12) + 12 : hour12 % 12;
-    updateField('hour', nextHour24);
-  }
-}}
-textColor={P.text}
-mutedColor={P.textMuted}
-accentColor={P.teal}
-/>
-</View>
-<Text style={{ fontSize: 22, fontWeight: '800', color: P.teal, marginHorizontal: 2 }}>:</Text>
-<View style={styles.wheelColumnWrap}>
-<WheelColumn
-testID="alarm-wheel-minute"
-items={minuteItems}
-selectedIndex={editingAlarm.minute}
-onSelectIndex={(idx) => updateField('minute', idx)}
-textColor={P.text}
-mutedColor={P.textMuted}
-accentColor={P.teal}
-/>
-</View>
-{!settings.use24h && (
-<View style={styles.wheelColumnWrap}>
-<WheelColumn
-testID="alarm-wheel-period"
-items={periodItems}
-selectedIndex={selectedPeriodIndex}
-onSelectIndex={(idx) => {
-  if (idx === 0 && editingAlarm.hour >= 12) updateField('hour', editingAlarm.hour - 12);
-  if (idx === 1 && editingAlarm.hour < 12) updateField('hour', editingAlarm.hour + 12);
-}}
-textColor={P.text}
-mutedColor={P.textMuted}
-accentColor={P.teal}
-/>
-</View>
-)}
-</View>
-</SSDSBaseCard>
-{/* B. Alarm Details */}
-<SSDSBaseCard style={[styles.sectionCard, { backgroundColor: P.card, borderColor: P.borderSubtle }]}>
-<Text variant="Overline" style={{ color: P.textMuted }}>ALARM DETAILS</Text>
-<SSDSBaseCard
-interactive
-compact
-onPress={() => setShowCategoryModal(true)}
-style={styles.categorySelectorRow}
-accessibilityLabel="Select alarm category"
-testID="alarm-category-selector"
->
-<View style={styles.rowCenter}>
-<View style={[styles.shortcutIconBox, { backgroundColor: selectedCategory.bg }]}>
-<SelectedCategoryIcon size={16} color={selectedCategory.color} />
-</View>
-<View style={{ marginLeft: 10 }}>
-<Text style={{ fontSize: 11, fontWeight: '600', color: P.textSecondary }}>Category</Text>
-<Text style={{ fontSize: 14, fontWeight: '800', color: P.text }}>{selectedCategory.label}</Text>
-</View>
-</View>
-<ChevronDown size={18} color={P.textSecondary} />
-</SSDSBaseCard>
-</SSDSBaseCard>
-{/* C. Repeat Schedule */}
-<SSDSBaseCard style={[styles.sectionCard, { backgroundColor: P.card, borderColor: P.borderSubtle }]}>
-<Text variant="Overline" style={{ color: P.textMuted }}>REPEAT SCHEDULE</Text>
-<View style={styles.rowBetween}>
-{DAYS_LIST.map((d) => {
-const active = editingAlarm.days.includes(d);
-return (
-<SSDSBaseCard
-key={d}
-compact
-interactive
-selected={active}
-onPress={() => toggleDay(d)}
-accessibilityLabel={`${d}, ${active ? 'selected' : 'not selected'}`}
-style={styles.dayCircle}
->
-<Text variant="Caption" color={active ? 'primary' : 'textSecondary'} style={{ fontWeight: '700' }}>
-{d.slice(0, 2)}
-</Text>
-</SSDSBaseCard>
-);
-})}
-</View>
-<View style={styles.badgeWrap}>
-{[
-{ label: 'Once', days: [] },
-{ label: 'Every day', days: [...DAYS_LIST] },
-{ label: 'Weekdays', days: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri'] },
-{ label: 'Weekends', days: ['Sat', 'Sun'] },
-].map((p) => {
-const selected = !editingAlarm.specificDate &&
-  editingAlarm.days.length === p.days.length &&
-  p.days.every((day) => editingAlarm.days.includes(day));
-return (
-<SSDSButton
-key={p.label}
-onPress={() => {
-  updateField('days', p.days);
-  updateField('specificDate', '');
-}}
-size="small"
-variant={selected ? 'secondary' : 'outline'}
->
-{p.label}
-</SSDSButton>
-);
-})}
-</View>
-<View style={styles.rowBetween}>
-<Text style={{ fontSize: 12, fontWeight: '700', color: P.text }}>Specific Date</Text>
-<SSDSButton
-onPress={() => setShowSpecificDatePicker(true)}
-size="small"
-variant="outline"
-accessibilityLabel="Select specific date"
-testID="alarm-specific-date-field"
-textStyle={{ color: editingAlarm.specificDate ? tokens.colors.textPrimary : tokens.colors.textMuted }}
->
-{editingAlarm.specificDate || 'Select date'}
-</SSDSButton>
-</View>
-<View style={styles.rowBetween}>
-<Text style={{ fontSize: 12, fontWeight: '700', color: P.text }}>Skip Public Holidays</Text>
-<CustomToggle
-value={editingAlarm.holidayExclusion}
-onChange={(v) => updateField('holidayExclusion', v)}
-dark={darkMode}
-/>
-</View>
-</SSDSBaseCard>
-{/* D. Heavy Sleeper Mode */}
-<SSDSBaseCard style={[styles.sectionCard, { backgroundColor: P.card, borderColor: P.rose }]}>
-<View style={styles.rowBetween}>
-<View style={styles.rowCenter}>
-<View style={[styles.shortcutIconBox, { backgroundColor: P.roseSoft }]}>
-<Zap size={16} color={P.rose} />
-</View>
-<View style={{ marginLeft: 10 }}>
-<Text style={{ fontSize: 14, fontWeight: '800', color: P.text }}>Heavy Sleeper Mode</Text>
-<Text style={{ fontSize: 11, color: P.textSecondary }}>Complete mission before dismissing</Text>
-</View>
-</View>
-<CustomToggle
-value={editingAlarm.heavySleeper}
-onChange={(v) => updateField('heavySleeper', v)}
-activeColor={P.rose}
-dark={darkMode}
-/>
-</View>
-{editingAlarm.heavySleeper && (
-<View style={{ gap: 10, marginTop: 6 }}>
-{MISSION_TYPES.map((m) => {
-const Icon = m.icon;
-const sel = editingAlarm.missions.includes(m.id);
-return (
-<SSDSBaseCard
-key={m.id}
-compact
-interactive
-selected={sel}
-onPress={() => toggleMission(m.id)}
-style={styles.missionSelectRow}
->
-<View style={[styles.rowCenter, { flex: 1 }]}>
-<View
-style={[
-styles.shortcutIconBox,
-{ backgroundColor: sel ? P.rose : P.cardAlt },
-]}
->
-<Icon size={16} color={sel ? P.textInverse : P.textSecondary} />
-</View>
-<View style={{ marginLeft: 10, flex: 1 }}>
-<Text style={{ fontSize: 12, fontWeight: '700', color: P.text }}>{m.name}</Text>
-<Text style={{ fontSize: 10, color: P.textSecondary }}>{m.desc}</Text>
-</View>
-</View>
-<View style={[styles.smallChipBtn, { backgroundColor: sel ? tokens.colors.primaryLight : P.cardAlt }]}>
-<Text variant="Caption" color={sel ? 'primary' : 'textSecondary'} style={{ fontWeight: '700' }}>
-{sel ? 'Selected' : m.badge}
-</Text>
-</View>
-</SSDSBaseCard>
-);
-})}
-<Text style={{ fontSize: 11, fontWeight: '700', color: P.textSecondary }}>Difficulty</Text>
-<SSDSSegmentedControl
-  fullWidth
-  options={(['Easy', 'Medium', 'Hard', 'Expert'] as MissionDifficulty[]).map((difficulty) => ({
-    label: difficulty,
-    value: difficulty,
-  }))}
-  value={editingAlarm.missionDifficulty}
-  onChange={(difficulty) => {
-    updateField('missionDifficulty', difficulty);
-    updateField('perMission', {
-      ...editingAlarm.perMission,
-      shakeTarget: defaultShakeTargetForDifficulty(difficulty),
-      stepsTarget: defaultStepsTargetForDifficulty(difficulty),
-    });
-  }}
-/>
-<Text variant="InputLabel">Mission Count</Text>
-<View style={styles.rowGap8}>
-{[1, 2, 3, 5].map((cnt) => {
-  const allowDups = Boolean(editingAlarm.allowDuplicateMissions);
-  const disabled = !allowDups && cnt > editingAlarm.missions.length;
-  const activeCount = clampMissionCount(editingAlarm.missionCount, editingAlarm.missions, allowDups);
-  return (
-<SSDSButton
-key={cnt}
-disabled={disabled}
-onPress={() => updateField('missionCount', cnt)}
-size="small"
-variant={activeCount === cnt ? 'secondary' : 'outline'}
-style={{ flex: 1 }}
->
-{cnt}
-</SSDSButton>
-  );
-})}
-</View>
-<View style={styles.rowBetween}>
-<Text style={{ fontSize: 12, fontWeight: '600', color: P.text }}>Allow Duplicate Missions</Text>
-<CustomToggle
-value={Boolean(editingAlarm.allowDuplicateMissions)}
-onChange={(v) => {
-  updateField('allowDuplicateMissions', v);
-  if (!v) {
-    updateField('missionCount', clampMissionCount(editingAlarm.missionCount, editingAlarm.missions, false));
-  }
-}}
-activeColor={P.rose}
-dark={darkMode}
-/>
-</View>
-<View style={styles.rowBetween}>
-<Text style={{ fontSize: 12, fontWeight: '600', color: P.text }}>Randomize Missions</Text>
-<CustomToggle
-value={editingAlarm.randomMission}
-onChange={(v) => updateField('randomMission', v)}
-activeColor={P.rose}
-dark={darkMode}
-/>
-</View>
-<View style={styles.rowBetween}>
-<Text style={{ fontSize: 12, fontWeight: '600', color: P.text }}>Require Mission before Snooze</Text>
-<CustomToggle
-value={editingAlarm.missionBeforeSnooze}
-onChange={(v) => updateField('missionBeforeSnooze', v)}
-activeColor={P.rose}
-dark={darkMode}
-/>
-</View>
-<Text variant="InputLabel">Retry Limit</Text>
-<SSDSSegmentedControl
-  fullWidth
-  options={[
-  { label: 'Unlimited', val: 0 },
-  { label: '3', val: 3 },
-  { label: '5', val: 5 },
-  { label: '10', val: 10 },
-].map((option) => ({ label: option.label, value: option.val }))}
-  value={editingAlarm.missionRetryLimit ?? 0}
-  onChange={(value) => updateField('missionRetryLimit', value)}
-/>
-<Text variant="InputLabel">Mission Timeout</Text>
-<SSDSSegmentedControl
-  fullWidth
-  options={[
-  { label: 'None', val: 0 },
-  { label: '60s', val: 60 },
-  { label: '120s', val: 120 },
-  { label: '180s', val: 180 },
-].map((option) => ({ label: option.label, value: option.val }))}
-  value={editingAlarm.missionTimeoutSeconds ?? 0}
-  onChange={(value) => updateField('missionTimeoutSeconds', value)}
-/>
-{editingAlarm.missions.includes('shake') && (
-<SSDSBaseCard compact style={[styles.rowBetween, { backgroundColor: P.cardAlt }]}>
-  <Text style={{ fontSize: 12, fontWeight: '700', color: P.text }}>
-    Shake Target: {clampShakeTarget(editingAlarm.perMission?.shakeTarget ?? defaultShakeTargetForDifficulty(editingAlarm.missionDifficulty))}
-  </Text>
-  <View style={{ gap: 8 }}>
-    <SSDSButton
-      onPress={() => {
-        const cur = clampShakeTarget(editingAlarm.perMission?.shakeTarget ?? defaultShakeTargetForDifficulty(editingAlarm.missionDifficulty));
-        updateField('perMission', { ...editingAlarm.perMission, shakeTarget: clampShakeTarget(cur - 10) });
-      }}
-      size="small"
-      variant="outline"
-    >
-      -10
-    </SSDSButton>
-    <SSDSButton
-      onPress={() => {
-        const cur = clampShakeTarget(editingAlarm.perMission?.shakeTarget ?? defaultShakeTargetForDifficulty(editingAlarm.missionDifficulty));
-        updateField('perMission', { ...editingAlarm.perMission, shakeTarget: clampShakeTarget(cur + 10) });
-      }}
-      size="small"
-      variant="outline"
-    >
-      +10
-    </SSDSButton>
+{/* Master Toggle Card (Neutral card, zero red border) */}
+<View style={[styles.cardCompact, styles.rowBetweenCenter, { backgroundColor: G.surface, borderColor: G.border }]}>
+  <View style={[styles.rowGap10, styles.flexShrink1]}>
+    <View style={[styles.neutralIconBox, { backgroundColor: G.surfaceAlt }]}>
+      <Zap size={15} color={G.textSecondary} />
+    </View>
+    <View style={styles.flexShrink1}>
+      <Text style={[styles.cardHeadingSm, { color: G.text }]}>Heavy Sleeper Mode</Text>
+      <Text style={[styles.subText10, { color: G.textMuted }]}>Complete mission before dismissing</Text>
+    </View>
   </View>
-</SSDSBaseCard>
-)}
-{editingAlarm.missions.includes('steps') && (
-<SSDSBaseCard compact style={[styles.rowBetween, { backgroundColor: P.cardAlt }]}>
-  <Text style={{ fontSize: 12, fontWeight: '700', color: P.text }}>
-    Steps Target: {clampStepsTarget(editingAlarm.perMission?.stepsTarget ?? defaultStepsTargetForDifficulty(editingAlarm.missionDifficulty))}
-  </Text>
-  <View style={styles.rowGap8}>
-    <SSDSButton
-      onPress={() => {
-        const cur = clampStepsTarget(editingAlarm.perMission?.stepsTarget ?? defaultStepsTargetForDifficulty(editingAlarm.missionDifficulty));
-        updateField('perMission', { ...editingAlarm.perMission, stepsTarget: clampStepsTarget(cur - 5) });
-      }}
-      size="small"
-      variant="outline"
-    >
-      -5
-    </SSDSButton>
-    <SSDSButton
-      onPress={() => {
-        const cur = clampStepsTarget(editingAlarm.perMission?.stepsTarget ?? defaultStepsTargetForDifficulty(editingAlarm.missionDifficulty));
-        updateField('perMission', { ...editingAlarm.perMission, stepsTarget: clampStepsTarget(cur + 5) });
-      }}
-      size="small"
-      variant="outline"
-    >
-      +5
-    </SSDSButton>
+  <CustomToggle
+    value={editingAlarm.heavySleeper}
+    onChange={(v) => updateField('heavySleeper', v)}
+    activeColor={G.accentPrimary}
+    dark={darkMode}
+  />
+</View>
+
+{/* Select Mission Section */}
+<View style={[styles.cardCompact, styles.gap8, { backgroundColor: G.surface, borderColor: G.border }, !editingAlarm.heavySleeper && styles.dimmedSection]}>
+  <Text style={[styles.microLabel, { color: G.textMuted }]}>SELECT MISSION</Text>
+  {MISSION_TYPES.map((m) => {
+    const Icon = m.icon;
+    const sel = editingAlarm.missions.includes(m.id);
+    return (
+      <TouchableOpacity
+        key={m.id}
+        activeOpacity={0.8}
+        onPress={() => {
+          toggleMission(m.id);
+          if (!editingAlarm.heavySleeper) updateField('heavySleeper', true);
+        }}
+        style={[
+          styles.missionOptionCard,
+          { backgroundColor: G.surface, borderColor: G.borderStrong },
+          sel && { borderColor: G.selectedCardBorder, backgroundColor: G.selectedCardBg },
+        ]}
+      >
+        <View style={[styles.rowGap10, styles.flexShrink1]}>
+          <View style={[styles.neutralIconBox, { backgroundColor: sel ? G.accentPrimary : G.surfaceAlt }]}>
+            <Icon size={16} color={sel ? G.accentPrimaryText : G.textSecondary} />
+          </View>
+          <View style={styles.flexShrink1}>
+            <Text style={[styles.missionNameText, { color: G.text }]}>{m.name}</Text>
+            <Text style={[styles.missionDescText, { color: G.textMuted }]}>{m.desc}</Text>
+          </View>
+        </View>
+        <View style={[styles.missionTagPill, { backgroundColor: sel ? G.borderStrong : G.surfaceAlt }]}>
+          <Text style={[styles.missionTagText, { color: sel ? G.text : G.textSecondary }]}>
+            {sel ? 'Selected' : m.badge}
+          </Text>
+        </View>
+      </TouchableOpacity>
+    );
+  })}
+</View>
+
+{/* Difficulty & Mission Count */}
+<View style={[styles.cardCompact, styles.gap14, { backgroundColor: G.surface, borderColor: G.border }]}>
+  <View>
+    <Text style={[styles.fieldHeading, { color: G.text }]}>Difficulty</Text>
+    <View style={[styles.segmentedBar4, { backgroundColor: G.segmentedBg }]}>
+      {(['Easy', 'Medium', 'Hard', 'Expert'] as MissionDifficulty[]).map((difficulty) => {
+        const active = editingAlarm.missionDifficulty === difficulty;
+        return (
+          <TouchableOpacity
+            key={difficulty}
+            activeOpacity={0.8}
+            onPress={() => {
+              updateField('missionDifficulty', difficulty);
+              updateField('perMission', {
+                ...editingAlarm.perMission,
+                shakeTarget: defaultShakeTargetForDifficulty(difficulty),
+                stepsTarget: defaultStepsTargetForDifficulty(difficulty),
+              });
+            }}
+            style={[styles.segmentedItem, active && [styles.segmentedItemActive, { backgroundColor: G.segmentedActiveBg }]]}
+          >
+            <Text style={[styles.segmentedText, { color: active ? G.text : G.textSecondary }]}>{difficulty}</Text>
+          </TouchableOpacity>
+        );
+      })}
+    </View>
   </View>
-</SSDSBaseCard>
-)}
-{editingAlarm.missions.includes('qr') && (
-<SSDSBaseCard compact style={{ backgroundColor: P.cardAlt, borderColor: P.borderSubtle, gap: 10 }}>
-  <View style={styles.rowBetween}>
-    <Text style={{ fontSize: 12, fontWeight: '700', color: P.text }}>Registered QR / Barcode</Text>
-    <Text style={{ fontSize: 11, fontWeight: '700', color: editingAlarm.perMission?.registeredQrCode ? P.teal : P.textMuted }}>
-      {editingAlarm.perMission?.registeredQrCode ? 'Registered' : 'Not registered'}
-    </Text>
+  <View>
+    <Text style={[styles.fieldHeading, { color: G.text }]}>Mission Count</Text>
+    <View style={styles.grid4}>
+      {[1, 2, 3, 5].map((cnt) => {
+        const allowDups = Boolean(editingAlarm.allowDuplicateMissions);
+        const disabled = !allowDups && cnt > editingAlarm.missions.length;
+        const active = activeCount === cnt;
+        return (
+          <TouchableOpacity
+            key={cnt}
+            disabled={disabled}
+            activeOpacity={0.8}
+            onPress={() => updateField('missionCount', cnt)}
+            style={[
+              styles.countPill,
+              { backgroundColor: G.selectedCardBg, borderColor: G.border },
+              active && { backgroundColor: G.surfaceAlt, borderColor: G.borderStrong },
+              disabled && { opacity: 0.4 },
+            ]}
+          >
+            <Text style={[styles.countPillText, { color: active ? G.text : G.textMuted }]}>{cnt}</Text>
+          </TouchableOpacity>
+        );
+      })}
+    </View>
   </View>
-  {editingAlarm.perMission?.registeredQrCode ? (
-    <SSDSBaseCard compact style={{ backgroundColor: P.card, gap: 2 }}>
-      <Text style={{ fontSize: 10, fontWeight: '700', color: P.textSecondary }}>
-        Format: {editingAlarm.perMission.registeredQrFormat || 'QR_CODE'}
+</View>
+
+{/* Mission Rules */}
+<View style={[styles.cardCompact, styles.gap12, { backgroundColor: G.surface, borderColor: G.border }]}>
+  <Text style={[styles.microLabel, { color: G.textMuted }]}>MISSION RULES</Text>
+  <View style={styles.rowBetweenCenter}>
+    <Text style={[styles.ruleText, { color: G.text }]}>Allow Duplicate Missions</Text>
+    <CustomToggle
+      value={Boolean(editingAlarm.allowDuplicateMissions)}
+      onChange={(v) => {
+        updateField('allowDuplicateMissions', v);
+        if (!v) {
+          updateField('missionCount', clampMissionCount(editingAlarm.missionCount, editingAlarm.missions, false));
+        }
+      }}
+      activeColor={G.accentPrimary}
+      dark={darkMode}
+    />
+  </View>
+  <View style={[styles.dividerRowBetween, { borderTopColor: G.divider }]}>
+    <Text style={[styles.ruleText, { color: G.text }]}>Randomize Missions</Text>
+    <CustomToggle
+      value={editingAlarm.randomMission}
+      onChange={(v) => updateField('randomMission', v)}
+      activeColor={G.accentPrimary}
+      dark={darkMode}
+    />
+  </View>
+  <View style={[styles.dividerRowBetween, { borderTopColor: G.divider }]}>
+    <Text style={[styles.ruleText, { color: G.text }]}>Require Mission before Snooze</Text>
+    <CustomToggle
+      value={editingAlarm.missionBeforeSnooze}
+      onChange={(v) => updateField('missionBeforeSnooze', v)}
+      activeColor={G.accentPrimary}
+      dark={darkMode}
+    />
+  </View>
+</View>
+
+{/* Retry Limit, Timeout & Per-Mission Targets */}
+<View style={[styles.cardCompact, styles.gap14, { backgroundColor: G.surface, borderColor: G.border }]}>
+  <View>
+    <Text style={[styles.fieldHeading, { color: G.text }]}>Retry Limit</Text>
+    <View style={[styles.segmentedBar4, { backgroundColor: G.segmentedBg }]}>
+      {[
+        { label: 'Unlim...', val: 0 },
+        { label: '3', val: 3 },
+        { label: '5', val: 5 },
+        { label: '10', val: 10 },
+      ].map((opt) => {
+        const active = (editingAlarm.missionRetryLimit ?? 0) === opt.val;
+        return (
+          <TouchableOpacity
+            key={opt.val}
+            activeOpacity={0.8}
+            onPress={() => updateField('missionRetryLimit', opt.val)}
+            style={[styles.segmentedItem, active && [styles.segmentedItemActive, { backgroundColor: G.segmentedActiveBg }]]}
+          >
+            <Text style={[styles.segmentedText, { color: active ? G.text : G.textSecondary }]} numberOfLines={1}>
+              {opt.label}
+            </Text>
+          </TouchableOpacity>
+        );
+      })}
+    </View>
+  </View>
+  <View>
+    <Text style={[styles.fieldHeading, { color: G.text }]}>Mission Timeout</Text>
+    <View style={[styles.segmentedBar4, { backgroundColor: G.segmentedBg }]}>
+      {[
+        { label: 'None', val: 0 },
+        { label: '60s', val: 60 },
+        { label: '120s', val: 120 },
+        { label: '180s', val: 180 },
+      ].map((opt) => {
+        const active = (editingAlarm.missionTimeoutSeconds ?? 0) === opt.val;
+        return (
+          <TouchableOpacity
+            key={opt.val}
+            activeOpacity={0.8}
+            onPress={() => updateField('missionTimeoutSeconds', opt.val)}
+            style={[styles.segmentedItem, active && [styles.segmentedItemActive, { backgroundColor: G.segmentedActiveBg }]]}
+          >
+            <Text style={[styles.segmentedText, { color: active ? G.text : G.textSecondary }]}>{opt.label}</Text>
+          </TouchableOpacity>
+        );
+      })}
+    </View>
+  </View>
+
+  {editingAlarm.missions.includes('shake') && (
+    <View style={[styles.stepsTargetBox, { borderColor: G.borderStrong }]}>
+      <Text style={[styles.boldSlate900, { color: G.text }]}>
+        Shake Target: {clampShakeTarget(editingAlarm.perMission?.shakeTarget ?? defaultShakeTargetForDifficulty(editingAlarm.missionDifficulty))}
       </Text>
-      <Text numberOfLines={2} style={{ fontSize: 12, fontWeight: '700', color: P.text }}>
-        {editingAlarm.perMission.registeredQrCode}
-      </Text>
-    </SSDSBaseCard>
-  ) : (
-    <Text style={{ fontSize: 11, color: P.textSecondary }}>
-      Scan a QR code or barcode before saving so only that code can dismiss this alarm.
-    </Text>
+      <View style={styles.rowGap6}>
+        <TouchableOpacity
+          activeOpacity={0.75}
+          onPress={() => {
+            const cur = clampShakeTarget(editingAlarm.perMission?.shakeTarget ?? defaultShakeTargetForDifficulty(editingAlarm.missionDifficulty));
+            updateField('perMission', { ...editingAlarm.perMission, shakeTarget: clampShakeTarget(cur - 10) });
+          }}
+          style={[styles.outlineSmallBtn, { backgroundColor: G.surface, borderColor: G.borderStrong }]}
+        >
+          <Text style={[styles.outlineSmallBtnText, { color: G.textSecondary }]}>-10</Text>
+        </TouchableOpacity>
+        <TouchableOpacity
+          activeOpacity={0.75}
+          onPress={() => {
+            const cur = clampShakeTarget(editingAlarm.perMission?.shakeTarget ?? defaultShakeTargetForDifficulty(editingAlarm.missionDifficulty));
+            updateField('perMission', { ...editingAlarm.perMission, shakeTarget: clampShakeTarget(cur + 10) });
+          }}
+          style={[styles.outlineSmallBtn, { backgroundColor: G.surface, borderColor: G.borderStrong }]}
+        >
+          <Text style={[styles.outlineSmallBtnText, { color: G.textSecondary }]}>+10</Text>
+        </TouchableOpacity>
+      </View>
+    </View>
   )}
-  <View style={{ gap: 8 }}>
-    <SSDSButton
-      disabled={missionSetupBusy}
-      testID="alarm-editor-qr-scan"
-      onPress={async () => {
-        setMissionSetupBusy(true);
-        try {
-          const targetId = editingAlarm.id || `alm-${Date.now()}`;
-          const res = await captureNativeBarcode();
-          if (res.ok) {
+
+  {editingAlarm.missions.includes('steps') && (
+    <View style={[styles.stepsTargetBox, { borderColor: G.borderStrong }]}>
+      <Text style={[styles.boldSlate900, { color: G.text }]}>
+        Steps Target: {clampStepsTarget(editingAlarm.perMission?.stepsTarget ?? defaultStepsTargetForDifficulty(editingAlarm.missionDifficulty))}
+      </Text>
+      <View style={styles.rowGap6}>
+        <TouchableOpacity
+          activeOpacity={0.75}
+          onPress={() => {
+            const cur = clampStepsTarget(editingAlarm.perMission?.stepsTarget ?? defaultStepsTargetForDifficulty(editingAlarm.missionDifficulty));
+            updateField('perMission', { ...editingAlarm.perMission, stepsTarget: clampStepsTarget(cur - 5) });
+          }}
+          style={[styles.outlineSmallBtn, { backgroundColor: G.surface, borderColor: G.borderStrong }]}
+        >
+          <Text style={[styles.outlineSmallBtnText, { color: G.textSecondary }]}>-5</Text>
+        </TouchableOpacity>
+        <TouchableOpacity
+          activeOpacity={0.75}
+          onPress={() => {
+            const cur = clampStepsTarget(editingAlarm.perMission?.stepsTarget ?? defaultStepsTargetForDifficulty(editingAlarm.missionDifficulty));
+            updateField('perMission', { ...editingAlarm.perMission, stepsTarget: clampStepsTarget(cur + 5) });
+          }}
+          style={[styles.outlineSmallBtn, { backgroundColor: G.surface, borderColor: G.borderStrong }]}
+        >
+          <Text style={[styles.outlineSmallBtnText, { color: G.textSecondary }]}>+5</Text>
+        </TouchableOpacity>
+      </View>
+    </View>
+  )}
+
+  {editingAlarm.missions.includes('qr') && (
+    <View style={[styles.gap8, { borderRadius: 12, borderWidth: 1, borderColor: G.borderStrong, padding: 12, backgroundColor: G.selectedCardBg }]}>
+      <View style={styles.rowBetweenCenter}>
+        <Text style={[styles.boldSlate900, { color: G.text }]}>Registered QR / Barcode</Text>
+        <Text style={{ fontSize: 11, fontWeight: '700', color: editingAlarm.perMission?.registeredQrCode ? P.teal : G.textFaint }}>
+          {editingAlarm.perMission?.registeredQrCode ? 'Registered' : 'Not registered'}
+        </Text>
+      </View>
+      {editingAlarm.perMission?.registeredQrCode ? (
+        <View style={{ backgroundColor: G.surface, borderRadius: 10, padding: 10, borderWidth: 1, borderColor: G.border }}>
+          <Text style={{ fontSize: 10, fontWeight: '700', color: G.textSecondary }}>
+            Format: {editingAlarm.perMission.registeredQrFormat || 'QR_CODE'}
+          </Text>
+          <Text numberOfLines={2} style={{ fontSize: 12, fontWeight: '700', color: G.text, marginTop: 2 }}>
+            {editingAlarm.perMission.registeredQrCode}
+          </Text>
+        </View>
+      ) : (
+        <Text style={[styles.subText10, { color: G.textMuted }]}>
+          Scan a QR code or barcode before saving so only that code can dismiss this alarm.
+        </Text>
+      )}
+      <SSDSButton
+        disabled={missionSetupBusy}
+        testID="alarm-editor-qr-scan"
+        onPress={async () => {
+          setMissionSetupBusy(true);
+          try {
+            const targetId = editingAlarm.id || `alm-${Date.now()}`;
+            const res = await captureNativeBarcode();
+            if (res.ok) {
+              setEditingAlarm((prev) => (
+                prev
+                  ? {
+                      ...prev,
+                      id: prev.id || targetId,
+                      perMission: {
+                        ...prev.perMission,
+                        registeredQrCode: res.code,
+                        registeredQrFormat: res.format,
+                      },
+                    }
+                  : prev
+              ));
+              showToast(`Registered ${res.format}: ${res.code}`);
+            } else {
+              showToast(formatMissionFailure(res.reason));
+            }
+          } finally {
+            setMissionSetupBusy(false);
+          }
+        }}
+        size="small"
+        variant="primary"
+        fullWidth
+      >
+        {missionSetupBusy ? 'Scanning...' : editingAlarm.perMission?.registeredQrCode ? 'Replace QR / Barcode' : 'Scan & Register QR / Barcode'}
+      </SSDSButton>
+      {!!editingAlarm.perMission?.registeredQrCode && (
+        <SSDSButton
+          disabled={missionSetupBusy}
+          testID="alarm-editor-qr-remove"
+          onPress={() => {
             setEditingAlarm((prev) => (
               prev
                 ? {
                     ...prev,
-                    id: prev.id || targetId,
                     perMission: {
                       ...prev.perMission,
-                      registeredQrCode: res.code,
-                      registeredQrFormat: res.format,
+                      registeredQrCode: '',
+                      registeredQrFormat: undefined,
                     },
                   }
                 : prev
             ));
-            showToast(`Registered ${res.format}: ${res.code}`);
-          } else {
-            showToast(formatMissionFailure(res.reason));
-          }
-        } finally {
-          setMissionSetupBusy(false);
-        }
-      }}
-      size="small"
-      variant="primary"
-      fullWidth
-    >
-      {missionSetupBusy ? 'Scanning...' : editingAlarm.perMission?.registeredQrCode ? 'Replace QR / Barcode' : 'Scan & Register QR / Barcode'}
-    </SSDSButton>
-    {!!editingAlarm.perMission?.registeredQrCode && (
+            showToast('Registered QR / Barcode removed');
+          }}
+          size="small"
+          variant="outline"
+          fullWidth
+        >
+          Remove
+        </SSDSButton>
+      )}
+    </View>
+  )}
+
+  {editingAlarm.missions.includes('photo') && (
+    <View style={[styles.gap8, { borderRadius: 12, borderWidth: 1, borderColor: G.borderStrong, padding: 12, backgroundColor: G.selectedCardBg }]}>
+      <View style={styles.rowBetweenCenter}>
+        <Text style={[styles.boldSlate900, { color: G.text }]}>Reference Photo</Text>
+        <Text style={{ fontSize: 11, fontWeight: '700', color: editingAlarm.perMission?.referencePhotoUri ? P.teal : G.textFaint }}>
+          {editingAlarm.perMission?.referencePhotoUri ? 'Registered' : 'Not registered'}
+        </Text>
+      </View>
+      {editingAlarm.perMission?.referencePhotoUri ? (
+        <Image
+          source={{ uri: editingAlarm.perMission.referencePhotoUri }}
+          style={{ width: '100%', height: 120, borderRadius: 10, backgroundColor: G.surface }}
+          resizeMode="cover"
+          testID="alarm-editor-photo-preview"
+        />
+      ) : (
+        <Text style={[styles.subText10, { color: G.textMuted }]}>
+          Capture a reference photo of a location or object before scheduling this alarm.
+        </Text>
+      )}
       <SSDSButton
         disabled={missionSetupBusy}
-        testID="alarm-editor-qr-remove"
-        onPress={() => {
-          setEditingAlarm((prev) => (
-            prev
-              ? {
-                  ...prev,
-                  perMission: {
-                    ...prev.perMission,
-                    registeredQrCode: '',
-                    registeredQrFormat: undefined,
-                  },
-                }
-              : prev
-          ));
-          showToast('Registered QR / Barcode removed');
+        testID="alarm-editor-photo-capture"
+        onPress={async () => {
+          setMissionSetupBusy(true);
+          try {
+            const targetId = editingAlarm.id || `alm-${Date.now()}`;
+            if (!editingAlarm.id) updateField('id', targetId);
+            const res = await captureNativeReferencePhoto(targetId);
+            if (res.ok) {
+              setEditingAlarm((prev) => (
+                prev
+                  ? {
+                      ...prev,
+                      id: prev.id || targetId,
+                      perMission: {
+                        ...prev.perMission,
+                        referencePhotoUri: res.referenceUri,
+                      },
+                    }
+                  : prev
+              ));
+              showToast('Reference photo saved');
+            } else {
+              showToast(formatMissionFailure(res.reason));
+            }
+          } finally {
+            setMissionSetupBusy(false);
+          }
         }}
         size="small"
-        variant="outline"
+        variant="primary"
         fullWidth
       >
-        Remove
+        {missionSetupBusy ? 'Opening Camera...' : editingAlarm.perMission?.referencePhotoUri ? 'Replace Photo' : 'Capture Reference Photo'}
       </SSDSButton>
+      {!!editingAlarm.perMission?.referencePhotoUri && (
+        <SSDSButton
+          disabled={missionSetupBusy}
+          testID="alarm-editor-photo-remove"
+          onPress={() => {
+            const alarmIdToDelete = editingAlarm.id;
+            if (alarmIdToDelete) {
+              void deleteNativeReferencePhoto(alarmIdToDelete).catch(() => {});
+            }
+            setEditingAlarm((prev) => (
+              prev
+                ? {
+                    ...prev,
+                    perMission: {
+                      ...prev.perMission,
+                      referencePhotoUri: undefined,
+                    },
+                  }
+                : prev
+            ));
+            showToast('Reference photo removed');
+          }}
+          size="small"
+          variant="outline"
+          fullWidth
+        >
+          Remove
+        </SSDSButton>
+      )}
+      <View style={[styles.segmentedBar4, { backgroundColor: G.segmentedBg }]}>
+        {[50, 65, 75, 85].map((pct) => {
+          const currentPct = clampPhotoThreshold(
+            editingAlarm.perMission?.photoSimilarityThreshold ?? DEFAULT_PHOTO_SIMILARITY_THRESHOLD,
+          );
+          const active = currentPct === pct;
+          return (
+            <TouchableOpacity
+              key={pct}
+              activeOpacity={0.8}
+              onPress={() => updateField('perMission', { ...editingAlarm.perMission, photoSimilarityThreshold: pct })}
+              style={[styles.segmentedItem, active && [styles.segmentedItemActive, { backgroundColor: G.segmentedActiveBg }]]}
+            >
+              <Text style={[styles.segmentedText, { color: active ? G.text : G.textSecondary }]}>{pct}%</Text>
+            </TouchableOpacity>
+          );
+        })}
+      </View>
+    </View>
+  )}
+</View>
+</ScrollView>
+);
+};
+
+// --- DEDICATED SUB-SCREEN: SOUND & VIBRATION ---
+const renderEditorSoundScreen = () => {
+if (!editingAlarm) return null;
+const updateField = <K extends keyof AlarmItem>(k: K, v: AlarmItem[K]) =>
+  setEditingAlarm((prev) => (prev ? { ...prev, [k]: v } : prev));
+const filteredSounds = SOUND_LIBRARY.filter((s) =>
+  soundFilterCat === 'All' ? true : s.category === soundFilterCat
+);
+const isSystemRingtoneSelected = Boolean(
+  editingAlarm.soundUri ||
+  editingAlarm.ringtoneUri ||
+  editingAlarm.soundId.startsWith('sys-') ||
+  editingAlarm.soundId.startsWith('system:')
+);
+const selectedSystemLabel = editingAlarm.ringtoneTitle || editingAlarm.soundTitle || 'System Ringtone';
+
+return (
+<ScrollView
+  style={styles.flex1}
+  contentContainerStyle={styles.subScreenScrollContent}
+  showsVerticalScrollIndicator={false}
+>
+{/* App Alarm Sounds */}
+<View style={[styles.cardCompact, styles.gap12, { backgroundColor: G.surface, borderColor: G.border }]}>
+  <Text style={[styles.microLabel, { color: G.textMuted }]}>APP ALARM SOUNDS</Text>
+  <View style={[styles.scrollFilterOuter, { backgroundColor: G.segmentedBg }]}>
+    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.rowGap4}>
+      {SOUND_CATEGORIES.map((cat) => {
+        const active = soundFilterCat === cat;
+        return (
+          <TouchableOpacity
+            key={cat}
+            activeOpacity={0.8}
+            onPress={() => setSoundFilterCat(cat)}
+            style={[styles.scrollFilterBtn, active && [styles.segmentedItemActive, { backgroundColor: G.segmentedActiveBg }]]}
+          >
+            <Text style={[styles.segmentedText, { color: active ? G.text : G.textSecondary }]}>{cat}</Text>
+          </TouchableOpacity>
+        );
+      })}
+    </ScrollView>
+  </View>
+  <View style={styles.soundCardsGrid}>
+    {filteredSounds.map((s) => {
+      const selected = !isSystemRingtoneSelected && editingAlarm.soundId === s.id;
+      const playing = previewSoundId === s.id;
+      return (
+        <Pressable
+          key={s.id}
+          onPress={() => {
+            setEditingAlarm((prev) => (prev ? {
+              ...prev,
+              soundId: s.id,
+              soundTitle: s.name,
+              soundUri: '',
+              ringtoneTitle: '',
+              ringtoneUri: '',
+            } : prev));
+          }}
+          testID={`alarm-sound-card-${s.id}`}
+          style={[
+            styles.soundCardGridItem,
+            { backgroundColor: G.surface, borderColor: G.borderStrong },
+            selected && { borderColor: G.selectedCardBorder, backgroundColor: G.selectedCardBg },
+          ]}
+        >
+          <View style={styles.rowBetweenCenter}>
+            <Music size={15} color={selected ? G.accentPrimary : G.textSecondary} />
+            <TouchableOpacity
+              activeOpacity={0.8}
+              accessibilityLabel={playing ? `Pause ${s.name}` : `Play ${s.name}`}
+              onPress={() => toggleSoundPreview(s.id, undefined, s.name)}
+              style={[
+                styles.playCircleBtn,
+                { backgroundColor: playing ? G.accentPrimary : G.surfaceAlt },
+              ]}
+            >
+              {playing ? (
+                <LucideIcons.Square size={10} color={G.accentPrimaryText} fill={G.accentPrimaryText} />
+              ) : (
+                <LucideIcons.Play size={11} color={G.textSecondary} />
+              )}
+            </TouchableOpacity>
+          </View>
+          <Text style={[styles.soundCardTitle, { color: G.text }]} numberOfLines={1}>{s.name}</Text>
+          <Text style={[styles.soundCardSub, { color: G.textMuted }]} numberOfLines={1}>
+            {s.category} · {s.duration}
+          </Text>
+        </Pressable>
+      );
+    })}
+  </View>
+</View>
+
+{/* System Ringtones (Phone Settings Built-in Ringtones — NO file picker) */}
+<View style={[styles.cardCompact, styles.gap10, { backgroundColor: G.surface, borderColor: G.border }]}>
+  <View>
+    <Text style={[styles.microLabel, { color: G.textMuted }]}>SYSTEM RINGTONES</Text>
+    <Text style={[styles.subText10, { color: G.textMuted }]}>Use built-in ringtones from mobile Settings</Text>
+  </View>
+  <TouchableOpacity
+    activeOpacity={0.8}
+    onPress={() => void handleOpenSystemRingtones()}
+    testID="alarm-system-ringtones-row"
+    style={[
+      styles.systemRingtoneRow,
+      { backgroundColor: G.surface, borderColor: G.borderStrong },
+      isSystemRingtoneSelected && { borderColor: G.selectedCardBorder, backgroundColor: G.selectedCardBg },
+    ]}
+  >
+    <View style={[styles.rowGap10, styles.flexShrink1]}>
+      <View
+        style={[
+          styles.neutralIconBox,
+          { backgroundColor: isSystemRingtoneSelected ? G.accentPrimary : G.surfaceAlt },
+        ]}
+      >
+        <Smartphone
+          size={16}
+          color={isSystemRingtoneSelected ? G.accentPrimaryText : G.textSecondary}
+        />
+      </View>
+      <View style={styles.flexShrink1}>
+        <Text style={[styles.cardHeadingXs, { color: G.text }]}>Phone System Ringtones</Text>
+        <Text
+          style={[
+            styles.subText11,
+            { color: isSystemRingtoneSelected ? '#047857' : G.textMuted, fontWeight: isSystemRingtoneSelected ? '600' : '400' },
+          ]}
+          numberOfLines={1}
+        >
+          {isSystemRingtoneSelected ? selectedSystemLabel : 'Tap to choose from phone settings'}
+        </Text>
+      </View>
+    </View>
+    <ChevronRight size={16} color={G.textFaint} />
+  </TouchableOpacity>
+</View>
+
+{/* Volume & Vibration */}
+<View style={[styles.cardCompact, styles.gap14, { backgroundColor: G.surface, borderColor: G.border }]}>
+  <Text style={[styles.microLabel, { color: G.textMuted }]}>VOLUME & VIBRATION</Text>
+  <View>
+    <View style={[styles.rowBetweenCenter, styles.mb8]}>
+      <Text style={[styles.ruleText, { color: G.text }]}>Alarm Volume:</Text>
+      <Text style={[styles.boldSlate900, { color: G.text }]}>{editingAlarm.volume}%</Text>
+    </View>
+    <CompactVolumeSlider
+      value={editingAlarm.volume}
+      onChange={(volume) => updateField('volume', volume)}
+      accentColor={G.accentPrimary}
+      trackBg={G.borderStrong}
+    />
+  </View>
+  <View style={styles.gap12}>
+    <View style={styles.rowBetweenCenter}>
+      <Text style={[styles.ruleText, { color: G.text }]}>Gradual Volume Increase</Text>
+      <CustomToggle
+        value={editingAlarm.gradualVolume}
+        onChange={(v) => updateField('gradualVolume', v)}
+        activeColor={G.accentPrimary}
+        dark={darkMode}
+      />
+    </View>
+    <View style={[styles.dividerRowBetween, { borderTopColor: G.divider }]}>
+      <Text style={[styles.ruleText, { color: G.text }]}>Vibration</Text>
+      <CustomToggle
+        value={editingAlarm.vibration}
+        onChange={(v) => updateField('vibration', v)}
+        activeColor={G.accentPrimary}
+        dark={darkMode}
+      />
+    </View>
+    {editingAlarm.vibration && (
+      <View style={[styles.segmentedBar4, { backgroundColor: G.segmentedBg }]}>
+        {(['Pulse', 'Escalating', 'Strong'] as const).map((pattern) => {
+          const active = editingAlarm.vibrationPattern === pattern;
+          return (
+            <TouchableOpacity
+              key={pattern}
+              activeOpacity={0.8}
+              onPress={() => updateField('vibrationPattern', pattern)}
+              style={[styles.segmentedItem, active && [styles.segmentedItemActive, { backgroundColor: G.segmentedActiveBg }]]}
+            >
+              <Text style={[styles.segmentedText, { color: active ? G.text : G.textSecondary }]}>{pattern}</Text>
+            </TouchableOpacity>
+          );
+        })}
+      </View>
     )}
   </View>
-</SSDSBaseCard>
-)}
-{editingAlarm.missions.includes('photo') && (
-<SSDSBaseCard compact style={{ backgroundColor: P.cardAlt, borderColor: P.borderSubtle, gap: 10 }}>
-  <View style={styles.rowBetween}>
-    <Text style={{ fontSize: 12, fontWeight: '700', color: P.text }}>Reference Photo</Text>
-    <Text style={{ fontSize: 11, fontWeight: '700', color: editingAlarm.perMission?.referencePhotoUri ? P.teal : P.textMuted }}>
-      {editingAlarm.perMission?.referencePhotoUri ? 'Registered' : 'Not registered'}
-    </Text>
-  </View>
-  {editingAlarm.perMission?.referencePhotoUri ? (
-    <Image
-      source={{ uri: editingAlarm.perMission.referencePhotoUri }}
-      style={{ width: '100%', height: 120, borderRadius: 10, backgroundColor: P.card }}
-      resizeMode="cover"
-      testID="alarm-editor-photo-preview"
+</View>
+</ScrollView>
+);
+};
+
+// --- INTERACTIVE BOTTOM-SHEET POPUPS (ALARM DETAILS, REPEAT, SNOOZE, RINGTONES, MENU) ---
+const renderEditorModals = () => {
+const actionMenuAlarm = openMenuId ? alarms.find((a) => a.id === openMenuId) ?? null : null;
+const closeEditorModal = () => {
+  if (editorModal === 'system-ringtones') stopSoundPreview();
+  setEditorModal(null);
+};
+
+let modalTitle = '';
+let modalBody: React.ReactNode = null;
+
+if (editorModal === 'alarm-details' && editingAlarm) {
+  modalTitle = 'Alarm Details';
+  const currentCoreCat = normalizeAlarmCategory(editingAlarm.category);
+  modalBody = (
+    <View style={styles.gap14}>
+      <View>
+        <Text style={[styles.modalFieldLabel, { color: G.textSecondary }]}>ALARM LABEL</Text>
+        <TextInput
+          value={editingAlarm.title}
+          onChangeText={(val) => setEditingAlarm((prev) => (prev ? { ...prev, title: val } : prev))}
+          placeholder="e.g. Morning Study"
+          placeholderTextColor={G.textFaint}
+          style={[styles.modalInput, { color: G.text, borderColor: G.borderStrong, backgroundColor: G.surface }]}
+        />
+      </View>
+      <View>
+        <Text style={[styles.modalFieldLabel, { color: G.textSecondary }]}>SELECT CATEGORY</Text>
+        <View style={styles.gap6}>
+          {ALARM_CATEGORIES.map((category) => {
+            const c = getCategoryMeta(category.id, tokens.colors);
+            const Icon = c.icon;
+            const sel = currentCoreCat === category.id;
+            return (
+              <TouchableOpacity
+                key={c.id}
+                activeOpacity={0.8}
+                onPress={() => setEditingAlarm((prev) => (prev ? { ...prev, category: c.id } : prev))}
+                style={[
+                  styles.modalOptionRow,
+                  { backgroundColor: G.surface, borderColor: G.borderStrong },
+                  sel && { borderColor: G.selectedCardBorder, backgroundColor: G.selectedCardBg },
+                ]}
+              >
+                <View style={styles.rowGap10}>
+                  <View style={[styles.smallIconBox, { backgroundColor: G.surfaceAlt }]}>
+                    <Icon size={14} color={G.textSecondary} />
+                  </View>
+                  <Text style={[styles.settingRowTitle, { color: G.text }]}>{c.label}</Text>
+                </View>
+                {sel && <LucideIcons.Check size={15} color={G.text} />}
+              </TouchableOpacity>
+            );
+          })}
+        </View>
+      </View>
+      <TouchableOpacity
+        activeOpacity={0.85}
+        onPress={closeEditorModal}
+        style={[styles.modalPrimaryBtn, { backgroundColor: G.accentPrimary }]}
+      >
+        <Text style={[styles.modalPrimaryBtnText, { color: G.accentPrimaryText }]}>Done</Text>
+      </TouchableOpacity>
+    </View>
+  );
+} else if (editorModal === 'repeat-schedule' && editingAlarm) {
+  modalTitle = 'Repeat Schedule';
+  const toggleDay = (d: string) => {
+    setEditingAlarm((prev) => {
+      if (!prev) return prev;
+      const exists = prev.days.includes(d);
+      const nextDays = exists ? prev.days.filter((x) => x !== d) : DAYS_LIST.filter((x) => x === d || prev.days.includes(x));
+      return { ...prev, days: nextDays, specificDate: '' };
+    });
+  };
+  modalBody = (
+    <View style={styles.gap14}>
+      <View style={styles.daysGrid7}>
+        {DAYS_LIST.map((d) => {
+          const active = !editingAlarm.specificDate && editingAlarm.days.includes(d);
+          return (
+            <TouchableOpacity
+              key={d}
+              activeOpacity={0.8}
+              onPress={() => toggleDay(d)}
+              accessibilityLabel={`${d}, ${active ? 'selected' : 'not selected'}`}
+              style={[
+                styles.dayPill,
+                { backgroundColor: G.surface, borderColor: G.borderStrong },
+                active && { backgroundColor: G.accentPrimary, borderColor: G.accentPrimary },
+              ]}
+            >
+              <Text style={[styles.dayPillText, { color: active ? G.accentPrimaryText : G.textSecondary }]}>
+                {d.slice(0, 2)}
+              </Text>
+            </TouchableOpacity>
+          );
+        })}
+      </View>
+      <View style={styles.presetWrapRow}>
+        {[
+          { label: 'Once', days: [] },
+          { label: 'Every day', days: [...DAYS_LIST] },
+          { label: 'Weekdays', days: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri'] },
+          { label: 'Weekends', days: ['Sat', 'Sun'] },
+        ].map((p) => {
+          const selected =
+            !editingAlarm.specificDate &&
+            editingAlarm.days.length === p.days.length &&
+            p.days.every((day) => editingAlarm.days.includes(day));
+          return (
+            <TouchableOpacity
+              key={p.label}
+              activeOpacity={0.8}
+              onPress={() => setEditingAlarm((prev) => (prev ? { ...prev, days: p.days, specificDate: '' } : prev))}
+              style={[
+                styles.presetPill,
+                { backgroundColor: G.surface, borderColor: G.borderStrong },
+                selected && { backgroundColor: G.surfaceAlt, borderColor: G.borderStrong },
+              ]}
+            >
+              <Text style={[styles.presetPillText, { color: selected ? G.text : G.textSecondary }]}>{p.label}</Text>
+            </TouchableOpacity>
+          );
+        })}
+      </View>
+      <View style={[styles.dividerRowBetween, { borderTopColor: G.divider }]}>
+        <Text style={[styles.settingRowTitle, { color: G.text }]}>Specific Date</Text>
+        <View style={styles.rowGap6}>
+          {!!editingAlarm.specificDate && (
+            <TouchableOpacity
+              activeOpacity={0.7}
+              onPress={() => setEditingAlarm((prev) => (prev ? { ...prev, specificDate: '' } : prev))}
+              style={[styles.outlineSmallBtn, { backgroundColor: G.surface, borderColor: G.borderStrong }]}
+            >
+              <Text style={[styles.outlineSmallBtnText, { color: G.textMuted }]}>Clear</Text>
+            </TouchableOpacity>
+          )}
+          <TouchableOpacity
+            activeOpacity={0.8}
+            onPress={() => setShowSpecificDatePicker(true)}
+            accessibilityLabel="Select specific date"
+            testID="alarm-specific-date-field"
+            style={[styles.dateInputSmall, { borderColor: G.borderStrong, backgroundColor: G.surface }]}
+          >
+            <Text style={{ fontSize: 11.5, color: editingAlarm.specificDate ? G.text : G.textFaint, fontWeight: '600' }}>
+              {editingAlarm.specificDate || 'Select date'}
+            </Text>
+          </TouchableOpacity>
+        </View>
+      </View>
+      <View style={styles.rowBetweenCenter}>
+        <Text style={[styles.settingRowTitle, { color: G.text }]}>Skip Public Holidays</Text>
+        <CustomToggle
+          value={editingAlarm.holidayExclusion}
+          onChange={(v) => setEditingAlarm((prev) => (prev ? { ...prev, holidayExclusion: v } : prev))}
+          activeColor={G.accentPrimary}
+          dark={darkMode}
+        />
+      </View>
+      <TouchableOpacity
+        activeOpacity={0.85}
+        onPress={closeEditorModal}
+        style={[styles.modalPrimaryBtn, { backgroundColor: G.accentPrimary }]}
+      >
+        <Text style={[styles.modalPrimaryBtnText, { color: G.accentPrimaryText }]}>Done</Text>
+      </TouchableOpacity>
+    </View>
+  );
+} else if (editorModal === 'snooze-settings' && editingAlarm) {
+  modalTitle = 'Snooze & Smart Wake-up';
+  const updateField = <K extends keyof AlarmItem>(k: K, v: AlarmItem[K]) =>
+    setEditingAlarm((prev) => (prev ? { ...prev, [k]: v } : prev));
+  modalBody = (
+    <View style={styles.gap14}>
+      <View style={styles.rowBetweenCenter}>
+        <Text style={[styles.settingRowTitle, { color: G.text }]}>Enable Snooze</Text>
+        <CustomToggle
+          value={editingAlarm.snoozeEnabled}
+          onChange={(v) => updateField('snoozeEnabled', v)}
+          activeColor={G.accentPrimary}
+          dark={darkMode}
+        />
+      </View>
+      <View
+        pointerEvents={editingAlarm.snoozeEnabled ? 'auto' : 'none'}
+        style={[styles.segmentedBar4, { backgroundColor: G.segmentedBg }, !editingAlarm.snoozeEnabled && styles.dimmedHalf]}
+      >
+        {[5, 10, 15, 20].map((minutes) => {
+          const active = editingAlarm.snoozeDuration === minutes;
+          return (
+            <TouchableOpacity
+              key={minutes}
+              activeOpacity={0.8}
+              onPress={() => updateField('snoozeDuration', minutes)}
+              style={[styles.segmentedItem, active && [styles.segmentedItemActive, { backgroundColor: G.segmentedActiveBg }]]}
+            >
+              <Text style={[styles.segmentedText, { color: active ? G.text : G.textSecondary }]}>{minutes}m</Text>
+            </TouchableOpacity>
+          );
+        })}
+      </View>
+      <View style={[styles.dividerTopBlock, styles.gap12, { borderTopColor: G.divider }]}>
+        <View style={styles.rowBetweenCenter}>
+          <View style={styles.flexShrink1}>
+            <Text style={[styles.boldSlate900, { color: G.text }]}>Smart Wake-up Window</Text>
+            <Text style={[styles.subText10, { color: G.textMuted }]}>Gentle sunrise simulation before target time</Text>
+          </View>
+          <CustomToggle
+            value={editingAlarm.smartWakeup}
+            onChange={(v) => updateField('smartWakeup', v)}
+            activeColor={G.accentPrimary}
+            dark={darkMode}
+          />
+        </View>
+        {editingAlarm.smartWakeup && (
+          <View style={[styles.segmentedBar4, { backgroundColor: G.segmentedBg }]}>
+            {[15, 20, 30].map((minutes) => {
+              const active = editingAlarm.smartWindow === minutes;
+              return (
+                <TouchableOpacity
+                  key={minutes}
+                  activeOpacity={0.8}
+                  onPress={() => updateField('smartWindow', minutes)}
+                  style={[styles.segmentedItem, active && [styles.segmentedItemActive, { backgroundColor: G.segmentedActiveBg }]]}
+                >
+                  <Text style={[styles.segmentedText, { color: active ? G.text : G.textSecondary }]}>{minutes} min</Text>
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+        )}
+        <View style={styles.rowBetweenCenter}>
+          <Text style={[styles.ruleText, { color: G.text }]}>Spoken Alarm Message</Text>
+          <CustomToggle
+            value={editingAlarm.spokenMessage}
+            onChange={(v) => updateField('spokenMessage', v)}
+            activeColor={G.accentPrimary}
+            dark={darkMode}
+          />
+        </View>
+        <View style={styles.rowBetweenCenter}>
+          <Text style={[styles.ruleText, { color: G.text }]}>Flash Notification Alert</Text>
+          <CustomToggle
+            value={editingAlarm.flashAlert}
+            onChange={(v) => updateField('flashAlert', v)}
+            activeColor={G.accentPrimary}
+            dark={darkMode}
+          />
+        </View>
+        <View style={styles.rowBetweenCenter}>
+          <Text style={[styles.ruleText, { color: G.text }]}>Anti-Snooze Protection</Text>
+          <CustomToggle
+            value={editingAlarm.antiSnooze}
+            onChange={(v) => updateField('antiSnooze', v)}
+            activeColor={G.accentPrimary}
+            dark={darkMode}
+          />
+        </View>
+        <View style={[styles.dividerRowBetween, { borderTopColor: G.divider }]}>
+          <View style={styles.flexShrink1}>
+            <Text style={[styles.boldSlate900, { color: G.text }]}>Wake Up Together (Friends)</Text>
+            <Text style={[styles.subText10, { color: G.textMuted }]}>Sync alarm status & allow nudges from buddies</Text>
+          </View>
+          <CustomToggle
+            value={Boolean(editingAlarm.sharedWithFriends)}
+            onChange={(v) => updateField('sharedWithFriends', v)}
+            activeColor={G.accentPrimary}
+            dark={darkMode}
+          />
+        </View>
+      </View>
+      <TouchableOpacity
+        activeOpacity={0.85}
+        onPress={closeEditorModal}
+        style={[styles.modalPrimaryBtn, { backgroundColor: G.accentPrimary }]}
+      >
+        <Text style={[styles.modalPrimaryBtnText, { color: G.accentPrimaryText }]}>Done</Text>
+      </TouchableOpacity>
+    </View>
+  );
+} else if (editorModal === 'system-ringtones' && editingAlarm) {
+  modalTitle = 'System Ringtones';
+  const currentSoundId = editingAlarm.soundId;
+  modalBody = (
+    <View style={styles.gap10}>
+      <View style={styles.rowBetweenCenter}>
+        <Text style={[styles.microLabelMuted, { color: G.textFaint }]}>SYSTEM RINGTONES (PHONE SETTINGS)</Text>
+        <Text style={[styles.subText10, { color: G.textMuted }]}>Tap to preview</Text>
+      </View>
+      <View style={[styles.systemRingtoneListBox, { backgroundColor: G.surface, borderColor: G.border }]}>
+        {systemRingtones.map((ring, idx) => {
+          const selected = currentSoundId === ring.id || (Boolean(ring.uri) && editingAlarm.soundUri === ring.uri);
+          return (
+            <TouchableOpacity
+              key={ring.id}
+              activeOpacity={0.8}
+              onPress={() => {
+                setEditingAlarm((prev) => (prev ? {
+                  ...prev,
+                  soundId: ring.id,
+                  soundTitle: ring.title,
+                  ringtoneTitle: ring.title,
+                  soundUri: ring.uri,
+                  ringtoneUri: ring.uri,
+                } : prev));
+                toggleSoundPreview(ring.id, ring.uri, ring.title);
+              }}
+              style={[
+                styles.systemRingtoneListRow,
+                idx > 0 && { borderTopWidth: 1, borderTopColor: G.divider },
+                selected && { backgroundColor: G.surfaceAlt },
+              ]}
+            >
+              <View style={styles.rowGap8}>
+                <Text style={[styles.ringtoneNameText, { color: G.text }]}>{ring.title}</Text>
+                {!!ring.badge && (
+                  <View style={[styles.badge3d, { backgroundColor: G.surfaceAlt }]}>
+                    <Text style={[styles.badge3dText, { color: G.textSecondary }]}>{ring.badge}</Text>
+                  </View>
+                )}
+              </View>
+              <View style={[styles.radioOuter, { borderColor: G.borderStrong, backgroundColor: G.surface }, selected && styles.radioOuterSelected]}>
+                {selected && <View style={styles.radioInnerDot} />}
+              </View>
+            </TouchableOpacity>
+          );
+        })}
+      </View>
+      <TouchableOpacity
+        activeOpacity={0.85}
+        onPress={closeEditorModal}
+        style={[styles.modalPrimaryBtn, { backgroundColor: G.accentPrimary }]}
+      >
+        <Text style={[styles.modalPrimaryBtnText, { color: G.accentPrimaryText }]}>Done</Text>
+      </TouchableOpacity>
+    </View>
+  );
+} else if (editorModal === 'alarm-menu' && actionMenuAlarm) {
+  modalTitle = 'Alarm Options';
+  modalBody = (
+    <View style={styles.gap4}>
+      <TouchableOpacity
+        activeOpacity={0.75}
+        onPress={() => {
+          closeEditorModal();
+          triggerAlarmRinging(actionMenuAlarm);
+        }}
+        style={styles.menuActionRow}
+      >
+        <LucideIcons.Play size={15} color={G.text} />
+        <Text style={[styles.menuActionText, { color: G.text }]}>Preview Ringing</Text>
+      </TouchableOpacity>
+      <TouchableOpacity
+        activeOpacity={0.75}
+        onPress={() => openEditAlarm(actionMenuAlarm)}
+        style={styles.menuActionRow}
+      >
+        <LucideIcons.Pencil size={15} color={G.text} />
+        <Text style={[styles.menuActionText, { color: G.text }]}>Edit Alarm</Text>
+      </TouchableOpacity>
+      <TouchableOpacity
+        activeOpacity={0.75}
+        onPress={() => {
+          duplicateAlarm(actionMenuAlarm);
+          closeEditorModal();
+        }}
+        style={styles.menuActionRow}
+      >
+        <LucideIcons.Copy size={15} color={G.text} />
+        <Text style={[styles.menuActionText, { color: G.text }]}>Duplicate Alarm</Text>
+      </TouchableOpacity>
+      <TouchableOpacity
+        activeOpacity={0.75}
+        onPress={() => {
+          skipNextAlarm(actionMenuAlarm.id);
+          closeEditorModal();
+        }}
+        style={styles.menuActionRow}
+      >
+        <LucideIcons.SkipForward size={15} color={G.text} />
+        <Text style={[styles.menuActionText, { color: G.text }]}>
+          {actionMenuAlarm.skippedOnce ? 'Restore Next' : 'Skip Next Alarm'}
+        </Text>
+      </TouchableOpacity>
+      <TouchableOpacity
+        activeOpacity={0.75}
+        onPress={() => setEditorModal('confirm-delete')}
+        style={styles.menuActionRow}
+      >
+        <LucideIcons.Trash2 size={15} color="#e11d48" />
+        <Text style={[styles.menuActionText, { color: '#e11d48' }]}>Delete Alarm</Text>
+      </TouchableOpacity>
+    </View>
+  );
+} else if (editorModal === 'confirm-delete' && actionMenuAlarm) {
+  modalTitle = 'Delete Alarm?';
+  modalBody = (
+    <View style={styles.gap14}>
+      <Text style={[styles.bodySlate600, { color: G.textSecondary }]}>
+        Are you sure you want to permanently remove this alarm?
+      </Text>
+      <View style={styles.grid2}>
+        <TouchableOpacity
+          activeOpacity={0.8}
+          onPress={closeEditorModal}
+          style={[styles.confirmCancelBtn, { borderColor: G.borderStrong }]}
+        >
+          <Text style={[styles.confirmCancelText, { color: G.textSecondary }]}>Cancel</Text>
+        </TouchableOpacity>
+        <TouchableOpacity
+          activeOpacity={0.85}
+          onPress={() => {
+            deleteAlarm(actionMenuAlarm.id);
+            closeEditorModal();
+          }}
+          style={styles.confirmDangerBtn}
+        >
+          <Text style={styles.confirmDangerText}>Delete</Text>
+        </TouchableOpacity>
+      </View>
+    </View>
+  );
+}
+
+return (
+<>
+<Modal
+  visible={editorModal !== null}
+  transparent
+  animationType="fade"
+  statusBarTranslucent
+  onRequestClose={closeEditorModal}
+>
+  <KeyboardAvoidingView
+    behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+    style={styles.modalOverlay}
+  >
+    <Pressable style={styles.modalBackdropOverlay} onPress={closeEditorModal} />
+    <View style={[styles.modalSheet, { backgroundColor: G.surface }]}>
+      <View style={[styles.modalHandle, { backgroundColor: G.borderStrong }]} />
+      <View style={styles.modalHeaderRow}>
+        <Text style={[styles.modalTitle, { color: G.text }]}>{modalTitle}</Text>
+        <TouchableOpacity activeOpacity={0.7} onPress={closeEditorModal} style={styles.iconCircleBtn}>
+          <LucideIcons.X size={16} color={G.textMuted} />
+        </TouchableOpacity>
+      </View>
+      <ScrollView
+        showsVerticalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
+        contentContainerStyle={styles.pb6}
+      >
+        {modalBody}
+      </ScrollView>
+    </View>
+  </KeyboardAvoidingView>
+</Modal>
+{editingAlarm && (
+  Platform.OS === 'android' ? (
+    <NativeDatePicker
+      visible={showSpecificDatePicker}
+      value={editingAlarm.specificDate || formatAlarmSpecificDate(new Date())}
+      onSave={(dateStr) => {
+        setEditingAlarm((prev) => (prev ? { ...prev, specificDate: dateStr, days: [] } : prev));
+        setShowSpecificDatePicker(false);
+      }}
+      onCancel={() => setShowSpecificDatePicker(false)}
+      onError={(error) => showToast(`Unable to open date picker: ${error.message}`)}
+      parseDate={parseAlarmSpecificDate}
+      formatDate={formatAlarmSpecificDate}
     />
   ) : (
-    <Text style={{ fontSize: 11, color: P.textSecondary }}>
-      Capture a reference photo of a location or object before scheduling this alarm.
-    </Text>
-  )}
-  <View style={{ gap: 8 }}>
-    <SSDSButton
-      disabled={missionSetupBusy}
-      testID="alarm-editor-photo-capture"
-      onPress={async () => {
-        setMissionSetupBusy(true);
-        try {
-          const targetId = editingAlarm.id || `alm-${Date.now()}`;
-          if (!editingAlarm.id) updateField('id', targetId);
-          const res = await captureNativeReferencePhoto(targetId);
-          if (res.ok) {
-            setEditingAlarm((prev) => (
-              prev
-                ? {
-                    ...prev,
-                    id: prev.id || targetId,
-                    perMission: {
-                      ...prev.perMission,
-                      referencePhotoUri: res.referenceUri,
-                    },
-                  }
-                : prev
-            ));
-            showToast('Reference photo saved');
-          } else {
-            showToast(formatMissionFailure(res.reason));
-          }
-        } finally {
-          setMissionSetupBusy(false);
-        }
+    <WebDatePicker
+      visible={showSpecificDatePicker}
+      value={editingAlarm.specificDate || formatAlarmSpecificDate(new Date())}
+      title="Select Specific Date"
+      palette={{
+        card: P.card,
+        field: P.cardAlt,
+        text: P.text,
+        muted: P.textSecondary,
+        blue: P.teal,
+        border: P.border,
       }}
-      size="small"
-      variant="primary"
-      fullWidth
-    >
-      {missionSetupBusy ? 'Opening Camera...' : editingAlarm.perMission?.referencePhotoUri ? 'Replace Photo' : 'Capture Reference Photo'}
-    </SSDSButton>
-    {!!editingAlarm.perMission?.referencePhotoUri && (
-      <SSDSButton
-        disabled={missionSetupBusy}
-        testID="alarm-editor-photo-remove"
-        onPress={() => {
-          const alarmIdToDelete = editingAlarm.id;
-          if (alarmIdToDelete) {
-            void deleteNativeReferencePhoto(alarmIdToDelete).catch(() => {});
-          }
-          setEditingAlarm((prev) => (
-            prev
-              ? {
-                  ...prev,
-                  perMission: {
-                    ...prev.perMission,
-                    referencePhotoUri: undefined,
-                  },
-                }
-              : prev
-          ));
-          showToast('Reference photo removed');
-        }}
-        size="small"
-        variant="outline"
-        fullWidth
-      >
-        Remove
-      </SSDSButton>
-    )}
-  </View>
-  <SSDSSegmentedControl
-    options={[50, 65, 75, 85].map((pct) => ({ label: `${pct}%`, value: pct }))}
-    value={clampPhotoThreshold(
-      editingAlarm.perMission?.photoSimilarityThreshold ?? DEFAULT_PHOTO_SIMILARITY_THRESHOLD,
-    )}
-    onChange={(value) => updateField('perMission', { ...editingAlarm.perMission, photoSimilarityThreshold: value })}
-  />
-</SSDSBaseCard>
+      onSave={(dateStr) => {
+        setEditingAlarm((prev) => (prev ? { ...prev, specificDate: dateStr, days: [] } : prev));
+        setShowSpecificDatePicker(false);
+      }}
+      onCancel={() => setShowSpecificDatePicker(false)}
+      parseDate={parseAlarmSpecificDate}
+      formatDate={formatAlarmSpecificDate}
+    />
+  )
 )}
-</View>
-)}
-</SSDSBaseCard>
-{/* E. Sound & Vibration */}
-<SSDSBaseCard style={[styles.sectionCard, { backgroundColor: P.card, borderColor: P.borderSubtle }]}>
-<Text variant="Overline" style={{ color: P.textMuted }}>SOUND & VIBRATION</Text>
-<ScrollView horizontal showsHorizontalScrollIndicator={false}>
-<SSDSSegmentedControl
-  options={SOUND_CATEGORIES.map((category) => ({ label: category, value: category }))}
-  value={soundFilterCat}
-  onChange={setSoundFilterCat}
-/>
-</ScrollView>
-<ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 10, paddingVertical: 2 }}>
-{filteredSounds.map((s) => {
-const selected = editingAlarm.soundId === s.id;
-const playing = previewSoundId === s.id;
-return (
-<SSDSBaseCard
-key={s.id}
-interactive
-selected={selected}
-onPress={() => updateField('soundId', s.id)}
-style={styles.soundCard}
-testID={`alarm-sound-card-${s.id}`}
->
-<View style={styles.rowBetween}>
-<Music size={15} color={selected ? tokens.colors.primary : P.textMuted} />
-<SSDSIconButton
-  icon={playing ? LucideIcons.Pause : LucideIcons.Play}
-  label={playing ? `Pause ${s.name}` : `Play ${s.name}`}
-  onPress={() => toggleSoundPreview(s.id)}
-  size="small"
-/>
-</View>
-<Text variant="CardTitle" numberOfLines={1} style={{ marginTop: 8 }}>
-{s.name}
-</Text>
-<Text variant="Caption" numberOfLines={1} style={{ marginTop: 2 }}>
-{s.category} · {s.duration}
-</Text>
-</SSDSBaseCard>
-);
-})}
-</ScrollView>
-{/* Volume Stepper Bar */}
-<SSDSSlider
-  label="Alarm Volume:"
-  value={editingAlarm.volume}
-  min={10}
-  max={100}
-  step={10}
-  unit="%"
-  onChange={(volume) => updateField('volume', volume)}
-/>
-<View style={styles.rowBetween}>
-<Text style={{ fontSize: 12, fontWeight: '600', color: P.text }}>Gradual Volume Increase</Text>
-<CustomToggle value={editingAlarm.gradualVolume} onChange={(v) => updateField('gradualVolume', v)} dark={darkMode} />
-</View>
-<View style={styles.rowBetween}>
-<Text style={{ fontSize: 12, fontWeight: '600', color: P.text }}>Vibration</Text>
-<CustomToggle value={editingAlarm.vibration} onChange={(v) => updateField('vibration', v)} dark={darkMode} />
-</View>
-</SSDSBaseCard>
-{/* F. Snooze, Smart Wake-up, Friends & Advanced */}
-<SSDSBaseCard style={[styles.sectionCard, { backgroundColor: P.card, borderColor: P.borderSubtle }]}>
-<Text variant="Overline" style={{ color: P.textMuted }}>SNOOZE & SMART WAKE-UP</Text>
-<View style={styles.rowBetween}>
-<Text style={{ fontSize: 12, fontWeight: '700', color: P.text }}>Enable Snooze</Text>
-<CustomToggle value={editingAlarm.snoozeEnabled} onChange={(v) => updateField('snoozeEnabled', v)} dark={darkMode} />
-</View>
-{editingAlarm.snoozeEnabled && (
-<SSDSSegmentedControl
-  fullWidth
-  options={[5, 10, 15, 20].map((minutes) => ({ label: `${minutes}m`, value: minutes }))}
-  value={editingAlarm.snoozeDuration}
-  onChange={(value) => updateField('snoozeDuration', value)}
-/>
-)}
-<View style={[styles.rowBetween, { paddingTop: 6 }]}>
-<View style={{ flex: 1 }}>
-<Text style={{ fontSize: 12, fontWeight: '700', color: P.text }}>Smart Wake-up Window</Text>
-<Text style={{ fontSize: 10, color: P.textSecondary }}>Gentle sunrise simulation before target time</Text>
-</View>
-<CustomToggle value={editingAlarm.smartWakeup} onChange={(v) => updateField('smartWakeup', v)} dark={darkMode} />
-</View>
-{editingAlarm.smartWakeup && (
-<SSDSSegmentedControl
-  fullWidth
-  options={[15, 20, 30].map((minutes) => ({ label: `${minutes} min`, value: minutes }))}
-  value={editingAlarm.smartWindow}
-  onChange={(value) => updateField('smartWindow', value)}
-/>
-)}
-<View style={styles.rowBetween}>
-<Text style={{ fontSize: 12, fontWeight: '600', color: P.text }}>Spoken Alarm Message</Text>
-<CustomToggle value={editingAlarm.spokenMessage} onChange={(v) => updateField('spokenMessage', v)} dark={darkMode} />
-</View>
-<View style={styles.rowBetween}>
-<Text style={{ fontSize: 12, fontWeight: '600', color: P.text }}>Flash Notification Alert</Text>
-<CustomToggle value={editingAlarm.flashAlert} onChange={(v) => updateField('flashAlert', v)} dark={darkMode} />
-</View>
-<View style={styles.rowBetween}>
-<Text style={{ fontSize: 12, fontWeight: '600', color: P.text }}>Anti-Snooze Protection</Text>
-<CustomToggle value={editingAlarm.antiSnooze} onChange={(v) => updateField('antiSnooze', v)} dark={darkMode} />
-</View>
-<View style={[styles.rowBetween, { borderTopWidth: 1, borderTopColor: P.borderSubtle, paddingTop: 10 }]}>
-<View style={{ flex: 1 }}>
-<Text style={{ fontSize: 12, fontWeight: '700', color: P.text }}>Wake Up Together (Friends)</Text>
-<Text style={{ fontSize: 10, color: P.textSecondary }}>Sync alarm status & allow nudges from buddies</Text>
-</View>
-<CustomToggle
-value={Boolean(editingAlarm.sharedWithFriends)}
-onChange={(v) => updateField('sharedWithFriends', v)}
-dark={darkMode}
-/>
-</View>
- </SSDSBaseCard>
-</ScrollView>
-{/* Category Selection Modal */}
-<SSDSBottomSheet
-  open={showCategoryModal}
-  onClose={() => setShowCategoryModal(false)}
-  title="Select Category"
->
-<View style={{ gap: 8 }}>
-{ALARM_CATEGORIES.map((category) => {
-const c = getCategoryMeta(category.id, tokens.colors);
-const Icon = c.icon;
-const sel = editingAlarm.category === c.id;
-return (
-<SSDSBaseCard
-key={c.id}
-compact
-interactive
-selected={sel}
-onPress={() => {
-  updateField('category', c.id);
-  setShowCategoryModal(false);
-}}
-style={styles.missionSelectRow}
->
-<View style={styles.rowCenter}>
-<View style={[styles.shortcutIconBox, { backgroundColor: c.bg }]}>
-<Icon size={16} color={c.color} />
-</View>
-<Text style={{ fontSize: 13, fontWeight: '700', color: sel ? P.teal : P.text, marginLeft: 10 }}>
-{c.label}
-</Text>
-</View>
-{sel && <CheckCircle2 size={16} color={tokens.colors.primary} />}
-</SSDSBaseCard>
-);
-})}
-</View>
-</SSDSBottomSheet>
-{/* Specific Date Picker (Reused from Study Planner) */}
-{Platform.OS === 'android' ? (
-<NativeDatePicker
-visible={showSpecificDatePicker}
-value={editingAlarm.specificDate || formatAlarmSpecificDate(new Date())}
-onSave={(dateStr) => {
-  updateField('specificDate', dateStr);
-  updateField('days', []);
-  setShowSpecificDatePicker(false);
-}}
-onCancel={() => setShowSpecificDatePicker(false)}
-onError={(error) => showToast(`Unable to open date picker: ${error.message}`)}
-parseDate={parseAlarmSpecificDate}
-formatDate={formatAlarmSpecificDate}
-/>
-) : (
-<WebDatePicker
-visible={showSpecificDatePicker}
-value={editingAlarm.specificDate || formatAlarmSpecificDate(new Date())}
-title="Select Specific Date"
-palette={{
-  card: P.card,
-  field: P.cardAlt,
-  text: P.text,
-  muted: P.textSecondary,
-  blue: P.teal,
-  border: P.border,
-}}
-onSave={(dateStr) => {
-  updateField('specificDate', dateStr);
-  updateField('days', []);
-  setShowSpecificDatePicker(false);
-}}
-onCancel={() => setShowSpecificDatePicker(false)}
-parseDate={parseAlarmSpecificDate}
-formatDate={formatAlarmSpecificDate}
-/>
-)}
-{/* Confirmation Summary Modal */}
-<SSDSDialog
-  open={showSaveConfirm}
-  onClose={() => setShowSaveConfirm(false)}
-  title="Confirm Alarm Summary"
-  secondaryAction={{ label: 'Back', onPress: () => setShowSaveConfirm(false) }}
-  primaryAction={{ label: 'Confirm & Save', onPress: () => commitSaveAlarm(false) }}
->
-<SSDSBaseCard compact style={{ backgroundColor: P.cardAlt, alignItems: 'center', gap: 4 }}>
-<Text variant="StatisticValue" color="primary">
-{timeStr} {period}
-</Text>
-<Text variant="CardTitle">
-{editingAlarm.title || 'Untitled Smart Alarm'}
-</Text>
-<Text variant="BodySecondary">
-Repeat: {formatRepeatLabel(editingAlarm.days, editingAlarm.specificDate)}
-</Text>
-<Text variant="BodySecondary">
-        Heavy Sleeper: {editingAlarm.heavySleeper ? `Enabled (${editingAlarm.missions.join(', ')})` : 'Off'}
-</Text>
-<Text variant="BodySecondary">
-        Smart Wake-up: {editingAlarm.smartWakeup ? `${editingAlarm.smartWindow}m sunrise window` : 'Off'}
-</Text>
-</SSDSBaseCard>
-</SSDSDialog>
-</View>
+</>
 );
 };
 // --- SCREEN 3: FULL-SCREEN ALARM RINGING ---
@@ -3298,120 +3864,155 @@ Alarm Dashboard
 );
 };
 // --- SCREEN 5: SLEEP & BEDTIME SYSTEM ---
-const renderSleepScreen = () => (
-<View style={{ flex: 1 }}>
-{renderAlarmHeader(
-  'Sleep & Bedtime',
-  'Routine & recovery insights',
-  () => setActiveScreen('dashboard'),
-  <Text variant="Caption" color="info">Demo Data</Text>,
-)}
-<ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 40, gap: 16 }}>
-  <SSDSBaseCard style={{ backgroundColor: P.card, borderColor: P.borderSubtle, gap: 12 }}>
-<View style={styles.rowBetween}>
-<View style={styles.rowCenter}>
-  <BedDouble size={16} color={P.info} />
-  <Text variant="CardTitle" style={{ marginLeft: 6 }}>Sleep Schedule</Text>
-</View>
-<CustomToggle
-value={bedtimeConfig.enabled}
-onChange={(v) => setBedtimeConfig((b) => ({ ...b, enabled: v }))}
-/>
-</View>
-<View style={[styles.rowGap10, { marginTop: 14 }]}>
-<View style={styles.sleepTimeBox}>
-<SSDSTextInput
-label="BEDTIME"
-value={bedtimeConfig.bedtime}
-onChangeText={(t) => setBedtimeConfig((b) => ({ ...b, bedtime: t }))}
-inputStyle={{ fontSize: 20, fontWeight: '700', textAlign: 'center' }}
-/>
-</View>
-<View style={styles.sleepTimeBox}>
-<SSDSTextInput
-label="WAKE-UP"
-value={bedtimeConfig.wakeup}
-onChangeText={(t) => setBedtimeConfig((b) => ({ ...b, wakeup: t }))}
-inputStyle={{ fontSize: 20, fontWeight: '700', textAlign: 'center' }}
-/>
-</View>
-</View>
-<View style={[styles.rowBetween, { marginTop: 14 }]}>
-<Text variant="InputLabel">Target Sleep: {bedtimeConfig.targetHours} hrs</Text>
-<View style={styles.rowGap8}>
-<SSDSButton
-onPress={() => setBedtimeConfig((b) => ({ ...b, targetHours: Math.max(5.5, b.targetHours - 0.5) }))}
-size="small"
-variant="outline"
+const renderSleepScreen = () => {
+const isWavesPlaying = previewSoundId === bedtimeConfig.ambientSound;
+return (
+<ScrollView
+  style={styles.flex1}
+  contentContainerStyle={styles.pageScrollContent}
+  showsVerticalScrollIndicator={false}
 >
--0.5h
-</SSDSButton>
-<SSDSButton
-onPress={() => setBedtimeConfig((b) => ({ ...b, targetHours: Math.min(9.5, b.targetHours + 0.5) }))}
-size="small"
-variant="outline"
->
-+0.5h
-</SSDSButton>
+<View style={[styles.gCard, styles.gap14, { backgroundColor: G.surface, borderColor: G.border }]}>
+  <View style={styles.rowBetweenCenter}>
+    <View style={styles.rowGap8}>
+      <BedDouble size={15} color={P.info} />
+      <Text style={[styles.cardHeadingMd, { color: G.text }]}>Sleep Schedule</Text>
+    </View>
+    <CustomToggle
+      value={bedtimeConfig.enabled}
+      onChange={(v) => {
+        setBedtimeConfig((b) => ({ ...b, enabled: v }));
+        showToast(v ? 'Sleep schedule active' : 'Sleep schedule paused');
+      }}
+      activeColor={G.accentPrimary}
+      dark={darkMode}
+    />
+  </View>
+  <View style={styles.grid2}>
+    <View style={styles.flex1}>
+      <Text style={[styles.microLabel, { color: G.textMuted }]}>BEDTIME</Text>
+      <TextInput
+        value={bedtimeConfig.bedtime}
+        onChangeText={(t) => setBedtimeConfig((b) => ({ ...b, bedtime: t }))}
+        placeholder="22:30"
+        placeholderTextColor={G.textFaint}
+        maxLength={5}
+        keyboardType="numbers-and-punctuation"
+        style={[styles.sleepTimeInput, { color: G.text, borderColor: G.borderStrong, backgroundColor: G.selectedCardBg }]}
+      />
+    </View>
+    <View style={styles.flex1}>
+      <Text style={[styles.microLabel, { color: G.textMuted }]}>WAKE-UP</Text>
+      <TextInput
+        value={bedtimeConfig.wakeup}
+        onChangeText={(t) => setBedtimeConfig((b) => ({ ...b, wakeup: t }))}
+        placeholder="06:00"
+        placeholderTextColor={G.textFaint}
+        maxLength={5}
+        keyboardType="numbers-and-punctuation"
+        style={[styles.sleepTimeInput, { color: G.text, borderColor: G.borderStrong, backgroundColor: G.selectedCardBg }]}
+      />
+    </View>
+  </View>
+  <View style={styles.rowBetweenCenter}>
+    <Text style={[styles.bodySlate700, { color: G.textSecondary }]}>
+      Target Sleep: <Text style={[styles.boldSlate900, { color: G.text }]}>{bedtimeConfig.targetHours} hrs</Text>
+    </Text>
+    <View style={styles.rowGap6}>
+      <TouchableOpacity
+        activeOpacity={0.75}
+        onPress={() => setBedtimeConfig((b) => ({ ...b, targetHours: Math.max(5.5, +(b.targetHours - 0.5).toFixed(1)) }))}
+        style={[styles.outlineSmallBtn, { backgroundColor: G.surface, borderColor: G.borderStrong }]}
+      >
+        <Text style={[styles.outlineSmallBtnText, { color: G.textSecondary }]}>-0.5h</Text>
+      </TouchableOpacity>
+      <TouchableOpacity
+        activeOpacity={0.75}
+        onPress={() => setBedtimeConfig((b) => ({ ...b, targetHours: Math.min(9.5, +(b.targetHours + 0.5).toFixed(1)) }))}
+        style={[styles.outlineSmallBtn, { backgroundColor: G.surface, borderColor: G.borderStrong }]}
+      >
+        <Text style={[styles.outlineSmallBtnText, { color: G.textSecondary }]}>+0.5h</Text>
+      </TouchableOpacity>
+    </View>
+  </View>
+  <View style={[styles.dividerRowBetween, { borderTopColor: G.divider }]}>
+    <Text style={[styles.bodySlate600, { color: G.textSecondary }]}>Wind-down Ambient Sound</Text>
+    <TouchableOpacity
+      activeOpacity={0.8}
+      onPress={() => toggleSoundPreview(bedtimeConfig.ambientSound, undefined, 'Ocean Waves')}
+      style={[
+        styles.ambientBtn,
+        isWavesPlaying
+          ? { backgroundColor: G.accentPrimary, borderColor: G.accentPrimary }
+          : { backgroundColor: G.surface, borderColor: G.borderStrong },
+      ]}
+    >
+      {isWavesPlaying ? (
+        <LucideIcons.Square size={11} color={G.accentPrimaryText} fill={G.accentPrimaryText} />
+      ) : (
+        <LucideIcons.Play size={12} color={G.text} />
+      )}
+      <Text style={[styles.ambientBtnText, { color: isWavesPlaying ? G.accentPrimaryText : G.text }]}>
+        {isWavesPlaying ? 'Stop Waves' : 'Ocean Waves'}
+      </Text>
+    </TouchableOpacity>
+  </View>
 </View>
+
+{/* 3 Summary Stat Cards */}
+<View style={styles.grid3}>
+  {[
+    { label: 'Avg Sleep', val: '7h 28m', color: '#1d4ed8' },
+    { label: 'Consistency', val: '89%', color: G.text },
+    { label: 'Streak', val: '6 Days', color: '#b45309' },
+  ].map((m) => (
+    <View key={m.label} style={[styles.statCardCenter, { backgroundColor: G.surface, borderColor: G.border }]}>
+      <Text style={[styles.statLabel, { color: G.textMuted }]}>{m.label}</Text>
+      <Text style={[styles.statValMd, { color: m.color }]}>{m.val}</Text>
+    </View>
+  ))}
 </View>
-<View style={[styles.rowBetween, { marginTop: 14, borderTopWidth: 1, borderTopColor: P.borderSubtle, paddingTop: 12 }]}>
-<Text variant="Caption" color="textSecondary">Wind-down Ambient Sound</Text>
-<SSDSButton
-onPress={() => toggleSoundPreview(bedtimeConfig.ambientSound)}
-size="small"
-variant="outline"
-leadingIcon={previewSoundId === bedtimeConfig.ambientSound ? LucideIcons.Pause : LucideIcons.Play}
->
-Ocean Waves
-</SSDSButton>
-</View>
-</SSDSBaseCard>
-{/* Metrics */}
-<View style={styles.rowGap8}>
-{[
-{ label: 'Avg Sleep', val: '7h 28m', color: P.info },
-{ label: 'Consistency', val: '89%', color: P.secondary },
-{ label: 'Streak', val: '6 Days', color: P.warning },
-].map((m) => (
-<SSDSBaseCard key={m.label} compact style={[styles.metricTile, { backgroundColor: P.card, borderColor: P.borderSubtle }]}>
-<Text style={{ fontSize: 10, fontWeight: '600', color: P.textSecondary }}>{m.label}</Text>
-<Text style={{ fontSize: 16, fontWeight: '900', color: m.color, marginTop: 2 }}>{m.val}</Text>
-</SSDSBaseCard>
-))}
-</View>
+
 {/* Weekly Sleep Graph */}
-<SSDSBaseCard style={[styles.sectionCard, { backgroundColor: P.card, borderColor: P.borderSubtle }]}>
-<View style={styles.rowBetween}>
-<Text variant="CardTitle">Weekly Sleep Duration (hrs)</Text>
-<Text style={{ fontSize: 10, color: P.textMuted }}>Simulated prototype data</Text>
+<View style={[styles.gCard, styles.gap8, { backgroundColor: G.surface, borderColor: G.border }]}>
+  <View style={styles.rowBetweenCenter}>
+    <Text style={[styles.cardHeadingSm, { color: G.text }]}>Weekly Sleep Duration (hrs)</Text>
+    <Text style={[styles.chartHintText, { color: G.textMuted }]}>Prototype data</Text>
+  </View>
+  <NativeSleepBarChart data={INITIAL_SLEEP_DATA} dark={darkMode} />
+  <Text style={[styles.footnoteText, { color: G.textFaint }]}>
+    Note: Sleep insights are schedule-based estimates for routine consistency, not medical measurements.
+  </Text>
 </View>
-<NativeSleepBarChart data={INITIAL_SLEEP_DATA} dark={darkMode} />
-<Text style={{ fontSize: 10, color: P.textMuted }}>
-Note: Sleep insights are schedule-based estimates for routine planning, not medical measurements.
-</Text>
-</SSDSBaseCard>
+
 {/* Sleep History */}
-<SSDSBaseCard style={[styles.sectionCard, { backgroundColor: P.card, borderColor: P.borderSubtle }]}>
-<Text variant="CardTitle">Recent Sleep Routine</Text>
-{INITIAL_SLEEP_DATA.slice(0, 5).map((s) => (
-<View key={s.day} style={[styles.rowBetween, { paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: P.borderSubtle }]}>
-<View>
-<Text style={{ fontSize: 12, fontWeight: '700', color: P.text }}>{s.day}</Text>
-<Text style={{ fontSize: 10, color: P.textSecondary }}>
-{s.bedtime} → {s.wakeup}
-</Text>
+<View style={[styles.gCard, styles.gap8, { backgroundColor: G.surface, borderColor: G.border }]}>
+  <Text style={[styles.cardHeadingSm, { color: G.text }]}>Recent Sleep Routine</Text>
+  {INITIAL_SLEEP_DATA.slice(0, 5).map((s, idx) => (
+    <View
+      key={s.day}
+      style={[
+        styles.rowBetweenCenter,
+        { paddingVertical: 8 },
+        idx < 4 && { borderBottomWidth: 1, borderBottomColor: G.divider },
+      ]}
+    >
+      <View>
+        <Text style={[styles.boldSlate900, { color: G.text }]}>{s.day}</Text>
+        <Text style={[styles.subText10, { color: G.textMuted }]}>
+          {s.bedtime} → {s.wakeup}
+        </Text>
+      </View>
+      <View style={{ alignItems: 'flex-end' }}>
+        <Text style={{ fontSize: 12, fontWeight: '800', color: P.info }}>{s.hours}h</Text>
+        <Text style={{ fontSize: 10, color: P.teal }}>Score {s.quality}</Text>
+      </View>
+    </View>
+  ))}
 </View>
-<View style={{ alignItems: 'flex-end' }}>
-<Text style={{ fontSize: 12, fontWeight: '800', color: P.info }}>{s.hours}h</Text>
-<Text style={{ fontSize: 10, color: P.teal }}>Score {s.quality}</Text>
-</View>
-</View>
-))}
-</SSDSBaseCard>
 </ScrollView>
-</View>
 );
+};
 // --- SCREEN 7: ALARM STATISTICS & PERFORMANCE ANALYTICS ---
 const renderStatsScreen = () => {
 const weeklyTrend = Array.from({ length: 7 }, (_, index) => {
@@ -3429,60 +4030,66 @@ return {
 day: day.day,
 success: dayHistory.filter((item) => item.status === 'Successful').length,
 missed: dayHistory.filter((item) => item.status === 'Missed').length,
- snoozes: dayHistory.reduce((sum, item) => sum + item.snoozes, 0),
+snoozes: dayHistory.reduce((sum, item) => sum + item.snoozes, 0),
 };
 });
+const todayTrend = weeklyTrend[weeklyTrend.length - 1];
 return (
-<View style={{ flex: 1 }}>
-{renderAlarmHeader(
-  'Alarm Analytics',
-  'Live wake-up & study consistency',
-  () => setActiveScreen('dashboard'),
-  <BarChart3 size={20} color={tokens.colors.info} />,
-)}
-<ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 24, gap: 16 }}>
-<View style={styles.statsGrid}>
+<ScrollView
+  style={styles.flex1}
+  contentContainerStyle={styles.pageScrollContent}
+  showsVerticalScrollIndicator={false}
+>
+<View style={styles.analyticsGrid}>
 {[
-{ label: 'Success Rate', val: `${analytics.successRate}%`, color: P.success },
-{ label: 'Wake Streak', val: `${analytics.streak}d`, color: P.warning },
-{ label: 'Avg Wake-up', val: analytics.avgWakeup, color: P.info },
-{ label: 'Successful', val: String(analytics.successful), color: P.success },
-{ label: 'Missed', val: String(analytics.missed), color: P.rose },
-{ label: 'Snoozes', val: String(analytics.totalSnoozes), color: P.info },
+  { label: 'Success Rate', val: `${analytics.successRate}%`, color: '#047857' },
+  { label: 'Wake Streak', val: `${analytics.streak}d`, color: '#b45309' },
+  { label: 'Avg Wake-up', val: analytics.avgWakeup, color: '#1d4ed8' },
+  { label: 'Successful', val: String(analytics.successful), color: '#047857' },
+  { label: 'Missed', val: String(analytics.missed), color: '#e11d48' },
+  { label: 'Snoozes', val: String(analytics.totalSnoozes), color: '#1d4ed8' },
 ].map((m) => (
-<SSDSBaseCard key={m.label} compact style={[styles.statsTile, { backgroundColor: P.card, borderColor: P.borderSubtle }]}>
-<Text style={{ fontSize: 10, fontWeight: '600', color: P.textSecondary }}>{m.label}</Text>
-<Text style={{ fontSize: 17, fontWeight: '900', color: m.color, marginTop: 2 }}>{m.val}</Text>
-</SSDSBaseCard>
+  <View key={m.label} style={[styles.analyticsStatCard, { backgroundColor: G.surface, borderColor: G.border }]}>
+    <Text style={[styles.statLabel, { color: G.textMuted }]}>{m.label}</Text>
+    <Text style={[styles.statValLg, { color: m.color }]}>{m.val}</Text>
+  </View>
 ))}
 </View>
-<SSDSBaseCard style={[styles.sectionCard, { backgroundColor: P.card, borderColor: P.borderSubtle }]}>
-<Text variant="CardTitle">Successful vs Missed Alarms</Text>
-<NativeSuccessMissedChart data={weeklyTrend} dark={darkMode} />
-</SSDSBaseCard>
-<SSDSBaseCard style={[styles.sectionCard, { backgroundColor: P.card, borderColor: P.borderSubtle }]}>
-<Text variant="CardTitle">Weekly Snooze Frequency</Text>
-<NativeSnoozeAreaChart data={weeklyTrend} dark={darkMode} />
-</SSDSBaseCard>
-<SSDSBaseCard variant="filled" style={[styles.sectionCard, { backgroundColor: P.tealSoft, borderColor: tokens.colors.secondary }]}>
-<View style={styles.rowCenter}>
-<Sparkles size={15} color={P.teal} />
-<Text style={{ fontSize: 11, fontWeight: '800', color: P.teal, marginLeft: 6, letterSpacing: 1 }}>
-SMART INSIGHTS
-</Text>
+<View style={[styles.gCard, styles.gap8, { backgroundColor: G.surface, borderColor: G.border }]}>
+  <View style={styles.rowBetweenCenter}>
+    <Text style={[styles.cardHeadingSm, { color: G.text }]}>Successful vs Missed Alarms</Text>
+    {todayTrend && (
+      <View style={styles.emeraldPill}>
+        <Text style={styles.emeraldPillText}>
+          {todayTrend.day}: {todayTrend.success} ok · {todayTrend.missed} miss
+        </Text>
+      </View>
+    )}
+  </View>
+  <NativeSuccessMissedChart data={weeklyTrend} dark={darkMode} />
 </View>
-<Text style={{ fontSize: 12, color: P.text }}>
-• Successful wake-ups: {analytics.successful} · Missed alarms: {analytics.missed}.
-</Text>
-<Text style={{ fontSize: 12, color: P.text }}>
-• Study reminder completion rate: {analytics.studyRate}%.
-</Text>
-<Text style={{ fontSize: 12, color: P.text }}>
-• Snoozes recorded: {analytics.totalSnoozes}.
-</Text>
-</SSDSBaseCard>
+<View style={[styles.gCard, styles.gap8, { backgroundColor: G.surface, borderColor: G.border }]}>
+  <Text style={[styles.cardHeadingSm, { color: G.text }]}>Weekly Snooze Frequency</Text>
+  <NativeSnoozeAreaChart data={weeklyTrend} dark={darkMode} />
+</View>
+<View style={[styles.gCard, styles.gap8, { backgroundColor: P.tealSoft, borderColor: tokens.colors.secondary }]}>
+  <View style={styles.rowCenter}>
+    <Sparkles size={14} color={P.teal} />
+    <Text style={{ fontSize: 10.5, fontWeight: '800', color: P.teal, marginLeft: 6, letterSpacing: 0.8 }}>
+      SMART INSIGHTS
+    </Text>
+  </View>
+  <Text style={[styles.bodySlate700, { color: G.text }]}>
+    • Successful wake-ups: {analytics.successful} · Missed alarms: {analytics.missed}.
+  </Text>
+  <Text style={[styles.bodySlate700, { color: G.text }]}>
+    • Study reminder completion rate: {analytics.studyRate}%.
+  </Text>
+  <Text style={[styles.bodySlate700, { color: G.text }]}>
+    • Snoozes recorded: {analytics.totalSnoozes}.
+  </Text>
+</View>
 </ScrollView>
-</View>
 );
 };
 // --- SCREEN 8: ALARM HISTORY ---
@@ -3490,119 +4097,107 @@ const renderHistoryScreen = () => {
 const filtered = history.filter((h) => {
 const matchSearch =
 h.label.toLowerCase().includes(historySearch.toLowerCase()) ||
-(h.linkedTask || '').toLowerCase().includes(historySearch.toLowerCase());
+(h.linkedTask || '').toLowerCase().includes(historySearch.toLowerCase()) ||
+(h.mission || '').toLowerCase().includes(historySearch.toLowerCase());
 if (!matchSearch) return false;
 if (historyFilter === 'All') return true;
 if (historyFilter === 'Study') return ['study', 'revision', 'mocktest', 'focus'].includes(h.category);
 if (historyFilter === 'Personal') return ['wakeup', 'personal', 'bedtime'].includes(h.category);
 return h.status === historyFilter;
 });
+const statusColors: Record<AlarmHistoryItem['status'], { bg: string; text: string }> = {
+  Successful: { bg: darkMode ? 'rgba(16,185,129,0.16)' : '#ecfdf5', text: darkMode ? '#34d399' : '#047857' },
+  Missed: { bg: darkMode ? 'rgba(244,63,94,0.16)' : '#fff1f2', text: darkMode ? '#fb7185' : '#e11d48' },
+  Snoozed: { bg: darkMode ? 'rgba(245,158,11,0.16)' : '#fffbeb', text: darkMode ? '#fbbf24' : '#b45309' },
+  Skipped: { bg: darkMode ? 'rgba(148,163,184,0.16)' : '#f1f5f9', text: G.textSecondary },
+};
 return (
-<View style={{ flex: 1 }}>
-{renderAlarmHeader(
-  'Alarm History',
-  `${history.length} recorded events`,
-  () => setActiveScreen('dashboard'),
-)}
-<ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 40, gap: 12 }}>
-<SSDSSearchInput
-value={historySearch}
-onChangeText={setHistorySearch}
-placeholder="Search alarms, tasks, missions..."
-style={{ backgroundColor: P.card, borderColor: P.border }}
-/>
-<ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}>
-<SSDSSegmentedControl
-  options={['All', 'Successful', 'Missed', 'Snoozed', 'Skipped', 'Study', 'Personal'].map((filter) => ({
-    label: filter,
-    value: filter,
-  }))}
-  value={historyFilter}
-  onChange={setHistoryFilter}
-/>
+<ScrollView
+  style={styles.flex1}
+  contentContainerStyle={styles.pageScrollContent}
+  showsVerticalScrollIndicator={false}
+  keyboardShouldPersistTaps="handled"
+>
+<View style={styles.searchWrap}>
+  <View style={styles.searchIconPos}>
+    <LucideIcons.Search size={15} color={G.textFaint} />
+  </View>
+  <TextInput
+    value={historySearch}
+    onChangeText={setHistorySearch}
+    placeholder="Search alarms, tasks, missions..."
+    placeholderTextColor={G.textFaint}
+    style={[styles.searchInput, { backgroundColor: G.surface, borderColor: G.borderStrong, color: G.text }]}
+  />
+</View>
+<View style={[styles.scrollFilterOuter, { backgroundColor: G.segmentedBg }]}>
+  <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.rowGap4}>
+    {['All', 'Successful', 'Missed', 'Snoozed', 'Skipped', 'Study', 'Personal'].map((filter) => {
+      const active = historyFilter === filter;
+      return (
+        <TouchableOpacity
+          key={filter}
+          activeOpacity={0.8}
+          onPress={() => setHistoryFilter(filter)}
+          style={[styles.scrollFilterBtn, active && [styles.segmentedItemActive, { backgroundColor: G.segmentedActiveBg }]]}
+        >
+          <Text style={[styles.segmentedText, { color: active ? G.text : G.textSecondary }]}>{filter}</Text>
+        </TouchableOpacity>
+      );
+    })}
+  </ScrollView>
+</View>
+<View style={styles.listGap10}>
+  {filtered.length === 0 ? (
+    <View style={[styles.emptyDashedCard, { backgroundColor: G.surface, borderColor: G.borderStrong }]}>
+      <Text style={[styles.emptyDashedTitle, { color: G.textSecondary }]}>No matching alarm records</Text>
+    </View>
+  ) : (
+    filtered.map((item) => {
+      const st = statusColors[item.status];
+      return (
+        <View key={item.id} style={[styles.cardCompact, styles.gap10, { backgroundColor: G.surface, borderColor: G.border }]}>
+          <View style={styles.rowBetweenStart}>
+            <View style={styles.flexShrink1}>
+              <Text style={[styles.cardHeadingSm, { color: G.text }]}>{item.label}</Text>
+              <Text style={[styles.subText11, { color: G.textMuted }]}>
+                {item.date} · {item.time}
+              </Text>
+            </View>
+            <View style={[styles.statusPill, { backgroundColor: st.bg }]}>
+              <Text style={[styles.statusPillText, { color: st.text }]}>{item.status}</Text>
+            </View>
+          </View>
+          <View style={styles.badgeWrapRow}>
+            {item.mission && item.mission !== 'None' && (
+              <View style={[styles.metaChip, { backgroundColor: G.surfaceAlt }]}>
+                <Text style={[styles.metaChipText, { color: G.textSecondary }]}>Mission: {item.mission}</Text>
+              </View>
+            )}
+            {!!item.linkedTask && (
+              <View style={[styles.metaChip, { backgroundColor: G.surfaceAlt }]}>
+                <Text style={[styles.metaChipBold, { color: G.textSecondary }]}>Task: {item.linkedTask}</Text>
+              </View>
+            )}
+          </View>
+        </View>
+      );
+    })
+  )}
+</View>
 </ScrollView>
-{filtered.map((item) => {
-const statusColor =
-item.status === 'Successful'
-? P.success
-: item.status === 'Missed'
-? P.rose
-: item.status === 'Snoozed'
-? P.warning
-: P.textSecondary;
-return (
-<SSDSBaseCard key={item.id} style={{ backgroundColor: P.card, borderColor: P.borderSubtle }}>
-<View style={styles.rowBetweenStart}>
-<View style={{ flex: 1 }}>
-<Text style={{ fontSize: 13, fontWeight: '800', color: P.text }}>{item.label}</Text>
-<Text style={{ fontSize: 11, color: P.textSecondary, marginTop: 2 }}>
-{item.date} · {item.time}
-</Text>
-</View>
-      <View style={[styles.miniBadge, { backgroundColor: `${statusColor}20` }]}>
-<Text style={{ fontSize: 10, fontWeight: '800', color: statusColor }}>{item.status}</Text>
-</View>
-</View>
-<View style={[styles.badgeWrap, { marginTop: 8 }]}>
-{item.mission && item.mission !== 'None' && (
-<View style={[styles.smallChipBtn, { backgroundColor: P.cardAlt, paddingVertical: 3 }]}>
-<Text style={{ fontSize: 10, fontWeight: '600', color: P.textSecondary }}>
-Mission: {item.mission}
-</Text>
-</View>
-)}
-{!!item.linkedTask && (
-<View style={[styles.smallChipBtn, { backgroundColor: P.tealSoft, paddingVertical: 3 }]}>
-<Text style={{ fontSize: 10, fontWeight: '700', color: P.teal }}>
-Task: {item.linkedTask}
-</Text>
-</View>
-)}
-</View>
-</SSDSBaseCard>
-);
-})}
-</ScrollView>
-</View>
 );
 };
 // --- SCREEN 9: ALARM THEME LIBRARY (4 THEMES) ---
 const renderThemesScreen = () => (
 <View style={{ flex: 1 }}>
-{renderAlarmHeader(
-  'Alarm Themes',
-  `${ALARM_THEMES.length} curated themes`,
-  () => setActiveScreen('settings'),
-  <View style={styles.rowGap8}>
-    <SSDSButton
-      onPress={() => setThemePreviewVisible(true)}
-      size="small"
-      variant="outline"
-      leadingIcon={LucideIcons.Eye}
-      accessibilityLabel="Preview alarm theme"
-      testID="alarm-theme-preview-btn"
-    >
-      Preview
-    </SSDSButton>
-    <SSDSButton
-      onPress={() => setActiveScreen('settings')}
-      size="small"
-      variant="primary"
-      leadingIcon={LucideIcons.Check}
-      accessibilityLabel="Done selecting alarm theme"
-      testID="alarm-theme-done-btn"
-    >
-      Done
-    </SSDSButton>
-  </View>,
-)}
-<ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 40, gap: 14 }}>
+<ScrollView contentContainerStyle={{ padding: 14, paddingBottom: 40, gap: 12 }}>
 <LinearGradient colors={[...activeTheme.colors]} style={styles.heroCard}>
 <View style={styles.rowBetween}>
 <Text style={{ color: 'rgba(255,255,255,0.85)', fontSize: 12 }}>Active Theme</Text>
 <Text style={{ color: '#FFFFFF', fontSize: 12, fontWeight: '800' }}>{activeTheme.name}</Text>
 </View>
-<Text style={{ color: '#FFFFFF', fontSize: 34, fontWeight: '900', marginTop: 12 }}>{nextAlarm ? `${formatAlarmTime(nextAlarm.hour, nextAlarm.minute, settings.use24h).timeStr} ${formatAlarmTime(nextAlarm.hour, nextAlarm.minute, settings.use24h).period}`.trim() : 'No alarm'}</Text>
+<Text style={{ color: '#FFFFFF', fontSize: 32, fontWeight: '900', marginTop: 10 }}>{nextAlarm ? `${formatAlarmTime(nextAlarm.hour, nextAlarm.minute, settings.use24h).timeStr} ${formatAlarmTime(nextAlarm.hour, nextAlarm.minute, settings.use24h).period}`.trim() : 'No alarm'}</Text>
 <Text style={{ color: 'rgba(255,255,255,0.85)', fontSize: 12, marginTop: 2 }}>
 {nextAlarm?.title || 'Previewing theme appearance'}
 </Text>
@@ -3610,7 +4205,7 @@ const renderThemesScreen = () => (
 <SSDSBaseCard style={[styles.sectionCard, { backgroundColor: P.card, borderColor: P.borderSubtle }]}>
 <View style={styles.rowBetween}>
 <Text style={{ fontSize: 12, fontWeight: '700', color: P.text }}>Animated Background</Text>
-<CustomToggle value={themeAnimated} onChange={setThemeAnimated} dark={darkMode} />
+<CustomToggle value={themeAnimated} onChange={setThemeAnimated} activeColor={G.accentPrimary} dark={darkMode} />
 </View>
 <View style={styles.rowBetween}>
 <Text style={{ fontSize: 12, fontWeight: '600', color: P.textSecondary }}>
@@ -3707,50 +4302,52 @@ const setS = <K extends keyof AlarmSettingsState>(k: K, v: AlarmSettingsState[K]
 setSettings((prev) => ({ ...prev, [k]: v }));
 return (
 <View style={{ flex: 1 }}>
-{renderAlarmHeader(
-  'Alarm Settings',
-  'Personalization & system defaults',
-  () => setActiveScreen('dashboard'),
-)}
-<ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 24, gap: 14 }}>
-<SSDSBaseCard
-  interactive
-  onPress={() => setActiveScreen('themes')}
-  style={[styles.rowBetween, { backgroundColor: P.card, borderColor: P.borderSubtle }]}
+<ScrollView
+  style={styles.flex1}
+  contentContainerStyle={styles.subScreenScrollContent}
+  showsVerticalScrollIndicator={false}
 >
-<View>
-<View style={[styles.themeGroupPill, { alignSelf: 'flex-start', marginBottom: 6, backgroundColor: P.tealSoft }]}>
-<Text style={{ color: P.teal, fontSize: 9, fontWeight: '800' }}>PREMIUM PERSONALIZATION</Text>
-</View>
-<Text style={{ color: P.text, fontSize: 15, fontWeight: '800' }}>
-Theme Library ({ALARM_THEMES.length} Styles)
-</Text>
-<Text style={{ color: P.textSecondary, fontSize: 11, marginTop: 2 }}>
-Current: {activeTheme.name}
-</Text>
-</View>
-<Palette size={26} color={P.teal} />
-</SSDSBaseCard>
-<SSDSBaseCard style={[styles.sectionCard, { backgroundColor: P.card, borderColor: P.borderSubtle }]}>
-<Text variant="Overline" style={{ color: P.textMuted }}>NOTIFICATIONS</Text>
-<View style={styles.rowBetween}>
-<Text style={{ fontSize: 12, fontWeight: '700', color: P.text }}>Upcoming Alarm Notifications</Text>
-<CustomToggle value={settings.notifyUpcoming} onChange={(v) => setS('notifyUpcoming', v)} dark={darkMode} />
-</View>
-<View style={styles.rowBetween}>
-<Text style={{ fontSize: 12, fontWeight: '700', color: P.text }}>Missed Study Task Alerts</Text>
-<CustomToggle value={settings.notifyMissed} onChange={(v) => setS('notifyMissed', v)} dark={darkMode} />
-</View>
-</SSDSBaseCard>
-<SSDSButton
-onPress={() => setShowResetConfirm(true)}
-size="medium"
-variant="destructive"
-leadingIcon={LucideIcons.RotateCcw}
-style={{ marginTop: 4 }}
+<TouchableOpacity
+  activeOpacity={0.85}
+  onPress={() => navigateToScreen('themes')}
+  style={[styles.gCard, styles.rowBetweenCenter, { backgroundColor: G.surface, borderColor: G.border }]}
 >
-Reset Default Settings
-</SSDSButton>
+  <View style={styles.flexShrink1}>
+    <View style={[styles.premiumBadge, { backgroundColor: G.surfaceAlt }]}>
+      <Text style={[styles.premiumBadgeText, { color: G.textSecondary }]}>PREMIUM PERSONALIZATION</Text>
+    </View>
+    <Text style={[styles.cardHeadingLg, { color: G.text }]}>
+      Theme Library ({ALARM_THEMES.length} Styles)
+    </Text>
+    <Text style={[styles.bodySlate500, { color: G.textMuted }]}>Current: {activeTheme.name}</Text>
+  </View>
+  <View style={[styles.paletteIconBox, { backgroundColor: G.surfaceAlt }]}>
+    <Palette size={20} color={G.textSecondary} />
+  </View>
+</TouchableOpacity>
+
+<View style={[styles.gCard, styles.gap14, { backgroundColor: G.surface, borderColor: G.border }]}>
+  <Text style={[styles.microLabelMuted, { color: G.textFaint }]}>NOTIFICATIONS</Text>
+  <View style={styles.rowBetweenCenter}>
+    <Text style={[styles.settingRowTitle, { color: G.text }]}>Upcoming Alarm Notifications</Text>
+    <CustomToggle value={settings.notifyUpcoming} onChange={(v) => setS('notifyUpcoming', v)} activeColor={G.accentPrimary} dark={darkMode} />
+  </View>
+  <View style={[styles.dividerRowBetween, { borderTopColor: G.divider }]}>
+    <Text style={[styles.settingRowTitle, { color: G.text }]}>Missed Study Task Alerts</Text>
+    <CustomToggle value={settings.notifyMissed} onChange={(v) => setS('notifyMissed', v)} activeColor={G.accentPrimary} dark={darkMode} />
+  </View>
+</View>
+
+<View style={styles.alignStart}>
+  <TouchableOpacity
+    activeOpacity={0.85}
+    onPress={() => setShowResetConfirm(true)}
+    style={styles.dangerBtn}
+  >
+    <LucideIcons.RotateCcw size={15} color="#ffffff" />
+    <Text style={styles.dangerBtnText}>Reset Default Settings</Text>
+  </TouchableOpacity>
+</View>
 </ScrollView>
 <SSDSDialog
   open={showResetConfirm}
@@ -3781,250 +4378,289 @@ const notifications = friendsDashboard?.notifications || [];
 const unreadNotifCount = notifications.filter((n) => !n.read_at).length;
 return (
 <View style={{ flex: 1 }}>
-{renderAlarmHeader(
-  'Friends',
-  'Wake up together & stay accountable',
-  () => setActiveScreen('dashboard'),
-  <View style={styles.rowGap8}>
-    <SSDSIconButton
-      icon={LucideIcons.RefreshCw}
-      label="Refresh friends"
-      onPress={() => void loadFriendsDashboard()}
-    />
-    <SSDSIconButton
-      icon={LucideIcons.UserPlus}
-      label="Find and add friends"
-      onPress={() => setShowInviteFriendModal(true)}
-    />
-  </View>,
-)}
-
 {friendsLoading && !friendsDashboard ? (
 <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: 28 }}>
-<Text style={{ fontSize: 14, color: P.textSecondary, fontWeight: '600' }}>Loading friends & wake-up squad…</Text>
+<Text style={{ fontSize: 13, color: G.textMuted, fontWeight: '600' }}>Loading friends & wake-up squad…</Text>
 </View>
 ) : friendsError ? (
-<View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 28, paddingBottom: 80 }}>
-<Users size={42} color={P.textMuted} />
-<Text style={{ fontSize: 18, fontWeight: '800', color: P.text, marginTop: 16, textAlign: 'center' }}>Friends Unavailable</Text>
-<Text style={{ fontSize: 13, color: P.textSecondary, marginTop: 6, textAlign: 'center' }}>{friendsError}</Text>
-<SSDSButton
-onPress={() => void loadFriendsDashboard()}
-size="medium"
-variant="primary"
+<View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 28, paddingBottom: 80, gap: 10 }}>
+<Users size={38} color={G.textFaint} />
+<Text style={{ fontSize: 16, fontWeight: '800', color: G.text, textAlign: 'center' }}>Friends Unavailable</Text>
+<Text style={{ fontSize: 12, color: G.textMuted, textAlign: 'center' }}>{friendsError}</Text>
+<TouchableOpacity
+  activeOpacity={0.85}
+  onPress={() => void loadFriendsDashboard()}
+  style={[styles.primaryBtn, { backgroundColor: G.accentPrimary, marginTop: 6 }]}
 >
-Retry
-</SSDSButton>
+  <Text style={[styles.primaryBtnText, { color: G.accentPrimaryText }]}>Retry</Text>
+</TouchableOpacity>
 </View>
 ) : (
-<ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 24, gap: 14 }}>
+<ScrollView
+  style={styles.flex1}
+  contentContainerStyle={styles.pageScrollContent}
+  showsVerticalScrollIndicator={false}
+>
 {/* My Target Wake-Up Time */}
-<SSDSBaseCard style={[styles.sectionCard, { backgroundColor: P.card, borderColor: P.borderSubtle }]}>
-<View style={styles.rowBetween}>
-<View>
-<Text style={{ fontSize: 13, fontWeight: '800', color: P.text }}>My Target Wake-Up Time</Text>
-<Text style={{ fontSize: 11, color: P.textSecondary }}>
-{friendsDashboard?.my_status?.share_wake_target
-? 'Shared with accepted friends · 24h HH:MM'
-: 'Private until shared in Friends privacy settings · 24h HH:MM'}
-</Text>
+<View style={[styles.cardCompact, styles.rowBetweenCenter, { backgroundColor: G.surface, borderColor: G.border }]}>
+  <View style={styles.flexShrink1}>
+    <Text style={[styles.cardHeadingXs, { color: G.text }]}>My Target Wake-Up Time</Text>
+    <Text style={[styles.subText10, { color: G.textMuted }]} numberOfLines={1}>
+      {friendsDashboard?.my_status?.share_wake_target ? 'Shared with friends · 24h HH:MM' : 'Private until shared · 24h HH:MM'}
+    </Text>
+  </View>
+  <View style={styles.rowGap6}>
+    <TextInput
+      value={targetWakeInput}
+      onChangeText={setTargetWakeInput}
+      placeholder="06:00"
+      placeholderTextColor={G.textFaint}
+      keyboardType="numbers-and-punctuation"
+      maxLength={5}
+      style={[styles.targetWakeInput, { color: G.text, borderColor: G.borderStrong, backgroundColor: G.selectedCardBg }]}
+    />
+    <TouchableOpacity
+      activeOpacity={0.85}
+      onPress={() => void handleSaveTargetWakeTime()}
+      style={[styles.primaryBtn, { backgroundColor: G.accentPrimary, paddingHorizontal: 12, paddingVertical: 6 }]}
+    >
+      <Text style={[styles.primaryBtnText, { color: G.accentPrimaryText }]}>Save</Text>
+    </TouchableOpacity>
+  </View>
 </View>
-<View style={styles.rowGap8}>
-<SSDSTextInput
-value={targetWakeInput}
-onChangeText={setTargetWakeInput}
-placeholder="06:00"
-keyboardType="numbers-and-punctuation"
-maxLength={5}
-style={{ width: 76 }}
-inputStyle={{ textAlign: 'center' }}
-/>
-<SSDSButton onPress={() => void handleSaveTargetWakeTime()} size="small" variant="primary">Save</SSDSButton>
-</View>
-</View>
-</SSDSBaseCard>
 
 {/* Notifications */}
 {notifications.length > 0 && (
-<SSDSBaseCard style={[styles.sectionCard, { backgroundColor: P.card, borderColor: P.borderSubtle, gap: 8 }]}>
-<View style={styles.rowBetween}>
-<Text style={{ fontSize: 12, fontWeight: '800', color: P.text }}>
-Activity & Alerts {unreadNotifCount > 0 ? `(${unreadNotifCount} new)` : ''}
-</Text>
-{unreadNotifCount > 0 && (
-<SSDSButton onPress={() => void handleMarkNotificationsRead()} size="small" variant="text">Mark read</SSDSButton>
-)}
+<View style={[styles.cardCompact, styles.gap10, { backgroundColor: G.surface, borderColor: G.border }]}>
+  <View style={styles.rowBetweenCenter}>
+    <Text style={[styles.cardHeadingXs, { color: G.text }]}>
+      Activity &amp; Alerts {unreadNotifCount > 0 ? `(${unreadNotifCount} new)` : ''}
+    </Text>
+    {unreadNotifCount > 0 && (
+      <TouchableOpacity activeOpacity={0.7} onPress={() => void handleMarkNotificationsRead()}>
+        <Text style={[styles.bulkActionText, { color: P.teal }]}>Mark read</Text>
+      </TouchableOpacity>
+    )}
+  </View>
+  <View style={styles.gap8}>
+    {notifications.slice(0, 4).map((n) => (
+      <View
+        key={n.id}
+        style={[
+          styles.alertInnerCard,
+          { backgroundColor: G.surfaceDisabled, borderColor: G.border, opacity: n.read_at ? 0.7 : 1 },
+        ]}
+      >
+        <Text style={[styles.alertTitle, { color: G.text }]}>{n.title}</Text>
+        <Text style={[styles.subText11, { color: G.textMuted }]}>{n.body}</Text>
+      </View>
+    ))}
+  </View>
 </View>
-{notifications.slice(0, 4).map((n) => (
-<SSDSBaseCard key={n.id} compact style={{ backgroundColor: P.cardAlt, opacity: n.read_at ? 0.7 : 1 }}>
-<Text style={{ fontSize: 12, fontWeight: '700', color: P.text }}>{n.title}</Text>
-<Text style={{ fontSize: 11, color: P.textSecondary, marginTop: 2 }}>{n.body}</Text>
-</SSDSBaseCard>
-))}
-</SSDSBaseCard>
 )}
 
 {/* Pending Incoming Requests */}
 {incoming.length > 0 && (
-<SSDSBaseCard style={[styles.sectionCard, { backgroundColor: P.card, borderColor: P.borderSubtle, gap: 8 }]}>
-<Text style={{ fontSize: 12, fontWeight: '800', color: P.text }}>Incoming Requests ({incoming.length})</Text>
-{incoming.map((req) => (
-<SSDSBaseCard key={req.request_id} compact style={[styles.rowBetween, { backgroundColor: P.cardAlt }]}>
-<View style={{ flex: 1, paddingRight: 8 }}>
-<Text style={{ fontSize: 13, fontWeight: '700', color: P.text }}>{req.display_name}</Text>
-<Text style={{ fontSize: 11, color: P.textSecondary }}>{req.exam_id ? req.exam_id.toUpperCase() : 'Study Sakha Learner'}</Text>
+<View style={[styles.cardCompact, styles.gap8, { backgroundColor: G.surface, borderColor: G.border }]}>
+  <Text style={[styles.cardHeadingXs, { color: G.text }]}>Incoming Requests ({incoming.length})</Text>
+  {incoming.map((req) => (
+    <View key={req.request_id} style={[styles.alertInnerCard, styles.rowBetweenCenter, { backgroundColor: G.surfaceAlt, borderColor: G.border }]}>
+      <View style={styles.flexShrink1}>
+        <Text style={[styles.cardHeadingXs, { color: G.text }]}>{req.display_name}</Text>
+        <Text style={[styles.subText10, { color: G.textMuted }]}>{req.exam_id ? req.exam_id.toUpperCase() : 'Study Sakha Learner'}</Text>
+      </View>
+      <View style={styles.rowGap6}>
+        <TouchableOpacity
+          activeOpacity={0.85}
+          onPress={() => void handleRespondFriendRequest(req.request_id, 'accept')}
+          style={[styles.primaryBtn, { backgroundColor: G.accentPrimary, paddingHorizontal: 12, paddingVertical: 6 }]}
+        >
+          <Text style={[styles.primaryBtnText, { color: G.accentPrimaryText }]}>Accept</Text>
+        </TouchableOpacity>
+        <TouchableOpacity
+          activeOpacity={0.75}
+          onPress={() => void handleRespondFriendRequest(req.request_id, 'reject')}
+          style={[styles.outlineSmallBtn, { backgroundColor: G.surface, borderColor: G.borderStrong }]}
+        >
+          <Text style={[styles.outlineSmallBtnText, { color: G.textSecondary }]}>Decline</Text>
+        </TouchableOpacity>
+      </View>
+    </View>
+  ))}
 </View>
-<View style={styles.rowGap8}>
-<SSDSButton onPress={() => void handleRespondFriendRequest(req.request_id, 'accept')} size="small" variant="primary">Accept</SSDSButton>
-<SSDSButton onPress={() => void handleRespondFriendRequest(req.request_id, 'reject')} size="small" variant="outline">Decline</SSDSButton>
-</View>
-</SSDSBaseCard>
-))}
-</SSDSBaseCard>
 )}
 
 {/* Pending Outgoing Requests */}
 {outgoing.length > 0 && (
-<SSDSBaseCard style={[styles.sectionCard, { backgroundColor: P.card, borderColor: P.borderSubtle, gap: 8 }]}>
-<Text style={{ fontSize: 12, fontWeight: '800', color: P.text }}>Sent Requests ({outgoing.length})</Text>
-{outgoing.map((req) => (
-<SSDSBaseCard key={req.request_id} compact style={[styles.rowBetween, { backgroundColor: P.cardAlt }]}>
-<View style={{ flex: 1, paddingRight: 8 }}>
-<Text style={{ fontSize: 13, fontWeight: '700', color: P.text }}>{req.display_name}</Text>
-<Text style={{ fontSize: 11, color: P.textSecondary }}>Pending acceptance</Text>
+<View style={[styles.cardCompact, styles.gap8, { backgroundColor: G.surface, borderColor: G.border }]}>
+  <Text style={[styles.cardHeadingXs, { color: G.text }]}>Sent Requests ({outgoing.length})</Text>
+  {outgoing.map((req) => (
+    <View key={req.request_id} style={[styles.alertInnerCard, styles.rowBetweenCenter, { backgroundColor: G.surfaceAlt, borderColor: G.border }]}>
+      <View style={styles.flexShrink1}>
+        <Text style={[styles.cardHeadingXs, { color: G.text }]}>{req.display_name}</Text>
+        <Text style={[styles.subText10, { color: G.textMuted }]}>Pending acceptance</Text>
+      </View>
+      <TouchableOpacity
+        activeOpacity={0.75}
+        onPress={() => void handleRespondFriendRequest(req.request_id, 'cancel')}
+        style={[styles.outlineSmallBtn, { backgroundColor: G.surface, borderColor: G.borderStrong }]}
+      >
+        <Text style={[styles.outlineSmallBtnText, { color: G.textSecondary }]}>Cancel</Text>
+      </TouchableOpacity>
+    </View>
+  ))}
 </View>
-<SSDSButton onPress={() => void handleRespondFriendRequest(req.request_id, 'cancel')} size="small" variant="outline">Cancel</SSDSButton>
-</SSDSBaseCard>
-))}
-</SSDSBaseCard>
 )}
 
 {/* Wake-Up Squads */}
 {squads.length > 0 && (
-<SSDSBaseCard style={[styles.sectionCard, { backgroundColor: P.card, borderColor: P.borderSubtle, gap: 10 }]}>
-<Text style={{ fontSize: 12, fontWeight: '800', color: P.text }}>Wake-Up Squads ({squads.length})</Text>
-{squads.map((sq) => (
-<SSDSBaseCard key={sq.squad_id} compact style={{ backgroundColor: P.cardAlt, gap: 6 }}>
-<View style={styles.rowBetween}>
-<Text style={{ fontSize: 13, fontWeight: '800', color: P.text }}>{sq.name}</Text>
-<Text style={{ fontSize: 11, fontWeight: '700', color: P.teal }}>Target {sq.target_wake_time}</Text>
+<View style={[styles.cardCompact, styles.gap10, { backgroundColor: G.surface, borderColor: G.border }]}>
+  <Text style={[styles.cardHeadingXs, { color: G.text }]}>Wake-Up Squads ({squads.length})</Text>
+  {squads.map((sq) => (
+    <View key={sq.squad_id} style={[styles.alertInnerCard, styles.gap6, { backgroundColor: G.surfaceAlt, borderColor: G.border }]}>
+      <View style={styles.rowBetweenCenter}>
+        <Text style={[styles.cardHeadingXs, { color: G.text }]}>{sq.name}</Text>
+        <Text style={{ fontSize: 11, fontWeight: '700', color: P.teal }}>Target {sq.target_wake_time}</Text>
+      </View>
+      <Text style={[styles.subText11, { color: G.textMuted }]}>
+        Members: {sq.members.map((m) => `${m.display_name} (${m.status})`).join(', ')}
+      </Text>
+      {sq.my_status === 'invited' && (
+        <View style={[styles.rowGap6, { marginTop: 4 }]}>
+          <TouchableOpacity
+            activeOpacity={0.85}
+            onPress={() => void handleRespondSquadInvite(sq.squad_id, true)}
+            style={[styles.primaryBtn, { backgroundColor: G.accentPrimary, paddingHorizontal: 12, paddingVertical: 6 }]}
+          >
+            <Text style={[styles.primaryBtnText, { color: G.accentPrimaryText }]}>Join Squad</Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            activeOpacity={0.75}
+            onPress={() => void handleRespondSquadInvite(sq.squad_id, false)}
+            style={[styles.outlineSmallBtn, { backgroundColor: G.surface, borderColor: G.borderStrong }]}
+          >
+            <Text style={[styles.outlineSmallBtnText, { color: G.textSecondary }]}>Decline</Text>
+          </TouchableOpacity>
+        </View>
+      )}
+    </View>
+  ))}
 </View>
-<Text style={{ fontSize: 11, color: P.textSecondary }}>
-Members: {sq.members.map((m) => `${m.display_name} (${m.status})`).join(', ')}
-</Text>
-{sq.my_status === 'invited' && (
-<View style={[styles.rowGap8, { marginTop: 4 }]}>
-<SSDSButton onPress={() => void handleRespondSquadInvite(sq.squad_id, true)} size="small" variant="primary">Join Squad</SSDSButton>
-<SSDSButton onPress={() => void handleRespondSquadInvite(sq.squad_id, false)} size="small" variant="outline">Decline</SSDSButton>
-</View>
-)}
-</SSDSBaseCard>
-))}
-</SSDSBaseCard>
 )}
 
-{friends.length === 0 ? (
-<View style={{ alignItems: 'center', justifyContent: 'center', paddingHorizontal: 24, paddingVertical: 28 }}>
-<View style={styles.friendsAvatarGrid}>
-<FriendBuddyAvatar type="circle" size="lg" />
-<FriendBuddyAvatar type="square" size="lg" />
-<FriendBuddyAvatar type="clover" size="lg" />
-<FriendBuddyAvatar type="cloud" size="lg" />
+{/* Wake-Up Accountability Card */}
+<View style={[styles.cardCompact, styles.gap10, { backgroundColor: G.surface, borderColor: G.border }]}>
+  <View style={styles.rowBetweenCenter}>
+    <View style={styles.amberBadge}>
+      <Text style={styles.amberBadgeText}>WAKE-UP ACCOUNTABILITY</Text>
+    </View>
+    <View style={styles.rowGap6}>
+      <Text style={[styles.subText10, { color: G.textMuted }]}>
+        {friends.length} accepted friend{friends.length === 1 ? '' : 's'}
+      </Text>
+      <TouchableOpacity
+        activeOpacity={0.75}
+        accessibilityLabel="Refresh friends"
+        onPress={() => void loadFriendsDashboard()}
+        style={styles.dotsBtn}
+      >
+        <LucideIcons.RefreshCw size={13} color={G.textMuted} />
+      </TouchableOpacity>
+    </View>
+  </View>
+  <Text style={[styles.cardHeadingLg, { color: G.text }]}>
+    Wake Up Together · {targetWakeInput || 'Target not set'}
+  </Text>
+  <Text style={[styles.bodySlate500, { color: G.textMuted }]}>
+    Send cheers or wake-up nudges to your accepted friends.
+  </Text>
+  <View style={[styles.rowGap8, styles.pt4]}>
+    {friends.length > 0 && (
+      <TouchableOpacity
+        activeOpacity={0.85}
+        onPress={() => {
+          setSquadTimeInput(targetWakeInput);
+          setSquadSelectedIds(friends.map((f) => f.id));
+          setShowCreateSquadModal(true);
+        }}
+        style={[styles.primaryIconBtn, { backgroundColor: G.accentPrimary }]}
+      >
+        <AlarmClock size={14} color={G.accentPrimaryText} />
+        <Text style={[styles.primaryBtnText, { color: G.accentPrimaryText }]}>Create Squad</Text>
+      </TouchableOpacity>
+    )}
+    <TouchableOpacity
+      activeOpacity={0.8}
+      onPress={() => setShowInviteFriendModal(true)}
+      style={[styles.secondaryIconBtn, { backgroundColor: G.surface, borderColor: G.borderStrong }]}
+    >
+      <LucideIcons.UserPlus size={14} color={G.text} />
+      <Text style={[styles.secondaryBtnText, { color: G.text }]}>
+        {friends.length === 0 ? 'Find Friends' : 'Add Friend'}
+      </Text>
+    </TouchableOpacity>
+  </View>
 </View>
-<Text style={{ fontSize: 20, fontWeight: '800', color: P.text, marginTop: 24 }}>No friends yet</Text>
-<Text style={{ fontSize: 13, color: P.textSecondary, marginTop: 6, textAlign: 'center' }}>
-Search for real Study Sakha learners by name or email to build your wake-up circle.
-</Text>
-<SSDSButton
-onPress={() => setShowInviteFriendModal(true)}
-size="medium"
-variant="primary"
->
-Find Friends
-</SSDSButton>
+
+{/* Friends List */}
+{friends.length === 0 ? (
+<View style={[styles.emptyDashedCard, { backgroundColor: G.surface, borderColor: G.borderStrong }]}>
+  <Text style={[styles.emptyDashedTitle, { color: G.textSecondary }]}>
+    Search for real Study Sakha learners by name or email to build your wake-up circle.
+  </Text>
 </View>
 ) : (
-<>
-<SSDSBaseCard style={{ backgroundColor: P.card, borderColor: P.borderSubtle, gap: 8 }}>
-<View style={styles.rowBetween}>
-<View style={[styles.miniBadge, { backgroundColor: tokens.colors.warningBackground }]}>
-<Text variant="Overline" color="warning">WAKE-UP ACCOUNTABILITY</Text>
+<View style={styles.listGap10}>
+{friends.map((f) => (
+  <View key={f.id} style={[styles.cardCompact, styles.rowBetweenCenter, { backgroundColor: G.surface, borderColor: G.border }]}>
+    <View style={[styles.rowGap12, styles.flexShrink1]}>
+      <View style={[styles.friendAvatar, { backgroundColor: G.accentPrimary }]}>
+        <Text style={[styles.friendAvatarText, { color: G.accentPrimaryText }]}>{f.name.slice(0, 2).toUpperCase()}</Text>
+      </View>
+      <View style={styles.flexShrink1}>
+        <View style={styles.rowCenter}>
+          <Text numberOfLines={1} style={[styles.cardHeadingXs, { color: G.text }]}>
+            {f.name}
+          </Text>
+          {f.streak > 0 && (
+            <>
+              <Flame size={11} color="#F59E0B" style={{ marginLeft: 5 }} />
+              <Text style={{ fontSize: 10.5, fontWeight: '700', color: '#F59E0B', marginLeft: 2 }}>
+                {f.streak}d
+              </Text>
+            </>
+          )}
+        </View>
+        <Text style={[styles.subText10, { color: G.textMuted }]} numberOfLines={1}>
+          {f.exam} · Target {f.targetTime}{f.timeZone ? ` (${f.timeZone})` : ''}
+        </Text>
+        <View style={[styles.friendBadge, { backgroundColor: G.surfaceAlt }]}>
+          <Text style={[styles.friendBadgeText, { color: G.textSecondary }]}>{f.status}</Text>
+        </View>
+      </View>
+    </View>
+    <View style={styles.rowGap6}>
+      <TouchableOpacity
+        disabled={f.nudged}
+        activeOpacity={0.85}
+        onPress={() => void handleCheerOrNudgeFriend(f.id, 'cheer')}
+        style={[styles.cheerBtn, { backgroundColor: G.accentPrimary, opacity: f.nudged ? 0.55 : 1 }]}
+      >
+        <Bell size={13} color={G.accentPrimaryText} />
+        <Text style={[styles.cheerBtnText, { color: G.accentPrimaryText }]}>{f.nudged ? 'Cheered' : 'Cheer'}</Text>
+      </TouchableOpacity>
+      <TouchableOpacity
+        activeOpacity={0.7}
+        accessibilityLabel={`Remove ${f.name}`}
+        onPress={() => void handleRemoveFriend(f.id)}
+        style={styles.removeFriendBtn}
+      >
+        <LucideIcons.X size={15} color={G.textFaint} />
+      </TouchableOpacity>
+    </View>
+  </View>
+))}
 </View>
-<Text variant="Caption" color="secondary">
-{friends.length} accepted friends
-</Text>
-</View>
-<Text variant="CardTitle" style={{ marginTop: 2 }}>
-Wake Up Together · {targetWakeInput || 'Target not set'}
-</Text>
-<Text variant="BodySecondary">
-Send cheers or wake-up nudges to your accepted friends.
-</Text>
-<View style={[styles.rowGap8, { marginTop: 14 }]}>
-<SSDSButton
-onPress={() => {
-setSquadTimeInput(targetWakeInput);
-setSquadSelectedIds(friends.map((f) => f.id));
-setShowCreateSquadModal(true);
-}}
-size="small"
-variant="primary"
-leadingIcon={LucideIcons.AlarmClock}
->
-Create Squad
-</SSDSButton>
-<SSDSButton onPress={() => setShowInviteFriendModal(true)} size="small" variant="outline" leadingIcon={LucideIcons.UserPlus}>
-Add Friend
-</SSDSButton>
-</View>
-</SSDSBaseCard>
-
-{friends.map((f) => {
-const sColor = P.teal;
-return (
-<SSDSBaseCard key={f.id} style={{ backgroundColor: P.card, borderColor: P.borderSubtle }}>
-<View style={styles.rowBetween}>
-<View style={[styles.rowCenter, { flex: 1, paddingRight: 8 }]}>
-<FriendBuddyAvatar type={f.avatarType} size="md" />
-<View style={{ marginLeft: 10, flex: 1 }}>
-<View style={styles.rowCenter}>
-<Text numberOfLines={1} style={{ fontSize: 14, fontWeight: '800', color: P.text }}>
-{f.name}
-</Text>
-{f.streak > 0 && (
-<>
-<Flame size={12} color="#F59E0B" style={{ marginLeft: 5 }} />
-<Text style={{ fontSize: 11, fontWeight: '700', color: '#F59E0B', marginLeft: 2 }}>
-{f.streak}d
-</Text>
-</>
-)}
-</View>
-<Text style={{ fontSize: 11, color: P.textSecondary }}>
-{f.exam} · Target {f.targetTime}{f.timeZone ? ` (${f.timeZone})` : ''}
-</Text>
-<View style={[styles.miniBadge, { backgroundColor: `${sColor}20`, alignSelf: 'flex-start', marginTop: 4 }]}>
-<Text style={{ fontSize: 10, fontWeight: '700', color: sColor }}>{f.status}</Text>
-</View>
-</View>
-</View>
-<View style={styles.rowCenter}>
-<SSDSButton
-disabled={f.nudged}
-onPress={() => void handleCheerOrNudgeFriend(f.id, 'cheer')}
-size="small"
-variant={f.nudged ? 'secondary' : 'primary'}
-leadingIcon={LucideIcons.BellRing}
->
-{f.nudged ? 'Cheered' : 'Cheer'}
-</SSDSButton>
-<SSDSIconButton icon={LucideIcons.X} label={`Remove ${f.name}`} onPress={() => void handleRemoveFriend(f.id)} size="small" />
-</View>
-</View>
-</SSDSBaseCard>
-);
-})}
-</>
 )}
 </ScrollView>
 )}
@@ -4038,6 +4674,8 @@ const renderScreen = () => {
 switch (activeScreen) {
 case 'dashboard': return renderDashboardScreen();
 case 'editor': return renderEditorScreen();
+case 'editor-mission': return renderEditorMissionScreen();
+case 'editor-sound': return renderEditorSoundScreen();
 case 'ringing': return renderRingingScreen();
 case 'morning': return renderMorningScreen();
 case 'sleep': return renderSleepScreen();
@@ -4050,16 +4688,59 @@ default: return renderDashboardScreen();
 }
 };
 const showGlobalBottomNav = Boolean(globalBottomNav) && activeScreen !== 'ringing';
+const showFab = activeScreen === 'dashboard';
 return (
-<SafeAreaView edges={showGlobalBottomNav ? ['top', 'right', 'left'] : ['top', 'right', 'bottom', 'left']} style={{ flex: 1, backgroundColor: P.bg }}>
+<SafeAreaView edges={showGlobalBottomNav ? ['top', 'right', 'left'] : ['top', 'right', 'bottom', 'left']} style={{ flex: 1, backgroundColor: G.surface }}>
 <StatusBar
   barStyle={darkMode || activeScreen === 'ringing' ? 'light-content' : 'dark-content'}
-  backgroundColor={activeScreen === 'ringing' ? activeTheme.colors[0] : P.card}
+  backgroundColor={activeScreen === 'ringing' ? activeTheme.colors[0] : G.surface}
 />
-<View style={{ flex: 1 }}>
-{renderScreen()}
+<View style={[styles.appShell, { backgroundColor: G.appBg }]}>
+  {renderFixedHeader()}
+  {renderHorizontalTabs()}
+  <View style={{ flex: 1, position: 'relative' }}>
+    <Animated.View style={[styles.screenStage, { backgroundColor: G.appBg, opacity: stageOpacity }]}>
+      {renderScreen()}
+    </Animated.View>
+    {/* Centered Circular "+" FAB Directly Above Fixed Bottom Nav Bar */}
+    <Animated.View
+      pointerEvents={showFab ? 'box-none' : 'none'}
+      style={[
+        styles.fabHost,
+        {
+          opacity: fabAnim,
+          transform: [
+            {
+              scale: fabAnim.interpolate({
+                inputRange: [0, 1],
+                outputRange: [0.95, 1],
+              }),
+            },
+          ],
+        },
+      ]}
+    >
+      <TouchableOpacity
+        activeOpacity={0.88}
+        onPress={() => openCreateAlarm()}
+        accessibilityRole="button"
+        accessibilityLabel="Add Alarm"
+        testID="alarm-fab-add"
+        style={[
+          styles.fabButton,
+          {
+            backgroundColor: G.accentPrimary,
+            borderColor: darkMode ? 'rgba(30, 41, 59, 0.92)' : 'rgba(255, 255, 255, 0.92)',
+          },
+        ]}
+      >
+        <LucideIcons.Plus size={20} color={G.accentPrimaryText} />
+      </TouchableOpacity>
+    </Animated.View>
+  </View>
+  {showGlobalBottomNav ? globalBottomNav : null}
 </View>
-{showGlobalBottomNav ? globalBottomNav : null}
+{renderEditorModals()}
 {/* Toast Pill */}
 {!!toastMsg && (
 <View style={[styles.toastPill, { top: Math.max(insets.top + 8, 16), backgroundColor: P.cardAlt, borderColor: P.border }]}>
@@ -4185,417 +4866,514 @@ export default StudySakhaAlarmModule;
 // ============================================================================
 const styles = StyleSheet.create({
 fullScreen: { flex: 1 },
-header: {
-flexDirection: 'row',
-alignItems: 'center',
-justifyContent: 'space-between',
-paddingHorizontal: 14,
-paddingVertical: 12,
-borderBottomWidth: 1,
-},
-headerTitle: { fontSize: 17, fontWeight: '800' },
-headerSub: { fontSize: 11, marginTop: 1 },
-iconBtn: { padding: 8, borderRadius: 12 },
+appShell: { flex: 1, position: 'relative' },
+flex1: { flex: 1 },
+flexShrink1: { flexShrink: 1 },
+alignStart: { alignItems: 'flex-start' },
+mb8: { marginBottom: 8 },
+mt8: { marginTop: 8 },
+pt4: { paddingTop: 4 },
+pb6: { paddingBottom: 6 },
+gap4: { gap: 4 },
+gap6: { gap: 6 },
+gap8: { gap: 8 },
+gap10: { gap: 10 },
+gap12: { gap: 12 },
+gap14: { gap: 14 },
+listGap10: { gap: 10 },
 rowCenter: { flexDirection: 'row', alignItems: 'center' },
 rowBetween: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
 rowBetweenStart: { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between' },
+rowGap4: { flexDirection: 'row', alignItems: 'center', gap: 4 },
+rowGap6: { flexDirection: 'row', alignItems: 'center', gap: 6 },
 rowGap8: { flexDirection: 'row', alignItems: 'center', gap: 8 },
 rowGap10: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+rowGap12: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+rowBetweenCenter: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
+dividerRowBetween: {
+  borderTopWidth: 1,
+  paddingTop: 12,
+  flexDirection: 'row',
+  alignItems: 'center',
+  justifyContent: 'space-between',
+  gap: 8,
+},
+dividerTopBlock: {
+  borderTopWidth: 1,
+  paddingTop: 12,
+},
 badgeWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
-heroCard: {
-borderRadius: 26,
-padding: 20,
-shadowColor: '#000',
-shadowOpacity: 0.18,
-shadowRadius: 14,
-shadowOffset: { width: 0, height: 6 },
-elevation: 6,
+badgeWrapRow: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 6, flexShrink: 1 },
+
+// Fixed Top Header
+headerContainer: {
+  borderBottomWidth: 1,
+  zIndex: 20,
 },
-nextBadge: {
-flexDirection: 'row',
-alignItems: 'center',
-gap: 6,
-backgroundColor: 'rgba(20,184,166,0.2)',
-borderColor: 'rgba(45,212,191,0.35)',
-borderWidth: 1,
-paddingHorizontal: 10,
-paddingVertical: 4,
-borderRadius: 999,
+headerRow: {
+  paddingHorizontal: 12,
+  paddingVertical: 10,
+  flexDirection: 'row',
+  alignItems: 'center',
+  justifyContent: 'space-between',
 },
-tealDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: '#2DD4BF' },
-nextBadgeText: { color: '#5EEAD4', fontSize: 10, fontWeight: '800', letterSpacing: 0.6 },
-heroCatPill: {
-backgroundColor: 'rgba(255,255,255,0.12)',
-paddingHorizontal: 10,
-paddingVertical: 4,
-borderRadius: 999,
+headerEditorRow: {
+  paddingHorizontal: 16,
+  paddingVertical: 12,
+  flexDirection: 'row',
+  alignItems: 'center',
+  justifyContent: 'space-between',
 },
-heroTime: { fontSize: 38, fontWeight: '900', color: '#FFFFFF', letterSpacing: -1 },
-heroPeriod: { fontSize: 17, fontWeight: '700', color: '#5EEAD4' },
-heroActionBtn: {
-flexDirection: 'row',
-alignItems: 'center',
-justifyContent: 'center',
-gap: 5,
-backgroundColor: 'rgba(255,255,255,0.14)',
-paddingVertical: 9,
-borderRadius: 12,
+headerLeftGroup: {
+  flexDirection: 'row',
+  alignItems: 'center',
+  gap: 8,
+  flex: 1,
+  marginRight: 8,
 },
-heroActionText: { color: '#FFFFFF', fontSize: 12, fontWeight: '600' },
-heroCreateBtn: {
-marginTop: 12,
+iconCircleBtn: {
+  width: 32,
+  height: 32,
+  borderRadius: 16,
+  alignItems: 'center',
+  justifyContent: 'center',
 },
-shortcutIconBox: {
-width: 32,
-height: 32,
-borderRadius: 10,
-alignItems: 'center',
-justifyContent: 'center',
+settingsIconBtn: {
+  width: 36,
+  height: 36,
+  borderRadius: 18,
+  alignItems: 'center',
+  justifyContent: 'center',
 },
-smallChipBtn: { paddingHorizontal: 10, paddingVertical: 6, borderRadius: 10 },
-emptyCard: {
-borderStyle: 'dashed',
-alignItems: 'center',
+headerTitleLg: { fontSize: 16, fontWeight: '700', letterSpacing: -0.2 },
+headerTitle: { fontSize: 15.5, fontWeight: '700', letterSpacing: -0.2 },
+headerTitleMd: { fontSize: 15, fontWeight: '700' },
+headerSubtitle: { fontSize: 10.5, marginTop: 1 },
+headerCancelBtn: { paddingHorizontal: 8, paddingVertical: 6, borderRadius: 8 },
+headerCancelText: { fontSize: 12.5, fontWeight: '600' },
+headerSaveBtn: { paddingHorizontal: 16, paddingVertical: 6, borderRadius: 12 },
+headerSaveText: { fontSize: 12.5, fontWeight: '600' },
+headerDoneBtn: { paddingHorizontal: 14, paddingVertical: 6, borderRadius: 12 },
+headerDoneText: { fontSize: 11.5, fontWeight: '600' },
+
+// Separate Transparent Horizontal Scrollable Tabs
+tabsOuter: {
+  backgroundColor: 'transparent',
+  paddingTop: 10,
+  paddingBottom: 6,
 },
-emptyIconBox: {
-width: 56,
-height: 56,
-borderRadius: 18,
-alignItems: 'center',
-justifyContent: 'center',
+tabsTrack: {
+  paddingHorizontal: 12,
+  gap: 8,
+  alignItems: 'center',
 },
-miniBadge: {
-flexDirection: 'row',
-alignItems: 'center',
-gap: 4,
-paddingHorizontal: 8,
-paddingVertical: 3,
-borderRadius: 8,
+tabPill: {
+  flexDirection: 'row',
+  alignItems: 'center',
+  gap: 6,
+  paddingHorizontal: 14,
+  paddingVertical: 8,
+  borderRadius: 999,
+  borderWidth: 1,
 },
-miniBadgeText: { fontSize: 10, fontWeight: '700' },
-alarmTimeText: { fontSize: 28, fontWeight: '900', letterSpacing: -0.6 },
-inlineMenu: {
-marginTop: 12,
-borderRadius: 16,
-borderWidth: 1,
-paddingVertical: 4,
+tabPillInactive: {
+  shadowColor: '#0f172a',
+  shadowOpacity: 0.04,
+  shadowRadius: 2,
+  shadowOffset: { width: 0, height: 1 },
+  elevation: 1,
 },
-menuRow: {
-flexDirection: 'row',
-alignItems: 'center',
-gap: 10,
-paddingHorizontal: 14,
-paddingVertical: 10,
+tabPillText: { fontSize: 11.5, fontWeight: '600' },
+
+// Main Stage & Scroll Containers
+screenStage: { flex: 1 },
+homeScrollContent: {
+  paddingHorizontal: 14,
+  paddingTop: 8,
+  paddingBottom: 92,
+  gap: 14,
 },
-menuText: { fontSize: 12, fontWeight: '700' },
-fabWrap: {
-position: 'absolute',
-left: 18,
-bottom: 18,
-borderRadius: 999,
-elevation: 8,
-shadowOpacity: 0.35,
-shadowRadius: 10,
-shadowOffset: { width: 0, height: 4 },
+pageScrollContent: {
+  paddingHorizontal: 14,
+  paddingTop: 8,
+  paddingBottom: 36,
+  gap: 12,
 },
-headerMenuBackdrop: {
-flex: 1,
-backgroundColor: 'rgba(2,6,23,0.18)',
+subScreenScrollContent: {
+  paddingHorizontal: 14,
+  paddingTop: 12,
+  paddingBottom: 36,
+  gap: 12,
 },
-headerMenuDropdown: {
-position: 'absolute',
-right: 16,
-width: 196,
-borderRadius: 16,
-borderWidth: 1,
-paddingVertical: 6,
-shadowColor: '#000',
-shadowOpacity: 0.16,
-shadowRadius: 14,
-shadowOffset: { width: 0, height: 6 },
-elevation: 10,
+
+// Common Card Surfaces
+gCard: {
+  borderRadius: 16,
+  borderWidth: 1,
+  padding: 16,
+  shadowColor: '#0f172a',
+  shadowOpacity: 0.04,
+  shadowRadius: 8,
+  shadowOffset: { width: 0, height: 2 },
+  elevation: 1,
 },
-headerMenuItem: {
-flexDirection: 'row',
-alignItems: 'center',
-gap: 12,
-paddingHorizontal: 14,
-paddingVertical: 11,
+cardCompact: {
+  borderRadius: 16,
+  borderWidth: 1,
+  padding: 14,
+  shadowColor: '#0f172a',
+  shadowOpacity: 0.04,
+  shadowRadius: 6,
+  shadowOffset: { width: 0, height: 2 },
+  elevation: 1,
 },
-headerMenuItemText: {
-fontSize: 13,
-fontWeight: '700',
+emptyDashedCard: {
+  borderRadius: 16,
+  borderWidth: 1,
+  borderStyle: 'dashed',
+  padding: 24,
+  alignItems: 'center',
 },
-snoozeBanner: {
-flexDirection: 'row',
-alignItems: 'center',
-justifyContent: 'space-between',
-gap: 8,
+emptyDashedTitle: { fontSize: 12, fontWeight: '600', textAlign: 'center' },
+emptyDashedLink: { fontSize: 11, fontWeight: '600', marginTop: 10 },
+
+// Compact Typography
+boldSlate900: { fontSize: 12, fontWeight: '700' },
+bodySlate700: { fontSize: 12, fontWeight: '500' },
+bodySlate600: { fontSize: 11.5, lineHeight: 17 },
+bodySlate500: { fontSize: 11.5, lineHeight: 17 },
+subText11: { fontSize: 11, marginTop: 2 },
+subText10: { fontSize: 10.5, marginTop: 2 },
+microLabel: { fontSize: 9.5, fontWeight: '700', letterSpacing: 0.6, marginBottom: 4 },
+microLabelMuted: { fontSize: 10, fontWeight: '700', letterSpacing: 0.6 },
+cardHeadingLg: { fontSize: 14.5, fontWeight: '700' },
+cardHeadingMd: { fontSize: 13.5, fontWeight: '700' },
+cardHeadingSm: { fontSize: 13, fontWeight: '700' },
+cardHeadingXs: { fontSize: 12.5, fontWeight: '700' },
+settingRowTitle: { fontSize: 12.5, fontWeight: '700' },
+fieldHeading: { fontSize: 11.5, fontWeight: '700', marginBottom: 6 },
+ruleText: { fontSize: 12, fontWeight: '600' },
+
+// Hero & Buttons
+heroEmptyCenter: { alignItems: 'center', paddingVertical: 4 },
+heroTitle: { fontSize: 14.5, fontWeight: '700' },
+heroSubtitle: { fontSize: 11, marginTop: 2, marginBottom: 12, textAlign: 'center' },
+heroAddRow: { width: '100%', alignItems: 'flex-start' },
+primaryBtn: { paddingHorizontal: 16, paddingVertical: 8, borderRadius: 12 },
+primaryBtnText: { fontSize: 11.5, fontWeight: '600' },
+primaryIconBtn: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 14, paddingVertical: 8, borderRadius: 12 },
+secondaryIconBtn: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 14, paddingVertical: 8, borderRadius: 12, borderWidth: 1 },
+secondaryBtnText: { fontSize: 11.5, fontWeight: '600' },
+activeBadge: {
+  flexDirection: 'row',
+  alignItems: 'center',
+  gap: 5,
+  backgroundColor: '#ecfdf5',
+  paddingHorizontal: 8,
+  paddingVertical: 3,
+  borderRadius: 999,
+  alignSelf: 'flex-start',
 },
-sectionCard: {
-gap: 12,
+activeDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: '#10b981' },
+activeBadgeText: { fontSize: 10, fontWeight: '600', color: '#047857' },
+heroTimeRow: { flexDirection: 'row', alignItems: 'baseline', gap: 4, marginTop: 8 },
+heroTimeNum: { fontSize: 25, fontWeight: '800', letterSpacing: -0.5 },
+heroTimePeriod: { fontSize: 12, fontWeight: '700' },
+heroNextText: { fontSize: 11, marginTop: 4 },
+
+// Home Alarms List
+sectionHeaderRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 2 },
+sectionHeaderTitle: { fontSize: 14.5, fontWeight: '700' },
+bulkActionText: { fontSize: 11.5, fontWeight: '600' },
+segmentedBar4: { flexDirection: 'row', padding: 4, borderRadius: 12, gap: 4 },
+segmentedItem: { flex: 1, paddingVertical: 6, paddingHorizontal: 4, borderRadius: 8, alignItems: 'center', justifyContent: 'center' },
+segmentedItemActive: {
+  shadowColor: '#0f172a',
+  shadowOpacity: 0.06,
+  shadowRadius: 3,
+  shadowOffset: { width: 0, height: 1 },
+  elevation: 1,
 },
-inputBox: {
-borderWidth: 1,
-borderRadius: 14,
-paddingHorizontal: 14,
-paddingVertical: 11,
-fontSize: 14,
+segmentedText: { fontSize: 11, fontWeight: '600' },
+alarmCard: {
+  borderRadius: 16,
+  borderWidth: 1,
+  paddingHorizontal: 14,
+  paddingVertical: 12,
+  shadowColor: '#0f172a',
+  shadowOpacity: 0.04,
+  shadowRadius: 6,
+  shadowOffset: { width: 0, height: 2 },
+  elevation: 1,
 },
-inlineInput: {
-borderWidth: 1,
-borderRadius: 12,
-paddingHorizontal: 12,
-paddingVertical: 6,
-fontSize: 12,
-minWidth: 120,
-textAlign: 'center',
+catBadge: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 8, paddingVertical: 3, borderRadius: 8 },
+catBadgeText: { fontSize: 10, fontWeight: '600' },
+missionBadge: { flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: '#fff1f2', paddingHorizontal: 8, paddingVertical: 3, borderRadius: 8 },
+missionBadgeText: { fontSize: 10, fontWeight: '600', color: '#e11d48' },
+dotsBtn: { width: 28, height: 28, borderRadius: 14, alignItems: 'center', justifyContent: 'center' },
+alarmTimeRow: { flexDirection: 'row', alignItems: 'baseline', gap: 4 },
+alarmTimeNum: { fontSize: 24, fontWeight: '800', letterSpacing: -0.5 },
+alarmTimePeriod: { fontSize: 11.5, fontWeight: '700' },
+alarmRepeatText: { fontSize: 11, marginTop: 4 },
+
+// Custom Toggle Switch (40x22)
+toggleTrack: { width: 40, height: 22, borderRadius: 999, justifyContent: 'center', padding: 3 },
+toggleThumb: {
+  width: 16,
+  height: 16,
+  borderRadius: 8,
+  backgroundColor: '#ffffff',
+  shadowColor: '#000000',
+  shadowOpacity: 0.18,
+  shadowRadius: 2,
+  shadowOffset: { width: 0, height: 1 },
+  elevation: 2,
 },
+
+// Sleep, Analytics & History
+grid2: { flexDirection: 'row', gap: 10 },
+grid3: { flexDirection: 'row', gap: 8 },
+grid4: { flexDirection: 'row', gap: 8 },
+sleepTimeInput: {
+  borderWidth: 1,
+  borderRadius: 12,
+  paddingVertical: 8,
+  paddingHorizontal: 10,
+  textAlign: 'center',
+  fontSize: 15,
+  fontWeight: '800',
+},
+outlineSmallBtn: { paddingHorizontal: 10, paddingVertical: 6, borderRadius: 10, borderWidth: 1 },
+outlineSmallBtnText: { fontSize: 11, fontWeight: '700' },
+ambientBtn: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 12, paddingVertical: 6, borderRadius: 12, borderWidth: 1 },
+ambientBtnText: { fontSize: 11, fontWeight: '600' },
+statCardCenter: { flex: 1, borderRadius: 16, borderWidth: 1, padding: 12, alignItems: 'center' },
+statLabel: { fontSize: 10, fontWeight: '500' },
+statValMd: { fontSize: 14, fontWeight: '800', marginTop: 4 },
+statValLg: { fontSize: 17, fontWeight: '800', marginTop: 4 },
+chartHintText: { fontSize: 10, fontWeight: '600' },
+footnoteText: { fontSize: 9.5, marginTop: 4, lineHeight: 14 },
+analyticsGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+analyticsStatCard: { width: '31.5%', flexGrow: 1, borderRadius: 16, borderWidth: 1, padding: 12 },
+emeraldPill: { backgroundColor: '#ecfdf5', paddingHorizontal: 8, paddingVertical: 3, borderRadius: 999 },
+emeraldPillText: { fontSize: 10, fontWeight: '600', color: '#047857' },
+searchWrap: { position: 'relative', justifyContent: 'center' },
+searchIconPos: { position: 'absolute', left: 12, zIndex: 2 },
+searchInput: { borderWidth: 1, borderRadius: 12, paddingLeft: 36, paddingRight: 12, paddingVertical: 9, fontSize: 12 },
+scrollFilterOuter: { padding: 4, borderRadius: 12 },
+scrollFilterBtn: { paddingHorizontal: 12, paddingVertical: 6, borderRadius: 8 },
+statusPill: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: 8 },
+statusPillText: { fontSize: 10.5, fontWeight: '600' },
+metaChip: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: 8 },
+metaChipText: { fontSize: 10, fontWeight: '500' },
+metaChipBold: { fontSize: 10, fontWeight: '600' },
+
+// Friends & Settings
+targetWakeInput: { borderWidth: 1, borderRadius: 12, paddingHorizontal: 10, paddingVertical: 6, fontSize: 12, fontWeight: '700', minWidth: 66, textAlign: 'center' },
+alertInnerCard: { borderWidth: 1, borderRadius: 12, padding: 12 },
+alertTitle: { fontSize: 12, fontWeight: '700' },
+amberBadge: { backgroundColor: '#fffbeb', paddingHorizontal: 8, paddingVertical: 3, borderRadius: 6 },
+amberBadgeText: { fontSize: 9.5, fontWeight: '700', color: '#92400e', letterSpacing: 0.4 },
+friendAvatar: { width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center' },
+friendAvatarText: { fontSize: 12, fontWeight: '700' },
+friendBadge: { paddingHorizontal: 8, paddingVertical: 2, borderRadius: 6, alignSelf: 'flex-start', marginTop: 4 },
+friendBadgeText: { fontSize: 9.5, fontWeight: '600' },
+cheerBtn: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 12, paddingVertical: 7, borderRadius: 12 },
+cheerBtnText: { fontSize: 11, fontWeight: '600' },
+removeFriendBtn: { width: 28, height: 28, borderRadius: 14, alignItems: 'center', justifyContent: 'center' },
+premiumBadge: { paddingHorizontal: 8, paddingVertical: 3, borderRadius: 6, alignSelf: 'flex-start', marginBottom: 8 },
+premiumBadgeText: { fontSize: 9.5, fontWeight: '700', letterSpacing: 0.5 },
+paletteIconBox: { width: 40, height: 40, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
+dangerBtn: { flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: '#e11d48', paddingHorizontal: 16, paddingVertical: 10, borderRadius: 12 },
+dangerBtnText: { fontSize: 12, fontWeight: '600', color: '#ffffff' },
+
+// Editor, Wheel, Heavy Sleeper & Sound
+formatToggleBtn: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: 8, borderWidth: 1 },
+formatToggleText: { fontSize: 10.5, fontWeight: '600' },
 wheelColumnsRow: {
-height: WHEEL_ITEM_HEIGHT * 5,
-flexDirection: 'row',
-alignItems: 'center',
-justifyContent: 'center',
-position: 'relative',
-overflow: 'hidden',
+  height: WHEEL_ITEM_HEIGHT * 5,
+  flexDirection: 'row',
+  alignItems: 'center',
+  justifyContent: 'center',
+  position: 'relative',
+  overflow: 'hidden',
+  marginTop: 4,
 },
 wheelSelectionBand: {
-position: 'absolute',
-left: 4,
-right: 4,
-top: WHEEL_ITEM_HEIGHT * 2,
-height: WHEEL_ITEM_HEIGHT,
-borderRadius: 12,
-borderWidth: 1,
+  position: 'absolute',
+  left: 10,
+  right: 10,
+  top: WHEEL_ITEM_HEIGHT * 2,
+  height: WHEEL_ITEM_HEIGHT,
+  borderRadius: 11,
+  borderWidth: 1.5,
 },
-wheelColumnWrap: {
-flex: 1,
-height: WHEEL_ITEM_HEIGHT * 5,
-alignItems: 'center',
+wheelColumnWrap: { flex: 1, height: WHEEL_ITEM_HEIGHT * 5, alignItems: 'center' },
+wheelColumnScroll: { width: '100%' },
+wheelItem: { height: WHEEL_ITEM_HEIGHT, alignItems: 'center', justifyContent: 'center' },
+wheelColon: { fontSize: 20, fontWeight: '800', paddingHorizontal: 4 },
+wheelHint: { fontSize: 9.5, textAlign: 'center', marginTop: 4 },
+editorSectionRow: {
+  borderRadius: 16,
+  borderWidth: 1,
+  paddingHorizontal: 16,
+  paddingVertical: 14,
+  flexDirection: 'row',
+  alignItems: 'center',
+  justifyContent: 'space-between',
+  shadowColor: '#0f172a',
+  shadowOpacity: 0.03,
+  shadowRadius: 5,
+  shadowOffset: { width: 0, height: 2 },
+  elevation: 1,
 },
-wheelColumnScroll: {
-width: '100%',
+neutralIconBox: { width: 36, height: 36, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
+dimmedSection: { opacity: 0.6 },
+dimmedHalf: { opacity: 0.45 },
+missionOptionCard: { borderRadius: 16, borderWidth: 1, padding: 12, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
+missionNameText: { fontSize: 12, fontWeight: '700' },
+missionDescText: { fontSize: 10, marginTop: 2 },
+missionTagPill: { paddingHorizontal: 8, paddingVertical: 3, borderRadius: 8 },
+missionTagText: { fontSize: 9.5, fontWeight: '600' },
+countPill: { flex: 1, paddingVertical: 7, borderRadius: 12, borderWidth: 1, alignItems: 'center' },
+countPillText: { fontSize: 11.5, fontWeight: '700' },
+stepsTargetBox: { borderRadius: 12, borderWidth: 1, paddingHorizontal: 12, paddingVertical: 10, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+soundCardsGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
+soundCardGridItem: { width: '48%', flexGrow: 1, borderRadius: 16, borderWidth: 1, padding: 12 },
+playCircleBtn: { width: 28, height: 28, borderRadius: 14, alignItems: 'center', justifyContent: 'center' },
+soundCardTitle: { fontSize: 12.5, fontWeight: '700', marginTop: 12 },
+soundCardSub: { fontSize: 9.5, marginTop: 2 },
+systemRingtoneRow: { borderRadius: 12, borderWidth: 1, padding: 12, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 },
+sliderContainer: { height: 26, justifyContent: 'center', position: 'relative' },
+sliderTrackBg: { height: 5, borderRadius: 999, overflow: 'hidden' },
+sliderTrackFill: { height: '100%', borderRadius: 999 },
+sliderThumb: {
+  position: 'absolute',
+  width: 18,
+  height: 18,
+  borderRadius: 9,
+  marginLeft: -9,
+  borderWidth: 2.5,
+  borderColor: '#ffffff',
+  shadowColor: '#0f172a',
+  shadowOpacity: 0.28,
+  shadowRadius: 4,
+  shadowOffset: { width: 0, height: 1 },
+  elevation: 3,
 },
-wheelItem: {
-height: WHEEL_ITEM_HEIGHT,
-alignItems: 'center',
-justifyContent: 'center',
+
+// Centered Floating "+" FAB
+fabHost: {
+  position: 'absolute',
+  bottom: 14,
+  left: 0,
+  right: 0,
+  alignItems: 'center',
+  zIndex: 30,
 },
-categorySelectorRow: {
-flexDirection: 'row',
-alignItems: 'center',
-justifyContent: 'space-between',
-borderWidth: 1,
-borderRadius: 16,
-paddingHorizontal: 12,
-paddingVertical: 10,
+fabButton: {
+  width: 48,
+  height: 48,
+  borderRadius: 24,
+  alignItems: 'center',
+  justifyContent: 'center',
+  borderWidth: 4,
+  shadowColor: '#0f172a',
+  shadowOpacity: 0.28,
+  shadowRadius: 10,
+  shadowOffset: { width: 0, height: 5 },
+  elevation: 6,
 },
-soundCard: {
-width: 156,
+
+// Bottom Sheet Modals
+modalOverlay: { flex: 1, justifyContent: 'flex-end' },
+modalBackdropOverlay: { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, backgroundColor: 'rgba(15, 23, 42, 0.42)' },
+modalSheet: {
+  borderTopLeftRadius: 24,
+  borderTopRightRadius: 24,
+  maxHeight: '85%',
+  paddingHorizontal: 16,
+  paddingTop: 10,
+  paddingBottom: 22,
+  shadowColor: '#0f172a',
+  shadowOpacity: 0.16,
+  shadowRadius: 18,
+  shadowOffset: { width: 0, height: -6 },
+  elevation: 10,
 },
-soundPreviewBtn: {
-width: 28,
-height: 28,
-borderRadius: 9,
-alignItems: 'center',
-justifyContent: 'center',
+modalHandle: { width: 40, height: 4, borderRadius: 2, alignSelf: 'center', marginBottom: 12 },
+modalHeaderRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 },
+modalTitle: { fontSize: 15, fontWeight: '700' },
+modalFieldLabel: { fontSize: 10.5, fontWeight: '700', letterSpacing: 0.5, marginBottom: 6 },
+modalInput: { borderWidth: 1, borderRadius: 12, paddingHorizontal: 12, paddingVertical: 9, fontSize: 12.5 },
+modalOptionRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 12, paddingVertical: 10, borderRadius: 12, borderWidth: 1 },
+smallIconBox: { width: 28, height: 28, borderRadius: 8, alignItems: 'center', justifyContent: 'center' },
+modalPrimaryBtn: { paddingVertical: 11, borderRadius: 12, alignItems: 'center' },
+modalPrimaryBtnText: { fontSize: 12.5, fontWeight: '600' },
+daysGrid7: { flexDirection: 'row', gap: 6 },
+dayPill: { flex: 1, height: 36, borderRadius: 12, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
+dayPillText: { fontSize: 11, fontWeight: '700' },
+presetWrapRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+presetPill: { paddingHorizontal: 12, paddingVertical: 6, borderRadius: 12, borderWidth: 1 },
+presetPillText: { fontSize: 11, fontWeight: '600' },
+dateInputSmall: { borderWidth: 1, borderRadius: 10, paddingHorizontal: 10, paddingVertical: 6, minWidth: 120, alignItems: 'center' },
+systemRingtoneListBox: { borderWidth: 1, borderRadius: 16, padding: 6 },
+systemRingtoneListRow: { paddingHorizontal: 12, paddingVertical: 11, borderRadius: 12, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+ringtoneNameText: { fontSize: 13, fontWeight: '600' },
+badge3d: { paddingHorizontal: 6, paddingVertical: 2, borderRadius: 4 },
+badge3dText: { fontSize: 9, fontWeight: '700' },
+radioOuter: { width: 20, height: 20, borderRadius: 10, borderWidth: 2, alignItems: 'center', justifyContent: 'center' },
+radioOuterSelected: { borderColor: '#059669', backgroundColor: '#059669' },
+radioInnerDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: '#ffffff' },
+menuActionRow: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 12, paddingVertical: 11, borderRadius: 12 },
+menuActionText: { fontSize: 12.5, fontWeight: '600' },
+confirmCancelBtn: { flex: 1, paddingVertical: 10, borderRadius: 12, borderWidth: 1, alignItems: 'center' },
+confirmCancelText: { fontSize: 12, fontWeight: '600' },
+confirmDangerBtn: { flex: 1, paddingVertical: 10, borderRadius: 12, backgroundColor: '#e11d48', alignItems: 'center' },
+confirmDangerText: { fontSize: 12, fontWeight: '600', color: '#ffffff' },
+
+// Legacy / Shared Ringing, Themes & Toast Styles
+heroCard: {
+  borderRadius: 26,
+  padding: 20,
+  shadowColor: '#000',
+  shadowOpacity: 0.18,
+  shadowRadius: 14,
+  shadowOffset: { width: 0, height: 6 },
+  elevation: 6,
 },
-dayCircle: {
-width: 38,
-height: 38,
-padding: 0,
-alignItems: 'center',
-justifyContent: 'center',
-},
-missionSelectRow: {
-flexDirection: 'row',
-alignItems: 'center',
-justifyContent: 'space-between',
-padding: 10,
-borderRadius: 16,
-borderWidth: 1,
-},
-segBtn: {
-flex: 1,
-paddingVertical: 9,
-borderRadius: 12,
-alignItems: 'center',
-},
-footerBtn: {
-flex: 1,
-flexDirection: 'row',
-alignItems: 'center',
-justifyContent: 'center',
-gap: 6,
-paddingVertical: 13,
-borderRadius: 16,
-},
-modalBackdrop: {
-flex: 1,
-backgroundColor: 'rgba(0,0,0,0.52)',
-justifyContent: 'flex-end',
-padding: 12,
-},
-bottomSheet: {
-borderRadius: 28,
-padding: 20,
-gap: 14,
-},
+smallChipBtn: { paddingHorizontal: 10, paddingVertical: 6, borderRadius: 10 },
+miniBadge: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 8, paddingVertical: 3, borderRadius: 8 },
+miniBadgeText: { fontSize: 10, fontWeight: '700' },
+snoozeBanner: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
+sectionCard: { gap: 12 },
 ringingPulseCircle: {
-position: 'absolute',
-alignSelf: 'center',
-top: '28%',
-width: 240,
-height: 240,
-borderRadius: 120,
-borderWidth: 2,
-borderColor: '#FFFFFF',
+  position: 'absolute',
+  alignSelf: 'center',
+  top: '28%',
+  width: 240,
+  height: 240,
+  borderRadius: 120,
+  borderWidth: 2,
+  borderColor: '#FFFFFF',
 },
-ringingClock: {
-fontSize: 64,
-fontWeight: '900',
-color: '#FFFFFF',
-letterSpacing: -2,
-},
-glassPill: {
-flexDirection: 'row',
-alignItems: 'center',
-gap: 6,
-backgroundColor: 'rgba(255,255,255,0.18)',
-paddingHorizontal: 14,
-paddingVertical: 7,
-borderRadius: 999,
-},
+ringingClock: { fontSize: 64, fontWeight: '900', color: '#FFFFFF', letterSpacing: -2 },
+glassPill: { flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: 'rgba(255,255,255,0.18)', paddingHorizontal: 14, paddingVertical: 7, borderRadius: 999 },
 glassPillText: { color: '#FFFFFF', fontSize: 12, fontWeight: '700' },
-missionSubheading: {
-color: 'rgba(255,255,255,0.75)',
-fontSize: 11,
-fontWeight: '700',
-letterSpacing: 1.2,
-},
-missionHeading: { color: '#FFFFFF', fontSize: 20, fontWeight: '800', marginTop: 4 },
-whiteMuted12: { color: 'rgba(255,255,255,0.75)', fontSize: 12, textAlign: 'center' },
-memoryGrid: {
-width: 228,
-flexDirection: 'row',
-flexWrap: 'wrap',
-gap: 10,
-},
-memoryTile: {
-width: 68,
-height: 68,
-borderRadius: 16,
-backgroundColor: 'rgba(255,255,255,0.12)',
-borderWidth: 1.5,
-borderColor: 'rgba(255,255,255,0.25)',
-},
-circleCounter: {
-width: 96,
-height: 96,
-borderRadius: 48,
-backgroundColor: 'rgba(255,255,255,0.14)',
-borderWidth: 2,
-borderColor: '#2DD4BF',
-alignItems: 'center',
-justifyContent: 'center',
-},
-circleCounterText: { color: '#FFFFFF', fontSize: 16, fontWeight: '900', marginTop: 2 },
-progressTrackWhite: {
-width: '100%',
-height: 10,
-borderRadius: 999,
-backgroundColor: 'rgba(255,255,255,0.18)',
-overflow: 'hidden',
-},
-progressFillTeal: { height: '100%', backgroundColor: '#2DD4BF', borderRadius: 999 },
-typingInput: {
-backgroundColor: 'rgba(255,255,255,0.15)',
-borderColor: 'rgba(255,255,255,0.25)',
-borderWidth: 1,
-borderRadius: 16,
-padding: 14,
-color: '#FFFFFF',
-fontSize: 14,
-minHeight: 84,
-textAlignVertical: 'top',
-},
-qrFrame: {
-width: 200,
-height: 200,
-borderRadius: 22,
-backgroundColor: 'rgba(0,0,0,0.48)',
-borderWidth: 2,
-borderColor: '#2DD4BF',
-alignItems: 'center',
-justifyContent: 'center',
-},
-photoFrame: {
-height: 160,
-borderRadius: 20,
-backgroundColor: 'rgba(0,0,0,0.45)',
-borderWidth: 1.5,
-borderStyle: 'dashed',
-borderColor: 'rgba(255,255,255,0.35)',
-alignItems: 'center',
-justifyContent: 'center',
-gap: 8,
-},
-emergencyBox: {
-width: '100%',
-backgroundColor: 'rgba(0,0,0,0.48)',
-borderColor: 'rgba(255,255,255,0.2)',
-borderWidth: 1,
-borderRadius: 20,
-padding: 14,
-},
-sleepTimeBox: {
-flex: 1,
-minWidth: 0,
-gap: 6,
-},
-metricTile: {
-flex: 1,
-alignItems: 'center',
-},
-statsGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-statsTile: {
-width: '31.5%',
-},
 themeGrid: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', rowGap: 10 },
-themeCardWrap: {
-width: '48.2%',
-height: 98,
-},
-themeCardInner: {
-flex: 1,
-borderRadius: 8,
-overflow: 'hidden',
-padding: 12,
-justifyContent: 'space-between',
-},
-themeGroupPill: {
-backgroundColor: 'rgba(0,0,0,0.28)',
-paddingHorizontal: 8,
-paddingVertical: 3,
-borderRadius: 999,
-},
-friendsAvatarGrid: {
-width: 178,
-flexDirection: 'row',
-flexWrap: 'wrap',
-gap: 18,
-justifyContent: 'center',
-},
+themeCardWrap: { width: '48.2%', height: 98 },
+themeCardInner: { flex: 1, borderRadius: 8, overflow: 'hidden', padding: 12, justifyContent: 'space-between' },
+themeGroupPill: { backgroundColor: 'rgba(0,0,0,0.28)', paddingHorizontal: 8, paddingVertical: 3, borderRadius: 999 },
 toastPill: {
-position: 'absolute',
-top: Platform.OS === 'ios' ? 56 : 16,
-alignSelf: 'center',
-flexDirection: 'row',
-alignItems: 'center',
-gap: 8,
-paddingHorizontal: 16,
-paddingVertical: 10,
-borderRadius: 18,
-elevation: 10,
+  position: 'absolute',
+  top: Platform.OS === 'ios' ? 56 : 16,
+  alignSelf: 'center',
+  flexDirection: 'row',
+  alignItems: 'center',
+  gap: 8,
+  paddingHorizontal: 16,
+  paddingVertical: 10,
+  borderRadius: 18,
+  elevation: 10,
 },
 });

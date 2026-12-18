@@ -25,6 +25,7 @@ object AlarmEngineScheduler {
   const val EXTRA_ALARM_ID = "alarmId"
   const val EXTRA_TITLE = "title"
   const val EXTRA_SOUND_ID = "soundId"
+  const val EXTRA_SOUND_URI = "soundUri"
   const val EXTRA_VOLUME = "volume"
   const val EXTRA_GRADUAL_VOLUME = "gradualVolume"
   const val EXTRA_VIBRATION = "vibration"
@@ -167,6 +168,7 @@ object AlarmEngineScheduler {
     atMillis: Long,
     title: String,
     soundId: String,
+    soundUri: String = "",
     volume: Int,
     gradualVolume: Boolean,
     vibration: Boolean,
@@ -178,6 +180,7 @@ object AlarmEngineScheduler {
     val intent = pendingIntent(context, ACTION_SNOOZE, alarmId, stableRequestCode(alarmId, true)) {
       putExtra(EXTRA_TITLE, title)
       putExtra(EXTRA_SOUND_ID, soundId)
+      putExtra(EXTRA_SOUND_URI, soundUri)
       putExtra(EXTRA_VOLUME, volume)
       putExtra(EXTRA_GRADUAL_VOLUME, gradualVolume)
       putExtra(EXTRA_VIBRATION, vibration)
@@ -195,6 +198,7 @@ object AlarmEngineScheduler {
       atMillis = atMillis,
       title = title,
       soundId = soundId,
+      soundUri = soundUri,
       volume = volume,
       gradualVolume = gradualVolume,
       vibration = vibration,
@@ -211,6 +215,7 @@ object AlarmEngineScheduler {
     atMillis: Long,
     title: String,
     soundId: String,
+    soundUri: String,
     volume: Int,
     gradualVolume: Boolean,
     vibration: Boolean,
@@ -226,6 +231,7 @@ object AlarmEngineScheduler {
         put("atMillis", atMillis)
         put("title", title)
         put("soundId", soundId)
+        put("soundUri", soundUri)
         put("volume", volume)
         put("gradualVolume", gradualVolume)
         put("vibration", vibration)
@@ -268,6 +274,7 @@ object AlarmEngineScheduler {
         atMillis = atMillis,
         title = entry.optString("title", "Study Sakha Alarm"),
         soundId = entry.optString("soundId", "default"),
+        soundUri = entry.optString("soundUri", ""),
         volume = entry.optInt("volume", 100),
         gradualVolume = entry.optBoolean("gradualVolume", false),
         vibration = entry.optBoolean("vibration", true),
@@ -309,6 +316,7 @@ object AlarmEngineScheduler {
       val intent = pendingIntent(context, ACTION_FIRE, id, stableRequestCode(id, false)) {
         putExtra(EXTRA_TITLE, alarm.optString("title", "Study Sakha Alarm"))
         putExtra(EXTRA_SOUND_ID, alarm.optString("soundId", "default"))
+        putExtra(EXTRA_SOUND_URI, alarm.optString("soundUri", ""))
         putExtra(EXTRA_VOLUME, alarm.optInt("volume", 100))
         putExtra(EXTRA_GRADUAL_VOLUME, alarm.optBoolean("gradualVolume", false))
         putExtra(EXTRA_VIBRATION, alarm.optBoolean("vibration", true))

@@ -10,6 +10,8 @@ type NativeAlarmRecord = {
   days: string[];
   specificDate: string;
   soundId: string;
+  soundUri?: string;
+  ringtoneUri?: string;
   volume: number;
   gradualVolume: boolean;
   vibration: boolean;
@@ -67,6 +69,16 @@ export type PendingNativeAlarm = {
   missionBeforeSnooze?: boolean;
 };
 
+export type SystemRingtoneEntry = {
+  id: string;
+  title: string;
+  uri: string;
+};
+
+export type PickSystemRingtoneResult =
+  | { ok: true; id: string; title: string; uri: string }
+  | { ok: false; reason: string };
+
 type NativeAlarmEngine = {
   syncAlarms(snapshot: string): Promise<void>;
   cancelAlarm(alarmId: string): Promise<void>;
@@ -75,6 +87,7 @@ type NativeAlarmEngine = {
     atMillis: number;
     title: string;
     soundId: string;
+    soundUri?: string;
     volume: number;
     gradualVolume: boolean;
     vibration: boolean;
@@ -101,6 +114,10 @@ type NativeAlarmEngine = {
   deleteReferencePhoto?(alarmId: string): Promise<void>;
   hasReferencePhoto?(alarmId: string): Promise<boolean>;
   verifyPhotoAgainstReference?(alarmId: string, thresholdPercent: number): Promise<NativeVerifyPhotoResult>;
+  openSystemRingtonePicker?(currentUri?: string | null): Promise<PickSystemRingtoneResult>;
+  getSystemRingtones?(): Promise<SystemRingtoneEntry[]>;
+  previewRingtone?(uri?: string | null): Promise<boolean>;
+  stopRingtonePreview?(): Promise<void>;
 };
 
 const nativeEngine = Platform.OS === 'android'
@@ -110,7 +127,7 @@ const nativeEngine = Platform.OS === 'android'
 export function syncNativeAlarms(alarms: NativeAlarmRecord[], settings: { use24h: boolean }) {
   if (!nativeEngine) return Promise.resolve();
   return nativeEngine.syncAlarms(JSON.stringify({
-    alarms: alarms.map(({ id, hour, minute, title, enabled, skippedOnce, days, specificDate, soundId, volume, gradualVolume, vibration, vibrationPattern, snoozeEnabled, snoozeDuration, antiSnooze, heavySleeper, missionBeforeSnooze }) => ({
+    alarms: alarms.map(({ id, hour, minute, title, enabled, skippedOnce, days, specificDate, soundId, soundUri, ringtoneUri, volume, gradualVolume, vibration, vibrationPattern, snoozeEnabled, snoozeDuration, antiSnooze, heavySleeper, missionBeforeSnooze }) => ({
       id,
       hour,
       minute,
@@ -120,6 +137,7 @@ export function syncNativeAlarms(alarms: NativeAlarmRecord[], settings: { use24h
       days,
       specificDate,
       soundId,
+      soundUri: soundUri ?? ringtoneUri ?? '',
       volume,
       gradualVolume,
       vibration,
@@ -277,4 +295,29 @@ export function subscribeToMissionSensor(callback: (payload: MissionSensorEvent)
   if (!nativeEngine) return () => {};
   const subscription = new NativeEventEmitter(nativeEngine as never).addListener('onStudySakhaMissionSensor', callback);
   return () => subscription.remove();
+}
+
+export function openNativeSystemRingtonePicker(currentUri?: string | null): Promise<PickSystemRingtoneResult> {
+  if (!nativeEngine?.openSystemRingtonePicker) {
+    return Promise.resolve({ ok: false, reason: 'native_module_unavailable' });
+  }
+  return nativeEngine.openSystemRingtonePicker(currentUri ?? null);
+}
+
+export function getNativeSystemRingtones(): Promise<SystemRingtoneEntry[]> {
+  if (!nativeEngine?.getSystemRingtones) {
+    return Promise.resolve([]);
+  }
+  return nativeEngine.getSystemRingtones();
+}
+
+export function previewNativeRingtone(uri?: string | null): Promise<boolean> {
+  if (!nativeEngine?.previewRingtone) {
+    return Promise.resolve(false);
+  }
+  return nativeEngine.previewRingtone(uri ?? null);
+}
+
+export function stopNativeRingtonePreview(): Promise<void> {
+  return nativeEngine?.stopRingtonePreview?.() ?? Promise.resolve();
 }

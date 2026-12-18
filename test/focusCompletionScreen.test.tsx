@@ -2,6 +2,7 @@ import React from 'react';
 import { act, fireEvent, render } from '@testing-library/react-native';
 import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
 import FocusCompletionScreen from '../screens/FocusCompletionScreen';
+import { computeCompletionLayoutMetrics } from '../src/features/focus/completion/FocusCompletionScreen';
 import type { AppStackParamList } from '../lib/navigation';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
@@ -56,6 +57,101 @@ jest.mock('expo-linear-gradient', () => {
   return {
     LinearGradient: ({ children, ...props }: { children?: React.ReactNode }) =>
       React.createElement(View, props, children),
+  };
+});
+const mockWithTimingCalls: { toValue: unknown; config?: unknown }[] = [];
+const mockWithRepeatCalls: { animation: unknown; numberOfReps?: number; reverse?: boolean }[] = [];
+const mockCancelAnimation = jest.fn();
+
+jest.mock('react-native-reanimated', () => {
+  const ReactActual = require('react');
+  const { View } = jest.requireActual<typeof import('react-native')>('react-native');
+  const linear = (t: number) => t;
+  return {
+    __esModule: true,
+    default: {
+      View,
+      createAnimatedComponent: (Comp: React.ComponentType<unknown>) => Comp,
+    },
+    createAnimatedComponent: (Comp: React.ComponentType<unknown>) => Comp,
+    useSharedValue: <T,>(init: T) => ReactActual.useRef({ value: init }).current,
+    useDerivedValue: <T,>(fn: () => T) => ReactActual.useRef({ value: fn() }).current,
+    useAnimatedStyle: (fn: () => Record<string, unknown>) => fn(),
+    useAnimatedProps: (fn: () => Record<string, unknown>) => fn(),
+    useFrameCallback: () =>
+      ReactActual.useRef({ setActive: jest.fn(), isActive: false, callbackId: 1 }).current,
+    withTiming: <T,>(toValue: T, config?: unknown, cb?: (finished?: boolean) => void) => {
+      mockWithTimingCalls.push({ toValue, config });
+      if (cb) cb(true);
+      return toValue;
+    },
+    withRepeat: <T,>(animation: T, numberOfReps?: number, reverse?: boolean) => {
+      mockWithRepeatCalls.push({ animation, numberOfReps, reverse });
+      return animation;
+    },
+    cancelAnimation: (sv: unknown) => {
+      mockCancelAnimation(sv);
+    },
+    runOnUI:
+      <T extends (...args: never[]) => unknown>(fn: T) =>
+      (...args: Parameters<T>) =>
+        fn(...args),
+    runOnJS:
+      <T extends (...args: never[]) => unknown>(fn: T) =>
+      (...args: Parameters<T>) =>
+        fn(...args),
+    Easing: {
+      linear,
+      out: (fn: (t: number) => number) => fn,
+      cubic: (t: number) => t,
+    },
+  };
+});
+jest.mock('@shopify/react-native-skia', () => {
+  const { View } = jest.requireActual<typeof import('react-native')>('react-native');
+  const makePath = () => ({
+    moveTo: jest.fn().mockReturnThis(),
+    cubicTo: jest.fn().mockReturnThis(),
+    quadTo: jest.fn().mockReturnThis(),
+    lineTo: jest.fn().mockReturnThis(),
+    close: jest.fn().mockReturnThis(),
+  });
+  const makePaint = () => ({
+    setAntiAlias: jest.fn(),
+    setStyle: jest.fn(),
+    setStrokeCap: jest.fn(),
+    setColor: jest.fn(),
+    setAlphaf: jest.fn(),
+    setStrokeWidth: jest.fn(),
+  });
+  const makePicture = () => ({ dispose: jest.fn() });
+  const makeRecorder = () => ({
+    beginRecording: jest.fn(() => ({
+      save: jest.fn(),
+      restore: jest.fn(),
+      translate: jest.fn(),
+      rotate: jest.fn(),
+      scale: jest.fn(),
+      drawCircle: jest.fn(),
+      drawPath: jest.fn(),
+      drawRRect: jest.fn(),
+    })),
+    finishRecordingAsPicture: jest.fn(makePicture),
+    dispose: jest.fn(),
+  });
+  return {
+    Canvas: View,
+    Picture: View,
+    PaintStyle: { Fill: 0, Stroke: 1 },
+    StrokeCap: { Butt: 0, Round: 1, Square: 2 },
+    Skia: {
+      Paint: jest.fn(makePaint),
+      Path: { Make: jest.fn(makePath) },
+      PictureRecorder: jest.fn(makeRecorder),
+      XYWHRect: jest.fn((x: number, y: number, width: number, height: number) => ({ x, y, width, height })),
+      RRectXY: jest.fn((rect: object, rx: number, ry: number) => ({ rect, rx, ry })),
+      Color: jest.fn((hex: string) => new Float32Array([1, 1, 1, 1])),
+    },
   };
 });
 jest.mock('react-native-svg', () => {
@@ -138,6 +234,9 @@ describe('focus completion screen', () => {
     mockNavigation.navigate.mockClear();
     mockNavigation.popTo.mockClear();
     mockDispatch.mockClear();
+    mockWithTimingCalls.length = 0;
+    mockWithRepeatCalls.length = 0;
+    mockCancelAnimation.mockClear();
     mockRoute.params = {
       session: { ...initialSession },
       message: 'Good Effort! Your Focus Session Has Been Saved.',
@@ -324,5 +423,131 @@ describe('focus completion screen', () => {
 
     fireEvent.press(view.getByText('Post to Group'));
     expect(mockNavigation.navigate).toHaveBeenCalledWith('Groups');
+  });
+
+  it('cleans up entrance and celebration timers when unmounted early without creating stale callbacks', () => {
+    const view = render(<FocusCompletionScreen />);
+    view.unmount();
+    act(() => {
+      jest.advanceTimersByTime(2000);
+    });
+    expect(mockDispatch).not.toHaveBeenCalled();
+  });
+
+  it('runs replay and medallion tap bursts cleanly without leaking timers after unmount', () => {
+    const view = render(<FocusCompletionScreen />);
+    act(() => {
+      jest.advanceTimersByTime(1200);
+    });
+
+    const medallionBtn = view.getByLabelText('Focus completion medallion. Tap circle to celebrate.');
+    fireEvent(medallionBtn, 'press', { nativeEvent: { locationX: 104, locationY: 104 } });
+    fireEvent(medallionBtn, 'press', { nativeEvent: { locationX: 104, locationY: 104 } });
+    view.unmount();
+
+    act(() => {
+      jest.advanceTimersByTime(2000);
+    });
+    expect(mockDispatch).not.toHaveBeenCalled();
+  });
+
+  it('runs clockwise outer (24s) and counter-clockwise inner (32s) orbital loops once on mount without interruption', () => {
+    const view = render(<FocusCompletionScreen />);
+
+    expect(mockWithRepeatCalls).toEqual([
+      { animation: 360, numberOfReps: -1, reverse: false },
+      { animation: -360, numberOfReps: -1, reverse: false },
+    ]);
+    expect(mockWithTimingCalls).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          toValue: 360,
+          config: expect.objectContaining({ duration: 24000 }),
+        }),
+        expect.objectContaining({
+          toValue: -360,
+          config: expect.objectContaining({ duration: 32000 }),
+        }),
+      ]),
+    );
+    expect(mockCancelAnimation).not.toHaveBeenCalled();
+
+    // Tapping the medallion or progressing tier must not restart or cancel orbital loops
+    const medallionBtn = view.getByLabelText('Focus completion medallion. Tap circle to celebrate.');
+    fireEvent(medallionBtn, 'press', { nativeEvent: { locationX: 104, locationY: 104 } });
+    fireEvent.press(view.getByText('Mark as Completed'));
+    act(() => {
+      jest.advanceTimersByTime(1000);
+    });
+
+    expect(mockWithRepeatCalls).toHaveLength(2);
+    expect(mockCancelAnimation).not.toHaveBeenCalled();
+
+    view.unmount();
+    expect(mockCancelAnimation).toHaveBeenCalledTimes(2);
+  });
+
+  it('enlarges the medallion proportionally across phones and tablets while respecting safe-area bounds', () => {
+    const compactPhone = computeCompletionLayoutMetrics({
+      screenWidth: 360,
+      screenHeight: 640,
+      insetTop: 24,
+      insetBottom: 24,
+      showTestControls: false,
+    });
+    const standardAndroid = computeCompletionLayoutMetrics({
+      screenWidth: 360,
+      screenHeight: 780,
+      insetTop: 28,
+      insetBottom: 20,
+      showTestControls: false,
+    });
+    const largePhone = computeCompletionLayoutMetrics({
+      screenWidth: 412,
+      screenHeight: 915,
+      insetTop: 32,
+      insetBottom: 24,
+      showTestControls: false,
+    });
+    const tablet = computeCompletionLayoutMetrics({
+      screenWidth: 768,
+      screenHeight: 1024,
+      insetTop: 24,
+      insetBottom: 20,
+      showTestControls: false,
+    });
+
+    // Significantly larger than the original 208dp fixed medallion on standard/large screens
+    expect(compactPhone.medallionSize).toBeGreaterThanOrEqual(208);
+    expect(standardAndroid.medallionSize).toBeGreaterThanOrEqual(290);
+    expect(largePhone.medallionSize).toBeGreaterThanOrEqual(330);
+    expect(tablet.medallionSize).toBeGreaterThanOrEqual(380);
+
+    // Outer orbital ring (236/208 ratio) never clips horizontally
+    for (const [width, metrics] of [
+      [360, compactPhone],
+      [360, standardAndroid],
+      [412, largePhone],
+      [768, tablet],
+    ] as const) {
+      const outerOrbitWidth = metrics.medallionSize * (236 / 208);
+      expect(outerOrbitWidth).toBeLessThan(width);
+    }
+
+    // Rendered medallion hit circle uses the enlarged responsive dimension
+    const view = render(<FocusCompletionScreen />);
+    const medallionBtn = view.getByLabelText('Focus completion medallion. Tap circle to celebrate.');
+    expect(medallionBtn.props.style).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          width: expect.any(Number),
+          height: expect.any(Number),
+        }),
+      ]),
+    );
+    const flatStyle = Object.assign({}, ...medallionBtn.props.style);
+    expect(flatStyle.width).toBeGreaterThan(208);
+    expect(flatStyle.width).toBe(flatStyle.height);
+    view.unmount();
   });
 });

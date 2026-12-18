@@ -25,6 +25,7 @@ class AlarmPlaybackService : Service() {
   private data class ActiveAlarmMeta(
     val title: String,
     val soundId: String,
+    val soundUri: String,
     val volume: Int,
     val gradualVolume: Boolean,
     val vibration: Boolean,
@@ -56,6 +57,7 @@ class AlarmPlaybackService : Service() {
     }
     val title = intent.getStringExtra(AlarmEngineScheduler.EXTRA_TITLE) ?: "Study Sakha Alarm"
     val soundId = intent.getStringExtra(AlarmEngineScheduler.EXTRA_SOUND_ID) ?: "default"
+    val soundUri = intent.getStringExtra(AlarmEngineScheduler.EXTRA_SOUND_URI) ?: ""
     val rawVolume = intent.getIntExtra(AlarmEngineScheduler.EXTRA_VOLUME, 100)
     val volume = rawVolume.coerceIn(0, 100) / 100f
     val gradualVolume = intent.getBooleanExtra(AlarmEngineScheduler.EXTRA_GRADUAL_VOLUME, false)
@@ -72,6 +74,7 @@ class AlarmPlaybackService : Service() {
     activeMeta[alarmId] = ActiveAlarmMeta(
       title = title,
       soundId = soundId,
+      soundUri = soundUri,
       volume = rawVolume,
       gradualVolume = gradualVolume,
       vibration = vibrationEnabled,
@@ -100,7 +103,8 @@ class AlarmPlaybackService : Service() {
       return START_NOT_STICKY
     }
 
-    val alarmUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
+    val customUri = soundUri.takeIf { it.isNotBlank() }?.let { raw -> runCatching { Uri.parse(raw) }.getOrNull() }
+    val fallbackUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
       ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
       ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
 
@@ -108,22 +112,11 @@ class AlarmPlaybackService : Service() {
       oldPlayer.runCatching { stop() }
       oldPlayer.runCatching { release() }
     }
-    if (alarmUri != null) {
-      runCatching {
-        MediaPlayer.create(this, alarmUri)?.also { player ->
-          player.setAudioAttributes(
-            AudioAttributes.Builder()
-              .setUsage(AudioAttributes.USAGE_ALARM)
-              .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-              .build(),
-          )
-          player.isLooping = true
-          val initialVol = if (gradualVolume) 0.05f else volume
-          player.setVolume(initialVol, initialVol)
-          player.start()
-          players[alarmId] = player
-        }
-      }
+    val initialVol = if (gradualVolume) 0.05f else volume
+    val activePlayer = customUri?.let { createLoopingPlayer(it, initialVol) }
+      ?: fallbackUri?.let { createLoopingPlayer(it, initialVol) }
+    if (activePlayer != null) {
+      players[alarmId] = activePlayer
     }
     if (vibrationEnabled) startVibration(alarmId, vibrationPattern)
     if (gradualVolume && players.containsKey(alarmId)) rampVolume(alarmId, volume)
@@ -172,6 +165,7 @@ class AlarmPlaybackService : Service() {
       putExtra(AlarmEngineScheduler.EXTRA_ALARM_ID, alarmId)
       putExtra(AlarmEngineScheduler.EXTRA_TITLE, meta.title)
       putExtra(AlarmEngineScheduler.EXTRA_SOUND_ID, meta.soundId)
+      putExtra(AlarmEngineScheduler.EXTRA_SOUND_URI, meta.soundUri)
       putExtra(AlarmEngineScheduler.EXTRA_VOLUME, meta.volume)
       putExtra(AlarmEngineScheduler.EXTRA_GRADUAL_VOLUME, meta.gradualVolume)
       putExtra(AlarmEngineScheduler.EXTRA_VIBRATION, meta.vibration)
@@ -226,6 +220,7 @@ class AlarmPlaybackService : Service() {
         putExtra(AlarmEngineScheduler.EXTRA_ALARM_ID, alarmId)
         putExtra(AlarmEngineScheduler.EXTRA_TITLE, meta.title)
         putExtra(AlarmEngineScheduler.EXTRA_SOUND_ID, meta.soundId)
+        putExtra(AlarmEngineScheduler.EXTRA_SOUND_URI, meta.soundUri)
         putExtra(AlarmEngineScheduler.EXTRA_VOLUME, meta.volume)
         putExtra(AlarmEngineScheduler.EXTRA_GRADUAL_VOLUME, meta.gradualVolume)
         putExtra(AlarmEngineScheduler.EXTRA_VIBRATION, meta.vibration)
@@ -297,6 +292,7 @@ class AlarmPlaybackService : Service() {
       val remainingMeta = activeMeta[remainingId] ?: ActiveAlarmMeta(
         title = "Study Sakha Alarm",
         soundId = "default",
+        soundUri = "",
         volume = 100,
         gradualVolume = false,
         vibration = true,
@@ -314,6 +310,24 @@ class AlarmPlaybackService : Service() {
         ),
       )
     }
+  }
+
+  private fun createLoopingPlayer(uri: Uri, initialVol: Float): MediaPlayer? {
+    return runCatching {
+      MediaPlayer().apply {
+        setAudioAttributes(
+          AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_ALARM)
+            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+            .build(),
+        )
+        setDataSource(this@AlarmPlaybackService, uri)
+        isLooping = true
+        prepare()
+        setVolume(initialVol, initialVol)
+        start()
+      }
+    }.getOrNull()
   }
 
   private fun rampVolume(alarmId: String, target: Float) {
