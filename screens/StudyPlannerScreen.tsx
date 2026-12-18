@@ -19,10 +19,28 @@ import {
 } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import Svg, { Path, Circle, Rect, Ellipse } from 'react-native-svg';
+import {
+  BellIcon as ReminderBellIcon,
+  ChevronsUpDownIcon,
+  SettingsIcon,
+} from '../src/features/planner/components/PlannerIcons';
 import { useNavigation } from '@react-navigation/native';
 import { SafeAreaInsetsContext } from 'react-native-safe-area-context';
 import { getUserScopedStorageKey, PlannerScheduleItem, useStore } from '../lib/store';
-import { getPreferredSubjectOptions } from '../lib/subjectRegistry';
+import { getPreferredSubjectOptions, normalizeSubjectList } from '../lib/subjectRegistry';
+import {
+  DEFAULT_TIMEFRAMES,
+  SUBJECT_COLORS,
+  isReminderOption,
+  type PlannerSubject,
+  type PlannerTimeframe,
+  type ReminderOption,
+} from '../src/features/planner/plannerSettings.types';
+import {
+  PlannerSettingsView,
+  type PlannerSettingsSubScreen,
+} from '../src/features/planner/components/PlannerSettingsView';
+import { ReminderVerticalPopup } from '../src/features/planner/components/ReminderVerticalPopup';
 import { submitStudyMemberActivityToJoinedGroups } from '../lib/groupRooms';
 import { useTheme as useAppTheme } from '../lib/theme';
 import { Shell } from '../components/Shell';
@@ -366,6 +384,7 @@ interface StudyPlan {
   repeatDays?: number[];
   repeatUntil?: string;
   notes?: string;
+  reminder?: string;
   completed?: boolean;
 }
 
@@ -419,6 +438,7 @@ export function scheduleItemToPlan(item: PlannerScheduleItem): StudyPlan {
     repeatDays: item.repeatDays,
     repeatUntil: item.repeatUntil,
     notes: item.notes,
+    reminder: item.reminder,
     completed: item.completed,
   };
 }
@@ -458,6 +478,7 @@ export function planToScheduleItem(plan: StudyPlan): PlannerScheduleItem {
     building: nonEmpty(plan.building),
     seat: nonEmpty(plan.seatNumber),
     notes: nonEmpty(plan.notes),
+    reminder: nonEmpty(plan.reminder),
     hasCoverPhoto: Boolean(nonEmpty(plan.coverPhotoName)),
     completed: plan.completed,
     fromDate: normalizedFrom,
@@ -587,6 +608,7 @@ type PlannerFormDraft = {
   rangeFrom: string;
   rangeUntil: string;
   notes: string;
+  reminder: ReminderOption;
 };
 
 type CategoryFormState = {
@@ -606,7 +628,11 @@ type CategoryFormState = {
   draft: PlannerFormDraft;
 };
 
-function createInitialCategoryFormState(category: string, isoDate: string): CategoryFormState {
+function createInitialCategoryFormState(
+  category: string,
+  isoDate: string,
+  defaultReminder: ReminderOption = 'Not set'
+): CategoryFormState {
   const defaultStart = '09:00';
   const defaultEnd = '10:00';
   const initialDuration = category === 'vacation'
@@ -647,18 +673,50 @@ function createInitialCategoryFormState(category: string, isoDate: string): Cate
       rangeFrom: isoDate,
       rangeUntil: isoDate,
       notes: '',
+      reminder: defaultReminder,
     },
   };
 }
 
-function createAllCategoryFormStates(isoDate: string): Record<string, CategoryFormState> {
+function createAllCategoryFormStates(
+  isoDate: string,
+  defaultReminder: ReminderOption = 'Not set'
+): Record<string, CategoryFormState> {
   return {
-    task: createInitialCategoryFormState('task', isoDate),
-    class: createInitialCategoryFormState('class', isoDate),
-    exam: createInitialCategoryFormState('exam', isoDate),
-    vacation: createInitialCategoryFormState('vacation', isoDate),
-    activity: createInitialCategoryFormState('activity', isoDate),
+    task: createInitialCategoryFormState('task', isoDate, defaultReminder),
+    class: createInitialCategoryFormState('class', isoDate, defaultReminder),
+    exam: createInitialCategoryFormState('exam', isoDate, defaultReminder),
+    vacation: createInitialCategoryFormState('vacation', isoDate, defaultReminder),
+    activity: createInitialCategoryFormState('activity', isoDate, defaultReminder),
   };
+}
+
+function resolveSubjectsFromStore(
+  plannerSubjects?: PlannerSubject[],
+  preferredSubjects?: string[]
+): PlannerSubject[] {
+  const preferredNames = getPreferredSubjectOptions(preferredSubjects ?? []);
+  if (Array.isArray(plannerSubjects)) {
+    const merged: PlannerSubject[] = [...plannerSubjects];
+    const seen = new Set(merged.map((s) => s.name.trim().toLowerCase()));
+    preferredNames.forEach((name, idx) => {
+      const key = name.trim().toLowerCase();
+      if (!seen.has(key)) {
+        seen.add(key);
+        merged.push({
+          id: `sub_pref_${idx}_${key.replace(/[^a-z0-9]+/g, '_')}`,
+          name,
+          color: SUBJECT_COLORS[merged.length % SUBJECT_COLORS.length].hex,
+        });
+      }
+    });
+    return merged;
+  }
+  return preferredNames.map((name, idx) => ({
+    id: `sub_init_${idx}_${name.trim().toLowerCase().replace(/[^a-z0-9]+/g, '_')}`,
+    name,
+    color: SUBJECT_COLORS[idx % SUBJECT_COLORS.length].hex,
+  }));
 }
 
 function getTimeRangeDisplay(plan) {
@@ -955,6 +1013,7 @@ function SelectPickerModal({ visible, title, options, selectedValue, onSelect, o
             {options.map((opt) => {
               const value = typeof opt === 'string' ? opt : opt.value;
               const label = typeof opt === 'string' ? opt : opt.label;
+              const dotColor = typeof opt === 'string' ? undefined : opt.color;
               const active = selectedValue === value;
               return (
                 <TouchableOpacity
@@ -972,15 +1031,20 @@ function SelectPickerModal({ visible, title, options, selectedValue, onSelect, o
                     },
                   ]}
                 >
-                  <Text
-                    style={{
-                      fontSize: 14,
-                      fontWeight: active ? '700' : '500',
-                      color: active ? theme.blue600 : theme.textPrimary,
-                    }}
-                  >
-                    {label}
-                  </Text>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                    {dotColor ? (
+                      <View style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: dotColor }} />
+                    ) : null}
+                    <Text
+                      style={{
+                        fontSize: 14,
+                        fontWeight: active ? '700' : '500',
+                        color: active ? theme.blue600 : theme.textPrimary,
+                      }}
+                    >
+                      {label}
+                    </Text>
+                  </View>
                   {active && <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: theme.blue600 }} />}
                 </TouchableOpacity>
               );
@@ -1111,10 +1175,110 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
     resolvePlannerRecoveryEntry,
     discardPlannerRecoveryEntry,
   } = useStore();
-  const subjectOptions = useMemo(
-    () => getPreferredSubjectOptions(state.settings?.preferredSubjects ?? []),
-    [state.settings?.preferredSubjects]
+  const { scheme: appScheme } = useAppTheme();
+  const { tokens } = useSSDSTheme();
+  const activeFocus = useOptionalFocusSession();
+  const isDark = appScheme === 'dark';
+  const theme = useMemo(
+    () => getPlannerTheme(tokens.colors, isDark),
+    [isDark, tokens.colors],
   );
+
+  // Planner Settings state (subjects, timeframes, defaultReminder) synced with Store
+  const storeSubjects = useMemo<PlannerSubject[]>(
+    () => resolveSubjectsFromStore(state.plannerSettings?.subjects, state.settings?.preferredSubjects),
+    [state.plannerSettings?.subjects, state.settings?.preferredSubjects]
+  );
+  const [subjectOverride, setSubjectOverride] = useState<{
+    base: PlannerSubject[];
+    value: PlannerSubject[];
+  } | null>(null);
+  const plannerSubjects = subjectOverride && subjectOverride.base === storeSubjects
+    ? subjectOverride.value
+    : storeSubjects;
+  const setPlannerSubjects = useCallback(
+    (next: PlannerSubject[]) => setSubjectOverride({ base: storeSubjects, value: next }),
+    [storeSubjects]
+  );
+
+  const storeTimeframes = useMemo<PlannerTimeframe[]>(
+    () => (Array.isArray(state.plannerSettings?.timeframes)
+      ? state.plannerSettings.timeframes
+      : DEFAULT_TIMEFRAMES),
+    [state.plannerSettings?.timeframes]
+  );
+  const [timeframeOverride, setTimeframeOverride] = useState<{
+    base: PlannerTimeframe[];
+    value: PlannerTimeframe[];
+  } | null>(null);
+  const plannerTimeframes = timeframeOverride && timeframeOverride.base === storeTimeframes
+    ? timeframeOverride.value
+    : storeTimeframes;
+  const setPlannerTimeframes = useCallback(
+    (next: PlannerTimeframe[]) => setTimeframeOverride({ base: storeTimeframes, value: next }),
+    [storeTimeframes]
+  );
+
+  const storeDefaultReminder: ReminderOption = isReminderOption(state.plannerSettings?.defaultReminder)
+    ? state.plannerSettings.defaultReminder
+    : 'Not set';
+  const [reminderOverride, setReminderOverride] = useState<{
+    base: ReminderOption;
+    value: ReminderOption;
+  } | null>(null);
+  const defaultReminder = reminderOverride && reminderOverride.base === storeDefaultReminder
+    ? reminderOverride.value
+    : storeDefaultReminder;
+  const setDefaultReminder = useCallback(
+    (next: ReminderOption) => setReminderOverride({ base: storeDefaultReminder, value: next }),
+    [storeDefaultReminder]
+  );
+
+  const [plannerSettingsOpen, setPlannerSettingsOpen] = useState(false);
+  const [plannerSettingsSubScreen, setPlannerSettingsSubScreen] = useState<PlannerSettingsSubScreen>('menu');
+  const [plannerSettingsFromPopup, setPlannerSettingsFromPopup] = useState(false);
+  const [reminderPopupVisible, setReminderPopupVisible] = useState(false);
+
+  const openPlannerSettings = useCallback(
+    ({
+      initialSubScreen = 'menu',
+      fromPopup = false,
+    }: {
+      initialSubScreen?: PlannerSettingsSubScreen;
+      fromPopup?: boolean;
+    } = {}) => {
+      Keyboard.dismiss();
+      setPlannerSettingsSubScreen(initialSubScreen);
+      setPlannerSettingsFromPopup(fromPopup);
+      setPlannerSettingsOpen(true);
+    },
+    []
+  );
+
+  const closePlannerSettings = useCallback(() => {
+    setPlannerSettingsOpen(false);
+    setPlannerSettingsSubScreen('menu');
+    setPlannerSettingsFromPopup(false);
+  }, []);
+
+  const subjectPickerOptions = useMemo(() => {
+    const colorByName = new Map(
+      plannerSubjects.map((s) => [s.name.trim().toLowerCase(), s.color])
+    );
+    const names = normalizeSubjectList([
+      ...plannerSubjects.map((s) => s.name),
+      ...getPreferredSubjectOptions(state.settings?.preferredSubjects ?? []),
+    ]);
+    return [
+      { value: '', label: 'Select subject' },
+      ...names.map((name) => ({
+        value: name,
+        label: name,
+        color: colorByName.get(name.trim().toLowerCase()),
+      })),
+    ];
+  }, [plannerSubjects, state.settings?.preferredSubjects]);
+
   const navigation = useNavigation<AppNavigation>();
   const { width, height } = useWindowDimensions();
   const insets = useContext(SafeAreaInsetsContext) ?? { top: 0, bottom: 0 };
@@ -1132,31 +1296,37 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
         subtitle="Plan tasks, classes, exams and activities"
         onBackPress={handleHeaderBack}
         safeTop
+        rightActions={
+          <TouchableOpacity
+            activeOpacity={0.75}
+            onPress={() => openPlannerSettings({ initialSubScreen: 'menu', fromPopup: false })}
+            accessibilityRole="button"
+            accessibilityLabel="Planner Settings"
+            style={{
+              width: 40,
+              height: 40,
+              borderRadius: 20,
+              backgroundColor: isDark ? theme.bgSubtle : '#F1F5F9',
+              alignItems: 'center',
+              justifyContent: 'center',
+            }}
+          >
+            <SettingsIcon size={20} color={isDark ? theme.textPrimary : '#1E293B'} strokeWidth={2} />
+          </TouchableOpacity>
+        }
         style={{
           paddingTop: insets.top + 7,
           paddingBottom: 8,
         }}
       />
     ),
-    [handleHeaderBack, insets.top],
+    [handleHeaderBack, insets.top, isDark, openPlannerSettings, theme.bgSubtle, theme.textPrimary],
   );
   const isSm = width >= 640;
   const isMd = width >= 768;
 
   const todayObj = useMemo(() => new Date(), []);
   const TODAY_ISO = useMemo(() => toISODate(todayObj), [todayObj]);
-
-  /* ----------------------------------------------------------------------- */
-  /* CORE STATE (EXACT 1:1 PARITY WITH HTML state OBJECT)                    */
-  /* ----------------------------------------------------------------------- */
-  const { scheme: appScheme } = useAppTheme();
-  const { tokens } = useSSDSTheme();
-  const activeFocus = useOptionalFocusSession();
-  const isDark = appScheme === 'dark';
-  const theme = useMemo(
-    () => getPlannerTheme(tokens.colors, isDark),
-    [isDark, tokens.colors],
-  );
 
   const [viewMode, setViewMode] = useState('calendar'); // 'calendar' | 'list'
   const [currentYear, setCurrentYear] = useState(todayObj.getFullYear());
@@ -1727,11 +1897,11 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
       setViewingPlanId(null);
       formCategoryRef.current = category;
       setFormCategory(category);
-      setFormStatesByCategory(createAllCategoryFormStates(isoDate));
+      setFormStatesByCategory(createAllCategoryFormStates(isoDate, defaultReminder));
       setFormError('');
       openBottomSheet();
     },
-    [openBottomSheet]
+    [defaultReminder, openBottomSheet]
   );
 
   const handleDateSelected = useCallback(
@@ -1810,7 +1980,7 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
       setSheetMode('form');
       formCategoryRef.current = plan.category;
       setFormCategory(plan.category);
-      const nextStates = createAllCategoryFormStates(resolvedStartDate);
+      const nextStates = createAllCategoryFormStates(resolvedStartDate, defaultReminder);
       nextStates[plan.category] = {
         recurrenceMode: isRep ? 'repeating' : 'once',
         recurrence: isRep ? plan.recurrence : 'none',
@@ -1845,6 +2015,7 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
           rangeFrom: plan.rangeFrom || resolvedStartDate,
           rangeUntil: plan.rangeUntil || resolvedEndDate || plan.repeatUntil || resolvedStartDate,
           notes: plan.notes || '',
+          reminder: isReminderOption(plan.reminder) ? plan.reminder : 'Not set',
         },
       };
       setFormStatesByCategory(nextStates);
@@ -1853,7 +2024,7 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
         openBottomSheet();
       }
     },
-    [openBottomSheet, plans, selectedDate, sheetOpen]
+    [defaultReminder, openBottomSheet, plans, selectedDate, sheetOpen]
   );
 
   const openPlanDetail = useCallback(
@@ -2029,6 +2200,7 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
           ? effectiveUntil
           : undefined,
       notes: v.notes.trim() || undefined,
+      reminder: v.reminder && v.reminder !== 'Not set' ? v.reminder : undefined,
     };
 
     const wasEditing = Boolean(editingPlanId);
@@ -2428,6 +2600,98 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
     );
   };
 
+  const handleAddSubject = useCallback(
+    (name: string, color: string) => {
+      const trimmed = name.trim();
+      if (!trimmed) return;
+      const newSub: PlannerSubject = {
+        id: `sub_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        name: trimmed,
+        color,
+      };
+      const nextSubjects = [...plannerSubjects, newSub];
+      const nextPreferred = normalizeSubjectList([
+        ...(state.settings?.preferredSubjects ?? []),
+        ...nextSubjects.map((s) => s.name),
+      ]);
+      setPlannerSubjects(nextSubjects);
+      dispatch({ type: 'plannerSettings', patch: { subjects: nextSubjects } });
+      dispatch({ type: 'settings', patch: { preferredSubjects: nextPreferred } });
+    },
+    [dispatch, plannerSubjects, state.settings?.preferredSubjects]
+  );
+
+  const handleDeleteSubject = useCallback(
+    (subject: PlannerSubject) => {
+      const targetKey = subject.name.trim().toLowerCase();
+      const nextSubjects = plannerSubjects.filter(
+        (s) => s.id !== subject.id && s.name.trim().toLowerCase() !== targetKey
+      );
+      const nextPreferred = (state.settings?.preferredSubjects ?? []).filter(
+        (s) => s.trim().toLowerCase() !== targetKey
+      );
+      setPlannerSubjects(nextSubjects);
+      dispatch({ type: 'plannerSettings', patch: { subjects: nextSubjects } });
+      dispatch({ type: 'settings', patch: { preferredSubjects: nextPreferred } });
+      setFormStatesByCategory((prev) => {
+        let changed = false;
+        const updated: Record<string, CategoryFormState> = { ...prev };
+        for (const [catKey, catState] of Object.entries(prev)) {
+          if (catState.draft.subject.trim().toLowerCase() === targetKey) {
+            changed = true;
+            updated[catKey] = {
+              ...catState,
+              draft: { ...catState.draft, subject: '' },
+            };
+          }
+        }
+        return changed ? updated : prev;
+      });
+    },
+    [dispatch, plannerSubjects, state.settings?.preferredSubjects]
+  );
+
+  const handleCreateTimeframe = useCallback(
+    (tf: Omit<PlannerTimeframe, 'id'>) => {
+      const created: PlannerTimeframe = {
+        ...tf,
+        id: `tf_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      };
+      const nextTimeframes = [...plannerTimeframes, created];
+      setPlannerTimeframes(nextTimeframes);
+      dispatch({ type: 'plannerSettings', patch: { timeframes: nextTimeframes } });
+    },
+    [dispatch, plannerTimeframes]
+  );
+
+  const handleUpdateTimeframe = useCallback(
+    (updatedTf: PlannerTimeframe) => {
+      const nextTimeframes = plannerTimeframes.map((tf) =>
+        tf.id === updatedTf.id ? updatedTf : tf
+      );
+      setPlannerTimeframes(nextTimeframes);
+      dispatch({ type: 'plannerSettings', patch: { timeframes: nextTimeframes } });
+    },
+    [dispatch, plannerTimeframes]
+  );
+
+  const handleDeleteTimeframe = useCallback(
+    (id: string) => {
+      const nextTimeframes = plannerTimeframes.filter((tf) => tf.id !== id);
+      setPlannerTimeframes(nextTimeframes);
+      dispatch({ type: 'plannerSettings', patch: { timeframes: nextTimeframes } });
+    },
+    [dispatch, plannerTimeframes]
+  );
+
+  const handleChangeDefaultReminder = useCallback(
+    (nextReminder: ReminderOption) => {
+      setDefaultReminder(nextReminder);
+      dispatch({ type: 'plannerSettings', patch: { defaultReminder: nextReminder } });
+    },
+    [dispatch]
+  );
+
   const renderStandardWhenSection = () => {
     const scheduleCardSurfaceStyle = {
       backgroundColor: isDark ? theme.bgSurface : '#FFFFFF',
@@ -2441,6 +2705,10 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
           initialValues={scheduleInitialValues}
           availableContentWidth={Math.max(0, Math.min(width, 672) - (isSm ? 48 : 40))}
           syncKey={`${formCategory}:${editingPlanId ?? 'new'}:${formOpenSeq}`}
+          timeframes={plannerTimeframes}
+          onPressManageTimeframes={() =>
+            openPlannerSettings({ initialSubScreen: 'timeframes', fromPopup: true })
+          }
           onChange={(data: ScheduleData) => {
             const startTime = `${String(Math.floor(data.startMin / 60)).padStart(2, '0')}:${String(data.startMin % 60).padStart(2, '0')}`;
             const endTime = `${String(Math.floor(data.endMin / 60)).padStart(2, '0')}:${String(data.endMin % 60).padStart(2, '0')}`;
@@ -2500,6 +2768,53 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
           }}
         />
       </View>
+    );
+  };
+
+  const renderReminderSection = () => {
+    const popupReminder = formDraft.reminder || 'Not set';
+    const isActive = popupReminder !== 'Not set';
+    return (
+      <TouchableOpacity
+        activeOpacity={0.75}
+        onPress={() => setReminderPopupVisible(true)}
+        accessibilityRole="button"
+        accessibilityLabel="Reminder"
+        style={[
+          styles.reminderCard,
+          {
+            backgroundColor: isDark ? theme.bgSurface : '#FFFFFF',
+            borderColor: isDark ? theme.borderDefault : '#E5E7EB',
+          },
+        ]}
+      >
+        <View style={styles.reminderLeft}>
+          <ReminderBellIcon
+            size={20}
+            color={isActive ? (isDark ? theme.textPrimary : '#1E293B') : '#94A3B8'}
+            strokeWidth={1.8}
+          />
+          <Text style={[styles.reminderTitle, { color: isDark ? theme.textPrimary : '#111827' }]}>
+            Reminder
+          </Text>
+        </View>
+        <View style={styles.reminderRight}>
+          <Text
+            numberOfLines={1}
+            style={[
+              styles.reminderValue,
+              { color: isDark ? theme.textMuted : '#64748B' },
+              isActive && {
+                fontWeight: '700',
+                color: isDark ? theme.textPrimary : '#111827',
+              },
+            ]}
+          >
+            {popupReminder}
+          </Text>
+          <ChevronsUpDownIcon size={16} color="#94A3B8" />
+        </View>
+      </TouchableOpacity>
     );
   };
 
@@ -2816,13 +3131,21 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
                 />
 
                 <View>
-                  <Text style={[styles.formLabel, { color: theme.textMuted }]}>SUBJECT</Text>
+                  <View style={styles.fieldLabelRow}>
+                    <Text style={[styles.formLabel, { color: theme.textMuted, marginBottom: 0 }]}>SUBJECT</Text>
+                    <TouchableOpacity
+                      activeOpacity={0.75}
+                      onPress={() => openPlannerSettings({ initialSubScreen: 'subjects', fromPopup: true })}
+                    >
+                      <Text style={[styles.customizeLink, { color: isDark ? theme.textMuted : '#64748B' }]}>Customize</Text>
+                    </TouchableOpacity>
+                  </View>
                   <TouchableOpacity
                     activeOpacity={0.75}
                     onPress={() =>
                       setSelectPicker({
                         title: 'Subject',
-                        options: [{ value: '', label: 'Select subject' }, ...subjectOptions.map((s) => ({ value: s, label: s }))],
+                        options: subjectPickerOptions,
                         field: 'subject',
                       })
                     }
@@ -2857,6 +3180,8 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
 
                 {renderStandardWhenSection()}
 
+                {renderReminderSection()}
+
                 <View>
                   <Text style={[styles.formLabel, { color: theme.textMuted }]}>DETAILS</Text>
                   <TextInput
@@ -2889,13 +3214,21 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
 
                 <View style={{ flexDirection: isSm ? 'row' : 'column', gap: 12 }}>
                   <View style={{ flex: 1 }}>
-                    <Text style={[styles.formLabel, { color: theme.textMuted }]}>SUBJECT</Text>
+                    <View style={styles.fieldLabelRow}>
+                      <Text style={[styles.formLabel, { color: theme.textMuted, marginBottom: 0 }]}>SUBJECT</Text>
+                      <TouchableOpacity
+                        activeOpacity={0.75}
+                        onPress={() => openPlannerSettings({ initialSubScreen: 'subjects', fromPopup: true })}
+                      >
+                        <Text style={[styles.customizeLink, { color: isDark ? theme.textMuted : '#64748B' }]}>Customize</Text>
+                      </TouchableOpacity>
+                    </View>
                     <TouchableOpacity
                       activeOpacity={0.75}
                       onPress={() =>
                         setSelectPicker({
                           title: 'Subject',
-                          options: [{ value: '', label: 'Select subject' }, ...subjectOptions.map((s) => ({ value: s, label: s }))],
+                          options: subjectPickerOptions,
                           field: 'subject',
                         })
                       }
@@ -2920,6 +3253,8 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
                 </View>
 
                 {renderStandardWhenSection()}
+
+                {renderReminderSection()}
 
                 {renderWhereSection('class')}
 
@@ -2955,13 +3290,21 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
 
                 <View style={{ flexDirection: isSm ? 'row' : 'column', gap: 12 }}>
                   <View style={{ flex: 1 }}>
-                    <Text style={[styles.formLabel, { color: theme.textMuted }]}>SUBJECT</Text>
+                    <View style={styles.fieldLabelRow}>
+                      <Text style={[styles.formLabel, { color: theme.textMuted, marginBottom: 0 }]}>SUBJECT</Text>
+                      <TouchableOpacity
+                        activeOpacity={0.75}
+                        onPress={() => openPlannerSettings({ initialSubScreen: 'subjects', fromPopup: true })}
+                      >
+                        <Text style={[styles.customizeLink, { color: isDark ? theme.textMuted : '#64748B' }]}>Customize</Text>
+                      </TouchableOpacity>
+                    </View>
                     <TouchableOpacity
                       activeOpacity={0.75}
                       onPress={() =>
                         setSelectPicker({
                           title: 'Subject',
-                          options: [{ value: '', label: 'Select subject' }, ...subjectOptions.map((s) => ({ value: s, label: s }))],
+                          options: subjectPickerOptions,
                           field: 'subject',
                         })
                       }
@@ -2996,6 +3339,8 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
 
                 {renderStandardWhenSection()}
 
+                {renderReminderSection()}
+
                 {renderWhereSection('exam')}
 
                 <View>
@@ -3029,6 +3374,8 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
                 </View>
 
                 {renderStandardWhenSection()}
+
+                {renderReminderSection()}
 
                 <View>
                   <Text style={[styles.formLabel, { color: theme.textMuted }]}>NOTES</Text>
@@ -3123,6 +3470,8 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
                 </View>
 
                 {renderStandardWhenSection()}
+
+                {renderReminderSection()}
 
                 <View>
                   <Text style={[styles.formLabel, { color: theme.textMuted }]}>NOTES</Text>
@@ -3237,6 +3586,7 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
     if (plan.location) rows.push({ label: 'Location', value: plan.location });
     if (plan.seatNumber) rows.push({ label: 'Seat #', value: plan.seatNumber });
     if (plan.coverPhotoName) rows.push({ label: 'Cover Photo', value: plan.coverPhotoName });
+    if (plan.reminder && plan.reminder !== 'Not set') rows.push({ label: 'Reminder', value: plan.reminder });
 
     return (
       <>
@@ -4267,8 +4617,66 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
 
             {renderBottomSheetContent()}
           </Animated.View>
+
+          {plannerSettingsOpen && plannerSettingsFromPopup && (
+            <View style={[StyleSheet.absoluteFill, { zIndex: 40 }]}>
+              <PlannerSettingsView
+                activeSubScreen={plannerSettingsSubScreen}
+                onChangeSubScreen={setPlannerSettingsSubScreen}
+                openedFromPopup
+                onClose={closePlannerSettings}
+                subjects={plannerSubjects}
+                onAddSubject={handleAddSubject}
+                onDeleteSubject={handleDeleteSubject}
+                timeframes={plannerTimeframes}
+                onCreateTimeframe={handleCreateTimeframe}
+                onUpdateTimeframe={handleUpdateTimeframe}
+                onDeleteTimeframe={handleDeleteTimeframe}
+                defaultReminder={defaultReminder}
+                onChangeDefaultReminder={handleChangeDefaultReminder}
+                isDark={isDark}
+              />
+            </View>
+          )}
         </KeyboardAvoidingView>
       </Modal>
+
+      <Modal
+        visible={plannerSettingsOpen && !plannerSettingsFromPopup}
+        animationType="slide"
+        onRequestClose={() => {
+          if (plannerSettingsSubScreen !== 'menu') {
+            setPlannerSettingsSubScreen('menu');
+          } else {
+            closePlannerSettings();
+          }
+        }}
+      >
+        <PlannerSettingsView
+          activeSubScreen={plannerSettingsSubScreen}
+          onChangeSubScreen={setPlannerSettingsSubScreen}
+          openedFromPopup={false}
+          onClose={closePlannerSettings}
+          subjects={plannerSubjects}
+          onAddSubject={handleAddSubject}
+          onDeleteSubject={handleDeleteSubject}
+          timeframes={plannerTimeframes}
+          onCreateTimeframe={handleCreateTimeframe}
+          onUpdateTimeframe={handleUpdateTimeframe}
+          onDeleteTimeframe={handleDeleteTimeframe}
+          defaultReminder={defaultReminder}
+          onChangeDefaultReminder={handleChangeDefaultReminder}
+          isDark={isDark}
+        />
+      </Modal>
+
+      <ReminderVerticalPopup
+        visible={reminderPopupVisible}
+        selectedOption={formDraft.reminder || 'Not set'}
+        onSelect={(option) => setFormDraft((p) => ({ ...p, reminder: option }))}
+        onClose={() => setReminderPopupVisible(false)}
+        isDark={isDark}
+      />
 
       {/* =================================================================== */}
       {/* CUSTOM DELETE CONFIRMATION MODAL                                    */}
@@ -5122,6 +5530,50 @@ const styles = StyleSheet.create({
     letterSpacing: 0.7,
     textTransform: 'uppercase',
     marginBottom: 6,
+  },
+  fieldLabelRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 6,
+  },
+  customizeLink: {
+    fontSize: 11.5,
+    fontWeight: '600',
+    color: '#64748B',
+  },
+  reminderCard: {
+    borderRadius: 22,
+    borderWidth: 1,
+    borderColor: '#E5E7EB',
+    backgroundColor: '#FFFFFF',
+    paddingHorizontal: 16,
+    paddingVertical: 14,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+  },
+  reminderLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  reminderTitle: {
+    fontSize: 15,
+    fontWeight: '500',
+    color: '#111827',
+  },
+  reminderRight: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    flexShrink: 1,
+  },
+  reminderValue: {
+    fontSize: 14,
+    fontWeight: '500',
+    color: '#64748B',
   },
   formCard: {
     borderRadius: 16,

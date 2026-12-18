@@ -23,6 +23,13 @@ import {
   type PlannerScheduleCategory,
   type PlannerScheduleItem,
 } from './plannerSchedule';
+import {
+  DEFAULT_TIMEFRAMES,
+  isReminderOption,
+  type PlannerSubject,
+  type PlannerTimeframe,
+  type ReminderOption,
+} from '../src/features/planner/plannerSettings.types';
 import { ThemeMode } from './theme';
 import { AppNotification, ChatMsg, ExamId, Learner, ManagedContent, ManagedContentType, PendingContent, TestQuestion, TestResult, UserNote } from './types';
 
@@ -98,6 +105,9 @@ export type PlannerSettings = {
   autoCarryForward: boolean;
   recurringTasksEnabled: boolean;
   breakIntervalMinutes: number;
+  subjects?: PlannerSubject[];
+  timeframes?: PlannerTimeframe[];
+  defaultReminder?: ReminderOption;
 };
 
 export type { PlannerRecoveryEntry, PlannerScheduleCategory, PlannerScheduleItem };
@@ -306,6 +316,52 @@ function normalizePlannerSettings(value: unknown, existingDailyGoal?: unknown): 
   const dailyTargetHours = Number(saved.dailyTargetHours);
   const weeklyTargetHours = Number(saved.weeklyTargetHours);
   const legacyDailyTarget = Number(existingDailyGoal) / 60;
+
+  let subjects: PlannerSubject[] | undefined;
+  if (Array.isArray(saved.subjects)) {
+    const seen = new Set<string>();
+    const normalizedSubjects: PlannerSubject[] = [];
+    for (const entry of saved.subjects) {
+      if (!entry || typeof entry !== 'object') continue;
+      const rec = entry as Partial<PlannerSubject>;
+      const name = typeof rec.name === 'string' ? rec.name.trim() : '';
+      if (!name) continue;
+      const key = name.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      normalizedSubjects.push({
+        id: typeof rec.id === 'string' && rec.id.trim() ? rec.id.trim() : `sub_${normalizedSubjects.length + 1}`,
+        name,
+        color: typeof rec.color === 'string' && /^#[0-9a-f]{6}$/i.test(rec.color) ? rec.color : '#3B82F6',
+      });
+    }
+    subjects = normalizedSubjects;
+  }
+
+  let timeframes: PlannerTimeframe[] | undefined;
+  if (Array.isArray(saved.timeframes)) {
+    const timeRe = /^([01]\d|2[0-3]):([0-5]\d)$/;
+    const seenTfIds = new Set<string>();
+    const normalizedTimeframes: PlannerTimeframe[] = [];
+    for (const entry of saved.timeframes) {
+      if (!entry || typeof entry !== 'object') continue;
+      const rec = entry as Partial<PlannerTimeframe>;
+      const name = typeof rec.name === 'string' ? rec.name.trim() : '';
+      const start = typeof rec.start === 'string' ? rec.start.trim() : '';
+      const end = typeof rec.end === 'string' ? rec.end.trim() : '';
+      if (!name || !timeRe.test(start) || !timeRe.test(end) || start === end) continue;
+      const id = typeof rec.id === 'string' && rec.id.trim() ? rec.id.trim() : `tf_${normalizedTimeframes.length + 1}`;
+      if (seenTfIds.has(id)) continue;
+      seenTfIds.add(id);
+      normalizedTimeframes.push({ id, name, start, end });
+    }
+    timeframes = normalizedTimeframes;
+  }
+
+  const defaultReminder: ReminderOption = isReminderOption(saved.defaultReminder)
+    ? saved.defaultReminder
+    : 'Not set';
+
   return {
     dailyTargetHours: Number.isFinite(dailyTargetHours)
       ? Math.min(12, Math.max(0.5, dailyTargetHours))
@@ -326,6 +382,9 @@ function normalizePlannerSettings(value: unknown, existingDailyGoal?: unknown): 
     breakIntervalMinutes: Number.isFinite(Number(saved.breakIntervalMinutes))
       ? Math.min(60, Math.max(0, Number(saved.breakIntervalMinutes)))
       : initialState.plannerSettings.breakIntervalMinutes,
+    ...(subjects !== undefined ? { subjects } : {}),
+    ...(timeframes !== undefined ? { timeframes } : {}),
+    defaultReminder,
   };
 }
 
@@ -481,6 +540,8 @@ const initialState: State = {
     autoCarryForward: false,
     recurringTasksEnabled: true,
     breakIntervalMinutes: 10,
+    timeframes: DEFAULT_TIMEFRAMES,
+    defaultReminder: 'Not set',
   },
   plannerScheduleItems: [],
   plannerScheduleCompletions: {},

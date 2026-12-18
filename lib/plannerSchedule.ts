@@ -71,6 +71,7 @@ export type PlannerScheduleItem = {
   recurrenceRule?: PlannerRecurrenceRule;
   repeatDays?: number[];
   repeatUntil?: string;
+  reminder?: string;
 };
 
 export type PlannerRecoveryFieldHint =
@@ -131,6 +132,7 @@ const OPTIONAL_TEXT_FIELDS = [
   'coverPhotoName',
   'termName',
   'activityType',
+  'reminder',
 ] as const;
 
 const CATEGORY_MAP: Record<string, PlannerScheduleCategory> = {

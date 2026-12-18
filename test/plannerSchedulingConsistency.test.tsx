@@ -200,7 +200,7 @@ describe('Planner UI consistency across all five categories', () => {
       expect(view.getByLabelText('End time')).toBeTruthy();
       expect(view.getAllByText(/^(DATE|TIME)$/)).toHaveLength(4);
       expect(view.getByText('Repeat')).toBeTruthy();
-      expect(view.getByText('Not set')).toBeTruthy();
+      expect(view.getAllByText('Not set').length).toBeGreaterThanOrEqual(2);
 
       // Should not render old category-specific extra scheduling headers/presets
       expect(view.queryByText('WHEN')).toBeNull();

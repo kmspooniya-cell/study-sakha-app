@@ -23,6 +23,13 @@ import { DateTimePickerAndroid } from '@react-native-community/datetimepicker';
 import { WebDatePicker } from './NativeSchedulePickers';
 import { MaterialDatePickerModal, MaterialTimePickerModal, type SchedulePickerTarget } from './MaterialSchedulePickers';
 import { useTheme } from '../lib/theme';
+import { TimeframeSection } from '../src/features/planner/components/TimeframeSection';
+import {
+  calculateTimeDuration,
+  minutesToTime24,
+  time24ToMinutes,
+  type PlannerTimeframe,
+} from '../src/features/planner/plannerSettings.types';
 
 // ============================================================================
 // 1. TYPES & PUBLIC INTERFACES
@@ -87,6 +94,10 @@ export interface StudySakhaScheduleProps {
   onChange?: (data: ScheduleData) => void;
   /** Keep the shared start/end controls without Planner-only schedule options. */
   pickerOnly?: boolean;
+  /** Optional readymade timeframes for quick auto-fill inside Study Planner. */
+  timeframes?: PlannerTimeframe[];
+  /** Callback invoked when tapping "+ Manage" or the empty-state CTA in TimeframeSection. */
+  onPressManageTimeframes?: () => void;
 }
 
 export interface StudySakhaScheduleRef {
@@ -300,7 +311,7 @@ const ScheduleCheckIcon: React.FC<{ size?: number; color?: string }> = ({ size =
 // ============================================================================
 
 const StudySakhaScheduleSection = forwardRef<StudySakhaScheduleRef, StudySakhaScheduleProps>(
-  ({ initialDate, initialValues, syncKey, availableContentWidth, onChange, pickerOnly = false }, ref) => {
+  ({ initialDate, initialValues, syncKey, availableContentWidth, onChange, pickerOnly = false, timeframes, onPressManageTimeframes }, ref) => {
     const themeContext = useTheme() as Partial<ReturnType<typeof useTheme>> | undefined;
     const isDark = themeContext?.scheme === 'dark';
     const colors = themeContext?.colors;
@@ -343,6 +354,36 @@ const StudySakhaScheduleSection = forwardRef<StudySakhaScheduleRef, StudySakhaSc
     const [repeatEndType, setRepeatEndType] = useState<'never' | 'date'>(initialValues?.repeatEndType ?? 'never');
     const [repeatEndDate, setRepeatEndDate] = useState<Date>(() => parseInitialDate(initialValues?.repeatEndDate, makeDate(2034, 0, 1)));
 
+    const findMatchingTimeframeId = useCallback(
+      (sMin: number, eMin: number, list?: PlannerTimeframe[]) => {
+        if (!list || list.length === 0) return null;
+        const start24 = minutesToTime24(sMin);
+        const end24 = minutesToTime24(eMin);
+        const match = list.find((tf) => tf.start === start24 && tf.end === end24);
+        return match ? match.id : null;
+      },
+      []
+    );
+
+    const [selectedTimeframeId, setSelectedTimeframeId] = useState<string | null>(() => {
+      if (initialValues?.allDay) return null;
+      const initStartMin = parseInitialTime(initialValues?.startTime, 9 * 60);
+      const initEndMin = parseInitialTime(initialValues?.endTime, 10 * 60);
+      if (!timeframes || timeframes.length === 0) return null;
+      const s24 = minutesToTime24(initStartMin);
+      const e24 = minutesToTime24(initEndMin);
+      return timeframes.find((tf) => tf.start === s24 && tf.end === e24)?.id ?? null;
+    });
+
+    const [timeFillAnim] = useState(() => new Animated.Value(0));
+    const triggerTimeFillPulse = useCallback(() => {
+      timeFillAnim.setValue(0);
+      Animated.sequence([
+        Animated.timing(timeFillAnim, { toValue: 1, duration: 180, useNativeDriver: true }),
+        Animated.timing(timeFillAnim, { toValue: 0, duration: 420, useNativeDriver: true }),
+      ]).start();
+    }, [timeFillAnim]);
+
     // ------------------------------------------------------------------------
     // SUB-POPUP VISIBILITY STATES
     // ------------------------------------------------------------------------
@@ -375,8 +416,10 @@ const StudySakhaScheduleSection = forwardRef<StudySakhaScheduleRef, StudySakhaSc
         const diff = (nextEndDate.getTime() + nextEndMin * 60000)
           - (nextStartDate.getTime() + nextStartMin * 60000);
         setDurationMin(diff > 0 ? Math.round(diff / 60000) : 60);
+        setSelectedTimeframeId(findMatchingTimeframeId(nextStartMin, nextEndMin, timeframes));
       } else {
         setDurationMin(1440);
+        setSelectedTimeframeId(null);
       }
       setRepeat(nextRepeat);
       setRepeatEndType(values.repeatEndType ?? 'never');
@@ -392,7 +435,18 @@ const StudySakhaScheduleSection = forwardRef<StudySakhaScheduleRef, StudySakhaSc
         setCustomWeekdays([nextStartDate.getDay()]);
         setCustomSummary('Every 1 week');
       }
-    }, []);
+    }, [findMatchingTimeframeId, timeframes]);
+
+    /* Sync selectedTimeframeId if saved timeframes list changes (e.g., edited/deleted in Manage). */
+    /* eslint-disable react-hooks/set-state-in-effect */
+    useEffect(() => {
+      if (allDay) {
+        setSelectedTimeframeId(null);
+        return;
+      }
+      setSelectedTimeframeId(findMatchingTimeframeId(startMin, endMin, timeframes));
+    }, [allDay, endMin, findMatchingTimeframeId, startMin, timeframes]);
+    /* eslint-enable react-hooks/set-state-in-effect */
 
     const synchronizedIdentityRef = useRef(syncKey ?? 'initial');
     /* Sync externally controlled schedule identity into this stateful section. */
@@ -603,6 +657,7 @@ const StudySakhaScheduleSection = forwardRef<StudySakhaScheduleRef, StudySakhaSc
             )
           )
         );
+        setSelectedTimeframeId(findMatchingTimeframeId(minutes, nextEndMin, timeframes));
         return;
       }
 
@@ -615,7 +670,43 @@ const StudySakhaScheduleSection = forwardRef<StudySakhaScheduleRef, StudySakhaSc
           )
         )
       );
-    }, [endDate, endMin, startDate, startMin]);
+      setSelectedTimeframeId(findMatchingTimeframeId(startMin, minutes, timeframes));
+    }, [endDate, endMin, findMatchingTimeframeId, startDate, startMin, timeframes]);
+
+    const handleSelectTimeframe = useCallback(
+      (tf: PlannerTimeframe) => {
+        if (selectedTimeframeId === tf.id && !allDay) {
+          setSelectedTimeframeId(null);
+          return;
+        }
+        if (allDay) setAllDay(false);
+
+        const nextStartMin = time24ToMinutes(tf.start, startMin);
+        const nextEndMin = time24ToMinutes(tf.end, endMin);
+        const { isOvernight, diff } = calculateTimeDuration(tf.start, tf.end);
+        const nextEndDate = isOvernight
+          ? addDays(startDate, 1)
+          : makeDate(startDate.getFullYear(), startDate.getMonth(), startDate.getDate());
+
+        setSelectedTimeframeId(tf.id);
+        setStartMin(nextStartMin);
+        setEndMin(nextEndMin);
+        setEndDate(nextEndDate);
+        setDurationMin(diff);
+        triggerTimeFillPulse();
+      },
+      [allDay, endMin, selectedTimeframeId, startDate, startMin, triggerTimeFillPulse]
+    );
+
+    const handleToggleAllDay = useCallback(() => {
+      setAllDay((prev) => {
+        const next = !prev;
+        if (next) {
+          setSelectedTimeframeId(null);
+        }
+        return next;
+      });
+    }, []);
 
     const openScheduleDatePicker = (target: SchedulePickerTarget) => setDatePickerTarget(target);
     const openScheduleTimePicker = (target: SchedulePickerTarget) => setTimePickerTarget(target);
@@ -703,8 +794,18 @@ const StudySakhaScheduleSection = forwardRef<StudySakhaScheduleRef, StudySakhaSc
                   <ScheduleSunIcon size={18} color={iconColor} />
                   <Text style={[styles.rowLabel, { color: primaryTextColor }]}>All day</Text>
                 </View>
-                <AllDayToggle value={allDay} onToggle={() => setAllDay((prev) => !prev)} />
+                <AllDayToggle value={allDay} onToggle={handleToggleAllDay} />
               </View>
+              {timeframes !== undefined && (
+                <TimeframeSection
+                  visible={!allDay}
+                  timeframes={timeframes}
+                  selectedTimeframeId={selectedTimeframeId}
+                  onSelectTimeframe={handleSelectTimeframe}
+                  onPressManage={onPressManageTimeframes ?? (() => undefined)}
+                  isDark={isDark}
+                />
+              )}
               <View style={[styles.sectionDivider, { backgroundColor: dividerColor }]} />
             </>
           ) : null}
@@ -736,8 +837,18 @@ const StudySakhaScheduleSection = forwardRef<StudySakhaScheduleRef, StudySakhaSc
                   activeOpacity={0.75}
                   accessibilityLabel="Start time"
                   onPress={() => openScheduleTimePicker('start')}
-                  style={[styles.pickerBox, { backgroundColor: tileBgColor }]}
+                  style={[styles.pickerBox, { backgroundColor: tileBgColor, overflow: 'hidden' }]}
                 >
+                  <Animated.View
+                    pointerEvents="none"
+                    style={[
+                      StyleSheet.absoluteFill,
+                      {
+                        backgroundColor: isDark ? '#334155' : '#CBD5E1',
+                        opacity: timeFillAnim.interpolate({ inputRange: [0, 1], outputRange: [0, 0.55] }),
+                      },
+                    ]}
+                  />
                   <Text style={[styles.pickerMicroLabel, { color: microLabelColor }]}>TIME</Text>
                   <View style={styles.pickerValueLine}>
                     <ScheduleClockIcon size={15} color={iconColor} />
@@ -758,7 +869,14 @@ const StudySakhaScheduleSection = forwardRef<StudySakhaScheduleRef, StudySakhaSc
           <View style={[styles.sectionDivider, { backgroundColor: dividerColor }]} />
 
           <View style={[styles.scheduleSection, pickerOnly && styles.scheduleSectionLast]}>
-            <Text style={[styles.scheduleHeading, { color: sectionLabelColor }]}>End</Text>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+              <Text style={[styles.scheduleHeading, { color: sectionLabelColor }]}>End</Text>
+              {!allDay && toKey(endDate) > toKey(startDate) && (
+                <View style={styles.nextDayBadge}>
+                  <Text style={styles.nextDayBadgeText}>Next day</Text>
+                </View>
+              )}
+            </View>
             <View style={[styles.pickerBoxesRow, compactTiles && styles.pickerBoxesRowCompact]}>
               <TouchableOpacity
                 activeOpacity={0.75}
@@ -784,8 +902,18 @@ const StudySakhaScheduleSection = forwardRef<StudySakhaScheduleRef, StudySakhaSc
                   activeOpacity={0.75}
                   accessibilityLabel="End time"
                   onPress={() => openScheduleTimePicker('end')}
-                  style={[styles.pickerBox, { backgroundColor: tileBgColor }]}
+                  style={[styles.pickerBox, { backgroundColor: tileBgColor, overflow: 'hidden' }]}
                 >
+                  <Animated.View
+                    pointerEvents="none"
+                    style={[
+                      StyleSheet.absoluteFill,
+                      {
+                        backgroundColor: isDark ? '#334155' : '#CBD5E1',
+                        opacity: timeFillAnim.interpolate({ inputRange: [0, 1], outputRange: [0, 0.55] }),
+                      },
+                    ]}
+                  />
                   <Text style={[styles.pickerMicroLabel, { color: microLabelColor }]}>TIME</Text>
                   <View style={styles.pickerValueLine}>
                     <ScheduleClockIcon size={15} color={iconColor} />
@@ -1104,6 +1232,17 @@ const styles = StyleSheet.create({
   scheduleSectionFirst: { paddingTop: 0 },
   scheduleSectionLast: { paddingBottom: 0 },
   scheduleHeading: { fontSize: 13, fontWeight: '500', color: '#64748B' },
+  nextDayBadge: {
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: 999,
+    backgroundColor: '#ECFDF5',
+  },
+  nextDayBadgeText: {
+    fontSize: 10,
+    fontWeight: '600',
+    color: '#047857',
+  },
   pickerBoxesRow: { flexDirection: 'row', gap: 10 },
   pickerBoxesRowCompact: { gap: 8 },
   pickerBox: { flex: 1, minWidth: 0, backgroundColor: '#F1F4F8', borderRadius: 12, paddingHorizontal: 11, paddingVertical: 11, gap: 6 },
