@@ -168,7 +168,8 @@ interface ProgressRingSvgProps {
 const ProgressRingSvg: React.FC<ProgressRingSvgProps> = memo(({ progressSV, tier, isDark, size }) => {
   const dashOffsetSV = useDerivedValue(() => {
     'worklet';
-    const clamped = Math.max(1, Math.min(100, progressSV.value));
+    const raw = Number.isFinite(progressSV.value) ? progressSV.value : 1;
+    const clamped = Math.max(1, Math.min(100, raw));
     return RING_CIRCUMFERENCE * (1 - clamped / 100);
   });
 
@@ -368,6 +369,7 @@ const MedallionOrbitalBody: React.FC<MedallionOrbitalBodyProps> = memo(
       return () => {
         cancelAnimation(outerOrbitDeg);
         cancelAnimation(innerOrbitDeg);
+        tapBounce.stopAnimation();
       };
       // Mount-only by design: shared values are stable across tier, replay, and ring progress updates.
       // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -616,7 +618,11 @@ export const FocusMedallion: React.FC<FocusMedallionProps> = memo(
     onCircleTap,
     size = BASE_MEDALLION_SIZE,
   }) => {
-    const medallionScale = size / BASE_MEDALLION_SIZE;
+    const safeSize = Number.isFinite(size) && size > 0 ? size : BASE_MEDALLION_SIZE;
+    const safeRoundedCompletion = Number.isFinite(roundedCompletion)
+      ? Math.max(1, Math.min(100, Math.round(roundedCompletion)))
+      : 1;
+    const medallionScale = safeSize / BASE_MEDALLION_SIZE;
     const [entranceScale] = useState(() => new Animated.Value(0.86));
     const [entranceOpacity] = useState(() => new Animated.Value(0));
     const [badgeScale] = useState(() => new Animated.Value(0.6));
@@ -627,7 +633,7 @@ export const FocusMedallion: React.FC<FocusMedallionProps> = memo(
       entranceOpacity.setValue(0);
       badgeScale.setValue(0.6);
 
-      Animated.parallel([
+      const entranceAnim = Animated.parallel([
         Animated.spring(entranceScale, {
           toValue: 1,
           friction: 6,
@@ -649,7 +655,11 @@ export const FocusMedallion: React.FC<FocusMedallionProps> = memo(
             useNativeDriver: true,
           }),
         ]),
-      ]).start();
+      ]);
+      entranceAnim.start();
+      return () => {
+        entranceAnim.stop();
+      };
     }, [replayTrigger, entranceScale, entranceOpacity, badgeScale]);
 
     return (
@@ -657,8 +667,8 @@ export const FocusMedallion: React.FC<FocusMedallionProps> = memo(
         style={[
           styles.rootContainer,
           {
-            width: size,
-            height: size,
+            width: safeSize,
+            height: safeSize,
             opacity: entranceOpacity,
             transform: [{ scale: entranceScale }],
           },
@@ -670,12 +680,12 @@ export const FocusMedallion: React.FC<FocusMedallionProps> = memo(
           isDark={isDark}
           replayTrigger={replayTrigger}
           onCircleTap={onCircleTap}
-          size={size}
+          size={safeSize}
         />
 
         <MedallionBadge
           tier={tier}
-          roundedCompletion={roundedCompletion}
+          roundedCompletion={safeRoundedCompletion}
           badgeScale={badgeScale}
           medallionScale={medallionScale}
         />

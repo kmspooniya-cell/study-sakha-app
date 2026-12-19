@@ -18,6 +18,7 @@ interface RealisticLotusProps {
 
 export const RealisticLotus: React.FC<RealisticLotusProps> = memo(
   ({ size = 104, replayTrigger }) => {
+    const safeSize = Number.isFinite(size) && size > 0 ? size : 104;
     const [bloomScale] = useState(() => new Animated.Value(0.84));
     const [bloomOpacity] = useState(() => new Animated.Value(0));
     const [breatheAnim] = useState(() => new Animated.Value(0));
@@ -46,7 +47,7 @@ export const RealisticLotus: React.FC<RealisticLotusProps> = memo(
     useEffect(() => {
       bloomScale.setValue(0.76);
       bloomOpacity.setValue(0);
-      Animated.parallel([
+      const bloomAnim = Animated.parallel([
         Animated.spring(bloomScale, {
           toValue: 1,
           friction: 6,
@@ -59,7 +60,11 @@ export const RealisticLotus: React.FC<RealisticLotusProps> = memo(
           easing: Easing.out(Easing.cubic),
           useNativeDriver: true,
         }),
-      ]).start();
+      ]);
+      bloomAnim.start();
+      return () => {
+        bloomAnim.stop();
+      };
     }, [replayTrigger, bloomScale, bloomOpacity]);
 
     const lotusScaleY = breatheAnim.interpolate({
@@ -84,8 +89,8 @@ export const RealisticLotus: React.FC<RealisticLotusProps> = memo(
         style={[
           styles.wrapper,
           {
-            width: size,
-            height: size,
+            width: safeSize,
+            height: safeSize,
             opacity: bloomOpacity,
             transform: [{ scale: bloomScale }],
           },
@@ -96,12 +101,12 @@ export const RealisticLotus: React.FC<RealisticLotusProps> = memo(
           style={[
             styles.shadowWrap,
             {
-              bottom: Math.round(size * 0.058),
+              bottom: Math.round(safeSize * 0.058),
               transform: [{ scaleX: shadowScale }],
             },
           ]}
         >
-          <Svg width={size} height={size * 0.25} viewBox="0 0 120 30">
+          <Svg width={safeSize} height={safeSize * 0.25} viewBox="0 0 120 30">
             <Defs>
               <RadialGradient id="lotusShadow" cx="50%" cy="50%" rx="50%" ry="50%">
                 <Stop offset="0%" stopColor="#312E81" stopOpacity="0.22" />
@@ -125,7 +130,7 @@ export const RealisticLotus: React.FC<RealisticLotusProps> = memo(
             ],
           }}
         >
-          <Svg width={size} height={size} viewBox="0 0 120 120">
+          <Svg width={safeSize} height={safeSize} viewBox="0 0 120 120">
             <Defs>
               {/* Padma-Patra Green Leaves */}
               <LinearGradient id="leafLeft" x1="0%" y1="40%" x2="100%" y2="70%">

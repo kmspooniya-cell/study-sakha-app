@@ -3,6 +3,7 @@ import { act, fireEvent, render } from '@testing-library/react-native';
 import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
 import FocusCompletionScreen from '../screens/FocusCompletionScreen';
 import { computeCompletionLayoutMetrics } from '../src/features/focus/completion/FocusCompletionScreen';
+import { clampPercentage } from '../src/features/focus/completion/constants';
 import type { AppStackParamList } from '../lib/navigation';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
@@ -62,6 +63,9 @@ jest.mock('expo-linear-gradient', () => {
 const mockWithTimingCalls: { toValue: unknown; config?: unknown }[] = [];
 const mockWithRepeatCalls: { animation: unknown; numberOfReps?: number; reverse?: boolean }[] = [];
 const mockCancelAnimation = jest.fn();
+const mockUseFrameCallback = jest.fn();
+const mockRunOnUI = jest.fn();
+const mockSharedValuesInit: unknown[] = [];
 
 jest.mock('react-native-reanimated', () => {
   const ReactActual = require('react');
@@ -74,12 +78,17 @@ jest.mock('react-native-reanimated', () => {
       createAnimatedComponent: (Comp: React.ComponentType<unknown>) => Comp,
     },
     createAnimatedComponent: (Comp: React.ComponentType<unknown>) => Comp,
-    useSharedValue: <T,>(init: T) => ReactActual.useRef({ value: init }).current,
+    useSharedValue: <T,>(init: T) => {
+      mockSharedValuesInit.push(init);
+      return ReactActual.useRef({ value: init }).current;
+    },
     useDerivedValue: <T,>(fn: () => T) => ReactActual.useRef({ value: fn() }).current,
     useAnimatedStyle: (fn: () => Record<string, unknown>) => fn(),
     useAnimatedProps: (fn: () => Record<string, unknown>) => fn(),
-    useFrameCallback: () =>
-      ReactActual.useRef({ setActive: jest.fn(), isActive: false, callbackId: 1 }).current,
+    useFrameCallback: () => {
+      mockUseFrameCallback();
+      return ReactActual.useRef({ setActive: jest.fn(), isActive: false, callbackId: 1 }).current;
+    },
     withTiming: <T,>(toValue: T, config?: unknown, cb?: (finished?: boolean) => void) => {
       mockWithTimingCalls.push({ toValue, config });
       if (cb) cb(true);
@@ -94,8 +103,10 @@ jest.mock('react-native-reanimated', () => {
     },
     runOnUI:
       <T extends (...args: never[]) => unknown>(fn: T) =>
-      (...args: Parameters<T>) =>
-        fn(...args),
+      (...args: Parameters<T>) => {
+        mockRunOnUI();
+        return fn(...args);
+      },
     runOnJS:
       <T extends (...args: never[]) => unknown>(fn: T) =>
       (...args: Parameters<T>) =>
@@ -237,6 +248,9 @@ describe('focus completion screen', () => {
     mockWithTimingCalls.length = 0;
     mockWithRepeatCalls.length = 0;
     mockCancelAnimation.mockClear();
+    mockUseFrameCallback.mockClear();
+    mockRunOnUI.mockClear();
+    mockSharedValuesInit.length = 0;
     mockRoute.params = {
       session: { ...initialSession },
       message: 'Good Effort! Your Focus Session Has Been Saved.',
@@ -549,5 +563,75 @@ describe('focus completion screen', () => {
     expect(flatStyle.width).toBeGreaterThan(208);
     expect(flatStyle.width).toBe(flatStyle.height);
     view.unmount();
+  });
+
+  it('never crosses Skia JSI objects into Reanimated worklets or SharedValues and survives consecutive sessions', () => {
+    const { Skia } = jest.requireMock<{
+      Skia: { PictureRecorder: jest.Mock };
+    }>('@shopify/react-native-skia');
+    Skia.PictureRecorder.mockClear();
+
+    for (let sessionIdx = 0; sessionIdx < 3; sessionIdx++) {
+      mockRoute.params = {
+        session: {
+          ...initialSession,
+          id: `session-${sessionIdx + 1}`,
+          sessionId: `session-${sessionIdx + 1}`,
+          focusedSeconds: 1500,
+          actualSeconds: 1500,
+          plannedSeconds: 1500,
+          status: 'completed',
+        },
+        message: 'Great work!',
+      };
+      const view = render(<FocusCompletionScreen />);
+
+      // Advance through entrance delay (260ms), side cannons (170ms), canopy showers (420ms, 860ms), and full fade-out
+      act(() => {
+        jest.advanceTimersByTime(6000);
+      });
+
+      expect(view.getByText('Start Another Session')).toBeTruthy();
+      expect(mockUseFrameCallback).not.toHaveBeenCalled();
+      expect(mockRunOnUI).not.toHaveBeenCalled();
+      // Only numeric values are ever initialized into Reanimated SharedValues (never SkPicture HostObjects)
+      expect(mockSharedValuesInit.every((val) => typeof val === 'number')).toBe(true);
+      expect(Skia.PictureRecorder).toHaveBeenCalled();
+
+      view.unmount();
+      act(() => {
+        jest.advanceTimersByTime(300);
+      });
+    }
+  });
+
+  it('guards non-finite dimensions, landscape layouts, and invalid percentages against NaN', () => {
+    expect(clampPercentage(Number.NaN)).toBe(1);
+    expect(clampPercentage(Number.POSITIVE_INFINITY)).toBe(1);
+    expect(clampPercentage(120)).toBe(100);
+    expect(clampPercentage(-5)).toBe(1);
+
+    const malformedMetrics = computeCompletionLayoutMetrics({
+      screenWidth: Number.NaN,
+      screenHeight: -100,
+      insetTop: Number.NaN,
+      insetBottom: -10,
+      showTestControls: false,
+    });
+    expect(Number.isFinite(malformedMetrics.medallionSize)).toBe(true);
+    expect(malformedMetrics.medallionSize).toBeGreaterThanOrEqual(196);
+    expect(Number.isFinite(malformedMetrics.contentMaxWidth)).toBe(true);
+    expect(malformedMetrics.contentMaxWidth).toBeGreaterThan(0);
+
+    const landscapeMetrics = computeCompletionLayoutMetrics({
+      screenWidth: 780,
+      screenHeight: 360,
+      insetTop: 0,
+      insetBottom: 0,
+      showTestControls: false,
+    });
+    expect(Number.isFinite(landscapeMetrics.medallionSize)).toBe(true);
+    expect(landscapeMetrics.medallionSize).toBeGreaterThanOrEqual(196);
+    expect(landscapeMetrics.contentMaxWidth).toBeGreaterThan(0);
   });
 });

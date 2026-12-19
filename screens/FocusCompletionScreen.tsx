@@ -234,8 +234,10 @@ function FocusCompletionContent() {
   useEffect(() => {
     return () => {
       if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+      toastOpacityAnim.stopAnimation();
+      toastTranslateYAnim.stopAnimation();
     };
-  }, []);
+  }, [toastOpacityAnim, toastTranslateYAnim]);
 
   useEffect(() => {
     if (params.groupSyncWarning) {

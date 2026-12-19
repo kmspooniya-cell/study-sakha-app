@@ -62,19 +62,27 @@ export function computeCompletionLayoutMetrics({
   insetBottom: number;
   showTestControls: boolean;
 }): CompletionLayoutMetrics {
+  const safeScreenWidth = Number.isFinite(screenWidth) && screenWidth > 0 ? screenWidth : 360;
+  const safeScreenHeight = Number.isFinite(screenHeight) && screenHeight > 0 ? screenHeight : 780;
+  const safeInsetTop = Number.isFinite(insetTop) && insetTop >= 0 ? insetTop : 0;
+  const safeInsetBottom = Number.isFinite(insetBottom) && insetBottom >= 0 ? insetBottom : 0;
+
   const testBarReserve = showTestControls ? 82 : 0;
-  const usableHeight = Math.max(480, screenHeight - insetTop - insetBottom - testBarReserve);
-  const isTablet = screenWidth >= 600;
+  const usableHeight = Math.max(480, safeScreenHeight - safeInsetTop - safeInsetBottom - testBarReserve);
+  const isTablet = safeScreenWidth >= 600;
   const isCompactHeight = usableHeight < 640;
 
   const horizontalPadding = isTablet
-    ? Math.min(48, Math.round(screenWidth * 0.06))
-    : screenWidth < 360
+    ? Math.min(48, Math.round(safeScreenWidth * 0.06))
+    : safeScreenWidth < 360
       ? 14
       : 18;
-  const contentMaxWidth = isTablet
-    ? Math.min(540, screenWidth - horizontalPadding * 2)
-    : screenWidth - horizontalPadding * 2;
+  const contentMaxWidth = Math.max(
+    240,
+    isTablet
+      ? Math.min(540, safeScreenWidth - horizontalPadding * 2)
+      : safeScreenWidth - horizontalPadding * 2,
+  );
 
   const scrollPaddingTop = isCompactHeight ? 8 : isTablet ? 22 : 12;
   const scrollPaddingBottom = isCompactHeight ? 10 : isTablet ? 22 : 14;
@@ -87,7 +95,7 @@ export function computeCompletionLayoutMetrics({
 
   // Outer orbital ring & percentage badge extend ~14/208 beyond medallionSize on top & bottom
   const maxByHeight = Math.floor(availableHeroFootprint / 1.135);
-  const maxOuterWidth = Math.min(screenWidth - 24, isTablet ? 520 : screenWidth - 24);
+  const maxOuterWidth = Math.min(safeScreenWidth - 24, isTablet ? 520 : safeScreenWidth - 24);
   const maxByWidth = Math.floor(maxOuterWidth * (208 / 236));
   const maxCap = isTablet ? 400 : 340;
   const medallionSize = Math.max(196, Math.min(maxCap, maxByHeight, maxByWidth));
@@ -218,7 +226,7 @@ const FocusedTimeCard: React.FC<FocusedTimeCardProps> = memo(
     const handleBarTrackLayout = useCallback(
       (event: LayoutChangeEvent) => {
         const w = event.nativeEvent.layout.width;
-        if (w > 0) {
+        if (Number.isFinite(w) && w > 0) {
           barWidthSV.value = w;
         }
       },
@@ -227,8 +235,9 @@ const FocusedTimeCard: React.FC<FocusedTimeCardProps> = memo(
 
     const microBarAnimatedStyle = useAnimatedStyle(() => {
       'worklet';
-      const scale = Math.max(0.01, Math.min(1, progressSV.value / 100));
-      const trackW = barWidthSV.value;
+      const rawPct = Number.isFinite(progressSV.value) ? progressSV.value : 1;
+      const scale = Math.max(0.01, Math.min(1, rawPct / 100));
+      const trackW = Number.isFinite(barWidthSV.value) && barWidthSV.value > 0 ? barWidthSV.value : 120;
       return {
         transform: [{ translateX: -trackW * (1 - scale) * 0.5 }, { scaleX: scale }],
       };
@@ -666,7 +675,9 @@ export const FocusCompletionScreen: React.FC<FocusCompletionScreenProps> = (prop
   const propIsDark = props.isDark ?? routeParams?.isDark;
   const showTestControls = props.showTestControls ?? routeParams?.showTestControls ?? false;
 
-  const { width: screenWidth, height: screenHeight } = useWindowDimensions();
+  const { width: rawScreenWidth, height: rawScreenHeight } = useWindowDimensions();
+  const screenWidth = Number.isFinite(rawScreenWidth) && rawScreenWidth > 0 ? rawScreenWidth : 360;
+  const screenHeight = Number.isFinite(rawScreenHeight) && rawScreenHeight > 0 ? rawScreenHeight : 780;
   const insets = useSafeAreaInsets();
   const layoutMetrics = useMemo(
     () =>
@@ -698,6 +709,8 @@ export const FocusCompletionScreen: React.FC<FocusCompletionScreenProps> = (prop
   const growthRafRef = useRef<number | null>(null);
   const entranceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const entranceAnimRef = useRef<Animated.CompositeAnimation | null>(null);
+  const dotsAnimRef = useRef<Animated.CompositeAnimation | null>(null);
   const isMountedRef = useRef<boolean>(true);
   const roundedCompletionRef = useRef<number>(1);
   const soundEnabledRef = useRef<boolean>(soundEnabled);
@@ -833,10 +846,11 @@ export const FocusCompletionScreen: React.FC<FocusCompletionScreenProps> = (prop
 
       const startVal = clampPercentage(fromPct);
       const endVal = clampPercentage(toPct);
+      const safeDurationMs = Number.isFinite(durationMs) && durationMs > 0 ? durationMs : 1;
 
       progressSV.value = startVal;
       progressSV.value = withTiming(endVal, {
-        duration: durationMs,
+        duration: safeDurationMs,
         easing: ReanimatedEasing.out(ReanimatedEasing.cubic),
       });
 
@@ -849,7 +863,7 @@ export const FocusCompletionScreen: React.FC<FocusCompletionScreenProps> = (prop
       const step = () => {
         if (!isMountedRef.current) return;
         const elapsed = Date.now() - startTime;
-        const t = Math.min(1, elapsed / durationMs);
+        const t = Math.min(1, Math.max(0, elapsed / safeDurationMs));
         const eased = 1 - Math.pow(1 - t, 3);
         const currentRounded = Math.round(startVal + (endVal - startVal) * eased);
 
@@ -881,13 +895,15 @@ export const FocusCompletionScreen: React.FC<FocusCompletionScreenProps> = (prop
         clearTimeout(entranceTimerRef.current);
         entranceTimerRef.current = null;
       }
+      entranceAnimRef.current?.stop();
+      dotsAnimRef.current?.stop();
 
       greetingAnim.setValue(0);
       cardsAnim.setValue(0);
       actionsAnim.setValue(0);
       streakDotAnims.forEach((a) => a.setValue(0));
 
-      Animated.stagger(95, [
+      const entranceAnim = Animated.stagger(95, [
         Animated.timing(greetingAnim, {
           toValue: 1,
           duration: 420,
@@ -906,9 +922,11 @@ export const FocusCompletionScreen: React.FC<FocusCompletionScreenProps> = (prop
           easing: Easing.out(Easing.cubic),
           useNativeDriver: true,
         }),
-      ]).start();
+      ]);
+      entranceAnimRef.current = entranceAnim;
+      entranceAnim.start();
 
-      Animated.stagger(
+      const dotsAnim = Animated.stagger(
         55,
         streakDotAnims.map((a) =>
           Animated.spring(a, {
@@ -918,7 +936,9 @@ export const FocusCompletionScreen: React.FC<FocusCompletionScreenProps> = (prop
             useNativeDriver: true,
           })
         )
-      ).start();
+      );
+      dotsAnimRef.current = dotsAnim;
+      dotsAnim.start();
 
       animateCompletionGrowth(1, targetPct, 950);
 
@@ -943,6 +963,9 @@ export const FocusCompletionScreen: React.FC<FocusCompletionScreenProps> = (prop
     runChoreographedEntrance(initialCompletion, true);
     return () => {
       isMountedRef.current = false;
+      entranceAnimRef.current?.stop();
+      dotsAnimRef.current?.stop();
+      toastAnim.stopAnimation();
       if (entranceTimerRef.current) {
         clearTimeout(entranceTimerRef.current);
         entranceTimerRef.current = null;
@@ -997,10 +1020,17 @@ export const FocusCompletionScreen: React.FC<FocusCompletionScreenProps> = (prop
 
   const handleMedallionContainerLayout = useCallback((event: LayoutChangeEvent) => {
     const { x, y, width, height } = event.nativeEvent.layout;
-    medallionCenterRef.current = {
-      x: x + width / 2,
-      y: y + height / 2,
-    };
+    if (
+      Number.isFinite(x) &&
+      Number.isFinite(y) &&
+      Number.isFinite(width) &&
+      Number.isFinite(height)
+    ) {
+      medallionCenterRef.current = {
+        x: x + width / 2,
+        y: y + height / 2,
+      };
+    }
   }, []);
 
   const handleCyclePlannedMinutes = useCallback(() => {

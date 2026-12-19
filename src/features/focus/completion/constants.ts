@@ -193,6 +193,7 @@ export const UI_LABELS: Record<
 };
 
 export function clampPercentage(value: number): number {
+  if (!Number.isFinite(value)) return 1;
   return Math.max(1, Math.min(100, Math.round(value)));
 }
 
