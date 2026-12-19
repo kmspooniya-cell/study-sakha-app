@@ -420,22 +420,30 @@ class FocusLockModule(private val reactContext: ReactApplicationContext) : React
   @ReactMethod
   fun stopBlockingSession(sessionId: String, emergencyExit: Boolean, promise: Promise) {
     try {
-      val session = synchronized(sessionLock) {
-        val current = readSession()
-        if (current == null || current.getString("id") != sessionId) null
-        else {
-          current.putString("status", "stopped")
-          current.putDouble("stoppedAt", System.currentTimeMillis().toDouble())
-          current.putBoolean("emergencyExit", emergencyExit)
-          saveSession(current)
-          FocusLockAlarm.cancel(reactContext)
-          runCatching { applyDndState(false) }
-          current
+      val result = synchronized(sessionLock) {
+        val current = readSessionJson() ?: return@synchronized null
+        if (current.optString("id") != sessionId) return@synchronized null
+        val newlyStopped = current.optString("status") == "active" || current.optString("status") == "paused"
+        if (newlyStopped) {
+          current.put("status", "stopped")
+          current.put("stoppedAt", System.currentTimeMillis())
+          current.put("emergencyExit", emergencyExit)
+          check(prefs.edit().putString(SESSION_KEY, current.toString()).commit()) {
+            "Blocking session stop could not be saved"
+          }
+        } else if (current.optString("status") != "stopped") {
+          return@synchronized null
         }
+        current to newlyStopped
       }
-      if (session == null) { promise.resolve(null); return }
+      if (result == null) { promise.resolve(null); return }
+      val (session, newlyStopped) = result
+      FocusLockAlarm.cancel(reactContext)
+      if (prefs.contains(PREV_DND_FILTER_KEY) && !applyDndState(false)) {
+        throw IllegalStateException("Android Do Not Disturb could not be restored.")
+      }
       FocusLockAccessibilityService.instance?.refreshLimitsAndRecheck()
-      emit("onBlockingStopped", copyMap(session))
+      if (newlyStopped) emit("onBlockingStopped", jsonToWritableMap(session))
       promise.resolve(session)
     } catch (error: Exception) { promise.reject("E_STOP_FAILED", "Blocking session could not stop.", error) }
   }

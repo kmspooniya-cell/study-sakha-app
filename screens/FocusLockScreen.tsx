@@ -562,38 +562,6 @@ export function BlockingModeCard({
 }
 
 /**
- * 7. AppCategoryChip
- */
-export function AppCategoryChip({
-  label,
-  active,
-  onPress,
-  theme,
-}: {
-  label: string;
-  active: boolean;
-  onPress: () => void;
-  theme: ThemePalette;
-}) {
-  return (
-    <SSDSButton
-      variant={active ? 'primary' : 'outline'}
-      size="small"
-      onPress={onPress}
-      style={[
-        styles.categoryChip,
-        active
-          ? { backgroundColor: '#4F46E5', borderColor: '#6366F1' }
-          : { backgroundColor: theme.cardBg, borderColor: theme.border },
-      ]}
-      textStyle={[styles.text11Bold, { color: active ? '#FFFFFF' : theme.textSecondary }]}
-    >
-      {label}
-    </SSDSButton>
-  );
-}
-
-/**
  * 8. AppSelectionList
  */
 export function AppSelectionList({
@@ -1409,7 +1377,6 @@ export default function FocusLockScreen() {
   const [nativeStatusVerifiedAt, setNativeStatusVerifiedAt] = useState<number | null>(null);
   const [refreshingNativeStatus, setRefreshingNativeStatus] = useState(false);
   const allApps = useMemo(() => Platform.OS === 'android' ? nativeApps : AppDiscoveryService.getInstalledApps(), [nativeApps]);
-  const categories = useMemo(() => AppDiscoveryService.getCategories(), []);
   const [customProfiles, setCustomProfiles] = useState<FocusLockProfile[]>([]);
   const presetLists = useMemo(
     () => [...buildPredefinedProfiles(allApps.map((a) => a.pkg)), ...customProfiles],
@@ -1429,7 +1396,6 @@ export default function FocusLockScreen() {
   );
   const [selectedAppIds, setSelectedAppIds] = useState<string[]>([]);
   const [appSearch, setAppSearch] = useState<string>('');
-  const [appCategoryFilter, setAppCategoryFilter] = useState<string>('All');
   const [appQuickFilter, setAppQuickFilter] = useState<'all' | 'blocked' | 'allowed'>('all');
 
   // Strict Mode State
@@ -1865,9 +1831,15 @@ export default function FocusLockScreen() {
       ? selectedAppIds
       : [];
   const allowedTimerApps = allApps.filter((app) => allowedPackageIds.includes(app.pkg));
-  const statusLabel = isFocusTimerRunning
-    ? `Studying · ${formatElapsedHms(focusTimerElapsedSeconds)}`
-    : nativeStatus?.manualBlockingActive || nativeStatus?.scheduledBlockingActive || hasActiveFocusSession
+  const activeNativeTimerProtection = Boolean(
+    nativeStatus?.activeSession?.status === 'active' &&
+    nativeStatus.activeSession.userId === (focusLockUserId ?? 'local-user') &&
+    nativeStatus.accessibilityEnabled &&
+    nativeStatus.serviceRunning,
+  );
+  const statusLabel = activeNativeTimerProtection ||
+    nativeStatus?.manualBlockingActive ||
+    nativeStatus?.scheduledBlockingActive
       ? 'Shield Active'
       : 'Idle';
 
@@ -1883,7 +1855,10 @@ export default function FocusLockScreen() {
       // keeps settings truthful without creating a second history/progress row.
       void refreshNativeState();
     });
-    return () => { removeBlocked(); removeExpired(); };
+    const removeStopped = subscribeFocusLockEvent('onBlockingStopped', () => {
+      void refreshNativeState();
+    });
+    return () => { removeBlocked(); removeExpired(); removeStopped(); };
   }, [refreshNativeState]);
 
   const handleToggleManualProtection = async () => {
@@ -2297,7 +2272,6 @@ export default function FocusLockScreen() {
 
   const filteredApps = useMemo(() => {
     return allApps.filter((a) => {
-      if (appCategoryFilter !== 'All' && a.category !== appCategoryFilter) return false;
       const isSelected = selectedAppIds.includes(a.id);
       const isBlocked = appStrategy === 'block' ? isSelected : !isSelected;
       if (appQuickFilter === 'blocked' && !isBlocked) return false;
@@ -2306,7 +2280,7 @@ export default function FocusLockScreen() {
       if (query && !`${a.name} ${a.pkg}`.toLowerCase().includes(query)) return false;
       return true;
     });
-  }, [allApps, appCategoryFilter, appQuickFilter, appSearch, appStrategy, selectedAppIds]);
+  }, [allApps, appQuickFilter, appSearch, appStrategy, selectedAppIds]);
 
   const renderSubHeader = (title: string, subtitle?: string) => (
     <SSDSScreenHeader
@@ -2398,36 +2372,15 @@ export default function FocusLockScreen() {
                     </Text>
                   </View>
                   <View style={[styles.statusPill, {
-                    backgroundColor: isFocusTimerRunning ? theme.tealSoft : statusLabel === 'Idle' ? theme.surfaceBg : theme.emeraldSoft,
-                    borderColor: isFocusTimerRunning ? theme.teal : statusLabel === 'Idle' ? theme.border : theme.emerald,
+                    backgroundColor: statusLabel === 'Idle' ? theme.surfaceBg : theme.emeraldSoft,
+                    borderColor: statusLabel === 'Idle' ? theme.border : theme.emerald,
                   }]}>
-                    {statusLabel === 'Idle' ? <ShieldAlert size={14} color={theme.textMuted} /> : <ShieldCheck size={14} color={isFocusTimerRunning ? theme.teal : theme.emerald} />}
-                    <Text style={[styles.text10Bold, { color: isFocusTimerRunning ? theme.teal : statusLabel === 'Idle' ? theme.textMuted : theme.emerald }]}>
+                    {statusLabel === 'Idle' ? <ShieldAlert size={14} color={theme.textMuted} /> : <ShieldCheck size={14} color={theme.emerald} />}
+                    <Text style={[styles.text10Bold, { color: statusLabel === 'Idle' ? theme.textMuted : theme.emerald }]}>
                       {statusLabel}
                     </Text>
                   </View>
                 </View>
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel="Open Focus Centre timer"
-                  onPress={() => navigation.navigate('FocusCenter')}
-                  style={[styles.inlinePanel, { backgroundColor: theme.surfaceBg, borderColor: theme.border }]}
-                >
-                  <View style={styles.rowGap10}>
-                    <Timer size={17} color={theme.teal} />
-                    <View>
-                      <Text style={[styles.text11Bold, { color: theme.textPrimary }]}>Focus Timer Lock</Text>
-                      <Text style={[styles.text10Muted, { color: theme.textMuted, marginTop: 2 }]}>
-                        {focusSession?.session
-                          ? `${focusSession.session.focusLock?.enabled ? 'Protection on' : 'Timer only'} · ${formatElapsedHms(focusSession.actualFocusedSeconds)}`
-                          : 'Synced with your active Focus Centre timer'}
-                      </Text>
-                    </View>
-                  </View>
-                  <Text style={[styles.text10Bold, { color: focusSession?.session?.focusLock?.enabled ? theme.emerald : theme.textMuted }]}>
-                    {focusSession?.session?.focusLock?.enabled ? 'ON' : focusSession?.session ? 'OFF' : 'OPEN'}
-                  </Text>
-                </Pressable>
                 <View style={{ gap: 12, padding: 12, borderRadius: 16, backgroundColor: theme.surfaceBg, borderWidth: 1, borderColor: theme.border }}>
                   <View style={styles.rowBetween}>
                     <View style={styles.flex1}>
@@ -2548,66 +2501,24 @@ export default function FocusLockScreen() {
       case 'apps':
         return (
           <View style={styles.flex1}>
-            {renderSubHeader('App Management', 'Blocklist vs Allowlist control')}
+            {renderSubHeader('App Management', 'Choose access one application at a time')}
             <ScrollView contentContainerStyle={styles.scrollBody}>
-              {/* Strategy Switcher */}
-            <SSDSSegmentedControl
-              fullWidth
-              value={appStrategy}
-              onChange={setAppStrategy}
-              options={[
-                { label: `Blocklist (${appStrategy === 'block' ? selectedAppIds.length : allApps.length - selectedAppIds.length})`, value: 'block' },
-                { label: `Allowed Apps (${appStrategy === 'allow' ? selectedAppIds.length : allApps.length - selectedAppIds.length})`, value: 'allow' },
-              ]}
-            />
-
-              {/* Search Bar */}
+              <SSDSSegmentedControl
+                fullWidth
+                value={appQuickFilter}
+                onChange={setAppQuickFilter}
+                options={[
+                  { label: 'All', value: 'all' },
+                  { label: 'Blocked / Not Allowed', value: 'blocked' },
+                  { label: 'Allowed', value: 'allowed' },
+                ]}
+              />
               <SSDSSearchInput
                 value={appSearch}
                 onChangeText={setAppSearch}
                 placeholder="Search installed applications..."
                 style={[styles.searchBox, { backgroundColor: theme.cardBg, borderColor: theme.border }]}
               />
-
-              {/* Quick Filters + Select All / Clear */}
-              <View style={[styles.rowBetween, { flexWrap: 'wrap', gap: 8 }]}>
-                <SSDSSegmentedControl
-                  value={appQuickFilter}
-                  onChange={setAppQuickFilter}
-                  options={[
-                    { label: 'All', value: 'all' },
-                      { label: 'Blocked / Not Allowed', value: 'blocked' },
-                      { label: 'Allowed', value: 'allowed' },
-                  ]}
-                />
-                <View style={styles.rowGap8}>
-                  <SSDSButton variant="text" size="small" onPress={() => setSelectedAppIds(filteredApps.map((a) => a.id))}>
-                    Select All
-                  </SSDSButton>
-                  <SSDSButton variant="text" size="small" onPress={() => setSelectedAppIds([])}>
-                    Clear
-                  </SSDSButton>
-                </View>
-              </View>
-
-              {/* Category Chips */}
-              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}>
-                {categories.map((c) => (
-                  <AppCategoryChip
-                    key={c}
-                    label={c}
-                    active={appCategoryFilter === c}
-                    onPress={() => setAppCategoryFilter(c)}
-                    theme={theme}
-                  />
-                ))}
-              </ScrollView>
-
-              <Text style={[styles.text10Muted, { color: theme.textMuted, paddingHorizontal: 4 }]}>
-                {Platform.OS === 'android'
-                  ? 'Installed launchable applications discovered from this device.'
-                  : 'Web Preview cannot discover or block installed Android applications.'}
-              </Text>
 
               <AppSelectionList
                 apps={filteredApps}

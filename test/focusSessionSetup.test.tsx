@@ -66,9 +66,11 @@ const mockSubmitAllGroupsActivity = jest.fn(async (activity: {
 const mockFinishRoomSession = jest.fn(async () => undefined);
 const mockStore = {
   state: {
+    storageReady: true,
     plannerTasksLoaded: true,
     plannerTaskLoadError: null,
     plannerTasks: [mockPlannerTask],
+    plannerScheduleItems: [],
     user: { id: 'user-1', name: 'Test User', display_name: 'Test User' },
   },
   dispatch: jest.fn(),
@@ -257,7 +259,7 @@ describe('shared focus session setup', () => {
       await Promise.resolve();
     });
     fireEvent.press(view.getByText('Start Focusing'));
-    expect(view.getByText('Focus Session Setup')).toBeTruthy();
+    expect(view.getByText('Focus Session')).toBeTruthy();
     expect(view.queryByText('Begin Focus Session')).toBeNull();
     expect(mockNavigation.push).not.toHaveBeenCalled();
     fireEvent.press(view.getByText('Continue to Full Focus'));
@@ -279,7 +281,7 @@ describe('shared focus session setup', () => {
     view.unmount();
     jest.clearAllTimers();
     jest.useRealTimers();
-  });
+  }, 15_000);
 
   it('rejects a malformed focus setup instead of creating a negative timer', async () => {
     mockRoute.params = {

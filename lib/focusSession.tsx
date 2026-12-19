@@ -1,6 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { AppState } from 'react-native';
+import { AppState, Platform } from 'react-native';
 import type { FocusLockSessionConfig, FocusSessionMode, FocusSessionSetup } from '../components/FocusSessionSetupModal';
 import { appendFocusHistory } from './focusHistory';
 import type { FocusSessionCategory, FocusTagType } from './focusHistory';
@@ -19,6 +19,7 @@ import { getActiveStudyGroups } from './groupRooms';
 import type { ActiveStudyGroup, GroupRoomId } from './groupRooms';
 import { classifySyncError, logStructuredSyncEvent } from './groupSyncErrors';
 import { getSchedulePlanDurationSeconds } from './planner';
+import { focusLockNative } from './focusLockNative';
 import { dayKey, getUserScopedStorageKey, PlannerScheduleItem, PlannerTask, useStore } from './store';
 
 export const FOCUS_STUDY_HISTORY_KEY = 'study-sakha-focus-history-v1';
@@ -467,6 +468,28 @@ export function FocusSessionProvider({
     return write;
   }, [activeStorageKey]);
 
+  const stopNativeFocusLock = useCallback(async (value: ActiveFocusSession, emergencyExit = false) => {
+    if (!value.focusLock?.enabled || Platform.OS !== 'android') return;
+    if (!focusLockNative) throw new Error('Android Focus Lock is unavailable.');
+    await focusLockNative.stopBlockingSession(value.id, emergencyExit);
+  }, []);
+
+  const persistPendingSessionAndStopLock = useCallback(async (
+    pending: ActiveFocusSession,
+    current: ActiveFocusSession,
+    emergencyExit = false,
+  ) => {
+    const [persistResult, stopResult] = await Promise.allSettled([
+      persistSession(pending),
+      stopNativeFocusLock(current, emergencyExit),
+    ]);
+    if (persistResult.status === 'rejected') {
+      console.error('Pending focus session could not be persisted before Focus Lock stopped:', persistResult.reason);
+    }
+    if (stopResult.status === 'rejected') throw stopResult.reason;
+    if (persistResult.status === 'rejected') throw persistResult.reason;
+  }, [persistSession, stopNativeFocusLock]);
+
   const publishRoomUpdate = useCallback((
     next: ActiveFocusSession,
     status: GroupRoomFocusStatus,
@@ -679,7 +702,7 @@ export function FocusSessionProvider({
       existingOccurrenceSeconds + focusedSeconds >= value.schedulePlannedSeconds
     );
     try {
-      await persistSession(pendingRuntime);
+      await persistPendingSessionAndStopLock(pendingRuntime, value);
       await appendFocusHistory(
         getUserScopedStorageKey(FOCUS_STUDY_HISTORY_KEY, value.userId),
         record,
@@ -799,15 +822,39 @@ export function FocusSessionProvider({
     dispatch,
     endRoomFocus,
     joinedGroups,
-    persistSession,
+    persistPendingSessionAndStopLock,
     storeState.plannerScheduleCompletions,
     storeState.plannerTaskStudySeconds,
   ]);
 
   const discardSession = useCallback(async (value: ActiveFocusSession, onDiscarded?: () => void) => {
+    if (finalizing.current) return;
+    finalizing.current = true;
+    setIsFinalizing(true);
     setSaveError('');
-    commitSession(value);
     try {
+      const now = Date.now();
+      const focusedMilliseconds = getFocusedMilliseconds({
+        accumulatedMilliseconds: value.focusedMilliseconds,
+        startedAtMilliseconds: value.focusSegmentStartedAt,
+        plannedSeconds: value.plannedSeconds,
+        mode: value.mode,
+        phase: value.phase,
+      }, now);
+      const frozen: ActiveFocusSession = {
+        ...value,
+        focusedMilliseconds,
+        focusSegmentStartedAt: null,
+        phase: 'paused',
+        resumePhase: value.phase === 'break' ? 'break' : 'focus',
+        breakElapsedMilliseconds: value.phase === 'break' && value.breakStartedAt !== null
+          ? value.breakElapsedMilliseconds + Math.max(0, now - value.breakStartedAt)
+          : value.breakElapsedMilliseconds,
+        breakStartedAt: null,
+        endRequested: true,
+      };
+      commitSession(frozen);
+      await persistPendingSessionAndStopLock(frozen, value, true);
       await persistSession(null);
       if (!mountedRef.current) return;
       commitSession(null);
@@ -821,8 +868,11 @@ export function FocusSessionProvider({
       if (mountedRef.current) {
         setSaveError(error instanceof Error ? error.message : 'Focus session could not be discarded.');
       }
+    } finally {
+      finalizing.current = false;
+      if (mountedRef.current) setIsFinalizing(false);
     }
-  }, [commitSession, endRoomFocus, persistSession]);
+  }, [commitSession, endRoomFocus, persistPendingSessionAndStopLock, persistSession]);
 
   const requestEndSession = useCallback((now = Date.now(), callbacks?: CompleteCallbacks) => {
     const current = sessionRef.current;
@@ -1092,17 +1142,18 @@ export function FocusSessionProvider({
   const resetSession = useCallback(() => {
     const current = sessionRef.current;
     if (!current || finalizing.current) return;
+    setEndConfirmationVisible(false);
     const next = createRuntime({
       mode: 'timer',
       durationMinutes: storeState.settings?.focusDurationMinutes ?? 25,
       selection: current.task ? 'schedule' : current.subject ? 'manual' : null,
       tag: current.subject ?? '',
       task: current.task,
+      sessionId: current.id,
+      ...(current.focusLock ? { focusLock: current.focusLock } : {}),
       ...(current.scheduleOccurrenceId ? { scheduleOccurrenceId: current.scheduleOccurrenceId } : {}),
     });
     commitSession(next);
-    setSaveError('');
-    setEndConfirmationVisible(false);
     void persistSession(next).catch((error: unknown) => {
       console.error('Reset focus session could not be persisted:', error);
       setSaveError(error instanceof Error ? error.message : 'Reset focus session could not be persisted.');
@@ -1127,7 +1178,7 @@ export function FocusSessionProvider({
 
   const advanceSession = useCallback((now = Date.now()) => {
     const current = sessionRef.current;
-    if (!current || current.endRequested || current.pendingRecord) return;
+    if (!current || finalizing.current || current.endRequested || current.pendingRecord) return;
     if (current.phase === 'break') {
       const elapsed = current.breakElapsedMilliseconds +
         Math.max(0, now - (current.breakStartedAt ?? now));

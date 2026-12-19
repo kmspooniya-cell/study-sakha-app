@@ -3,8 +3,8 @@ import { NavigationContext } from '@react-navigation/native';
 import React, { useContext, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Animated,
-  BackHandler,
   Easing,
+  FlatList,
   Keyboard,
   KeyboardAvoidingView,
   Modal,
@@ -20,7 +20,7 @@ import {
 import Svg, { Circle, Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Button, Txt } from './ui';
-import type { PlannerScheduleItem, PlannerTask, State } from '../lib/store';
+import type { PlannerScheduleItem, PlannerTask } from '../lib/store';
 import { useStore } from '../lib/store';
 import {
   getPlannerScheduleOccurrence,
@@ -116,7 +116,7 @@ function formatPlanDuration(seconds: number | null) {
 }
 
 function SchedulePlanList({
-  state,
+  occurrences,
   search,
   status,
   selectedOccurrenceId,
@@ -126,7 +126,7 @@ function SchedulePlanList({
   onSelect,
   onLaunch,
 }: {
-  state: State;
+  occurrences: PlannerScheduleOccurrence[];
   search: string;
   status: ScheduleTabStatus;
   selectedOccurrenceId: string | null;
@@ -137,28 +137,30 @@ function SchedulePlanList({
   onLaunch: (occurrence: PlannerScheduleOccurrence) => void;
 }) {
   const query = search.trim().toLowerCase();
-  const today = new Date();
-  const todayKey = toLocalDateKey(today);
-  const firstDay = new Date(today);
-  firstDay.setDate(firstDay.getDate() - 90);
-  const lastDay = new Date(today);
-  lastDay.setDate(lastDay.getDate() + 365);
-  const occurrences = getPlannerScheduleOccurrences(
-    state,
-    toLocalDateKey(firstDay),
-    toLocalDateKey(lastDay),
-    todayKey,
+  const filtered = useMemo(
+    () => occurrences
+      .filter((occurrence) => {
+        if (occurrence.status !== status) return false;
+        const item = occurrence.item;
+        if (!query) return true;
+        return [
+          item.title,
+          item.subject,
+          item.category,
+          item.taskType,
+          item.examType,
+          item.activityType,
+          item.startTime,
+          item.time,
+          item.endTime,
+          occurrence.date,
+        ]
+          .filter(Boolean)
+          .some((value) => String(value).toLowerCase().includes(query));
+      })
+      .sort((a, b) => a.date.localeCompare(b.date)),
+    [occurrences, query, status],
   );
-  const filtered = occurrences
-    .filter((occurrence) => {
-      if (occurrence.status !== status) return false;
-      const item = occurrence.item;
-      if (!query) return true;
-      return [item.title, item.subject, item.category, item.taskType, item.examType, item.activityType]
-        .filter(Boolean)
-        .some((value) => String(value).toLowerCase().includes(query));
-    })
-    .sort((a, b) => a.date.localeCompare(b.date));
 
   if (filtered.length === 0) {
     const emptyTitle = status === 'missed'
@@ -181,8 +183,14 @@ function SchedulePlanList({
   }
 
   return (
-    <ScrollView style={styles.subScrollArea} contentContainerStyle={styles.planListContent} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
-      {filtered.map((occurrence) => {
+    <FlatList
+      data={filtered}
+      keyExtractor={(occurrence) => occurrence.id}
+      style={styles.subScrollArea}
+      contentContainerStyle={styles.planListContent}
+      keyboardShouldPersistTaps="handled"
+      showsVerticalScrollIndicator={false}
+      renderItem={({ item: occurrence }) => {
         const { item } = occurrence;
         const selected = selectedOccurrenceId === occurrence.id;
         const time = item.startTime || item.time;
@@ -235,8 +243,8 @@ function SchedulePlanList({
             </View>
           </Pressable>
         );
-      })}
-    </ScrollView>
+      }}
+    />
   );
 }
 
@@ -408,6 +416,7 @@ export function FocusSessionSetupModal({
   const viewSlideX = useRef(new Animated.Value(0)).current;
   const viewFade = useRef(new Animated.Value(1)).current;
   const wasVisibleRef = useRef(false);
+  const closingRef = useRef(false);
 
   const isDark = scheme === 'dark';
   const surfaceBg = isDark ? '#18191C' : colors.surface;
@@ -419,8 +428,12 @@ export function FocusSessionSetupModal({
   useEffect(() => {
     const justOpened = visible && !wasVisibleRef.current;
     wasVisibleRef.current = visible;
-    if (!visible) return;
+    if (!visible) {
+      closingRef.current = false;
+      return;
+    }
     if (justOpened) {
+      closingRef.current = false;
       navigateSubView('setup');
       const shouldUseCustom = value.selection === 'schedule' || !isFocusDurationPreset(value.durationMinutes);
       setCustomActive(shouldUseCustom);
@@ -441,16 +454,9 @@ export function FocusSessionSetupModal({
     }
   }, [value.durationMinutes, value.selection, visible]);
 
-  useEffect(() => {
-    if (!visible) return;
-    const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
-      handleRequestClose();
-      return true;
-    });
-    return () => subscription.remove();
-  }, [visible, subView]);
-
   const close = () => {
+    if (closingRef.current) return;
+    closingRef.current = true;
     Keyboard.dismiss();
     navigateSubView('setup');
     Animated.parallel([
@@ -463,6 +469,7 @@ export function FocusSessionSetupModal({
 
   const handleRequestClose = () => {
     if (subView !== 'setup') {
+      Keyboard.dismiss();
       navigateSubView('setup');
       return;
     }
@@ -520,12 +527,8 @@ export function FocusSessionSetupModal({
   const handleSelectOccurrence = (occurrence: PlannerScheduleOccurrence) => {
     const summary = calculateScheduleFocusDuration(occurrence);
     const taskSubject = occurrence.item.subject?.trim();
-    const subjectTag = taskSubject || value.tag;
-    const tagType: FocusSessionTagType | undefined = taskSubject
-      ? 'subject'
-      : value.tag
-        ? (value.tagType ?? 'subject')
-        : undefined;
+    const subjectTag = taskSubject || occurrence.item.category || 'Study';
+    const tagType: FocusSessionTagType = 'subject';
     const nextDuration = summary.remainingMinutes ?? 0;
     setCustomActive(true);
     setCustomDurationText(summary.remainingMinutes === null ? '' : String(summary.remainingMinutes));
@@ -564,6 +567,7 @@ export function FocusSessionSetupModal({
     setDraftSubject(isManual && currentType === 'subject' ? value.tag : '');
     setDraftActivity(isManual && currentType === 'activity' ? value.tag : '');
     setCustomTagInput('');
+    setTagSearch('');
     navigateSubView('tag');
   };
 
@@ -641,6 +645,21 @@ export function FocusSessionSetupModal({
     ]).start();
   };
 
+  const openSchedule = () => {
+    setScheduleStatusTab('upcoming');
+    setScheduleSearch('');
+    navigateSubView('schedule');
+  };
+
+  const handleBackdropPress = () => {
+    if (subView !== 'setup') {
+      Keyboard.dismiss();
+      navigateSubView('setup');
+      return;
+    }
+    close();
+  };
+
   const activePomoPreset = pomoFocus === 25 && pomoBreak === 5
     ? 'classic'
     : pomoFocus === 50 && pomoBreak === 10
@@ -656,26 +675,34 @@ export function FocusSessionSetupModal({
       ? `Gentle Pace`
       : `Balanced Flow`;
 
-  const scheduleRangeStart = new Date();
-  scheduleRangeStart.setDate(scheduleRangeStart.getDate() - 90);
-  const scheduleRangeEnd = new Date();
-  scheduleRangeEnd.setDate(scheduleRangeEnd.getDate() + 365);
-  const allScheduleOccurrences = getPlannerScheduleOccurrences(
-    state,
-    toLocalDateKey(scheduleRangeStart),
-    toLocalDateKey(scheduleRangeEnd),
-    todayKey,
-  );
-  const scheduleCounts = {
+  const allScheduleOccurrences = useMemo(() => {
+    if (
+      !visible ||
+      !state.storageReady ||
+      !Array.isArray(state.plannerScheduleItems) ||
+      state.plannerScheduleItems.length === 0
+    ) return [];
+    const rangeStart = new Date(`${todayKey}T00:00:00`);
+    const rangeEnd = new Date(`${todayKey}T00:00:00`);
+    rangeStart.setDate(rangeStart.getDate() - 90);
+    rangeEnd.setDate(rangeEnd.getDate() + 365);
+    return getPlannerScheduleOccurrences(
+      state,
+      toLocalDateKey(rangeStart),
+      toLocalDateKey(rangeEnd),
+      todayKey,
+    );
+  }, [state, todayKey]);
+  const scheduleCounts = useMemo(() => ({
     upcoming: allScheduleOccurrences.filter((item) => item.status === 'upcoming').length,
     missed: allScheduleOccurrences.filter((item) => item.status === 'missed').length,
     completed: allScheduleOccurrences.filter((item) => item.status === 'completed').length,
-  };
+  }), [allScheduleOccurrences]);
 
   const handleLaunchOccurrence = (occurrence: PlannerScheduleOccurrence) => {
     const summary = calculateScheduleFocusDuration(occurrence);
     const taskSubject = occurrence.item.subject?.trim();
-    const subjectTag = taskSubject || value.tag;
+    const subjectTag = taskSubject || occurrence.item.category || 'Study';
     const nextDuration = summary.remainingMinutes ?? 1;
     const setup: FocusSessionSetup = value.mode === 'pomodoro'
       ? {
@@ -684,7 +711,7 @@ export function FocusSessionSetupModal({
           scheduleOccurrenceId: occurrence.id,
           selection: 'schedule',
           tag: subjectTag,
-          tagType: taskSubject ? 'subject' : (value.tagType ?? 'subject'),
+          tagType: 'subject',
           durationMinutes: pomoFocus * pomoRounds,
           pomodoro: { focusMinutes: pomoFocus, breakMinutes: pomoBreak, rounds: pomoRounds },
         }
@@ -694,14 +721,14 @@ export function FocusSessionSetupModal({
           scheduleOccurrenceId: occurrence.id,
           selection: 'schedule',
           tag: subjectTag,
-          tagType: taskSubject ? 'subject' : (value.tagType ?? 'subject'),
+          tagType: 'subject',
           durationMinutes: nextDuration,
         };
     delete setup.focusLock;
     onContinue(setup);
   };
 
-  const usableHeight = Math.max(280, height - insets.top - insets.bottom);
+  const usableHeight = Math.max(0, height - insets.top - insets.bottom);
   const showZeroCompleteBanner = Boolean(
     selectedScheduleSummary?.plannedSeconds &&
     selectedScheduleSummary.isTaskComplete &&
@@ -723,7 +750,7 @@ export function FocusSessionSetupModal({
             accessibilityRole="button"
             accessibilityLabel="Close focus session setup backdrop"
             style={StyleSheet.absoluteFill}
-            onPress={close}
+            onPress={handleBackdropPress}
           />
           <Animated.View
             style={[
@@ -833,7 +860,7 @@ export function FocusSessionSetupModal({
                     </View>
                   </View>
                   <View style={styles.twoColRow}>
-                    <SchedulePriorityCard isActive={value.selection === 'schedule'} upcomingCount={scheduleCounts.upcoming} isDark={isDark} colors={colors} onPress={() => navigateSubView('schedule')} />
+                    <SchedulePriorityCard isActive={value.selection === 'schedule'} upcomingCount={scheduleCounts.upcoming} isDark={isDark} colors={colors} onPress={openSchedule} />
                     <Pressable onPress={openTagManually} style={styles.halfCardSlot}>
                       {({ pressed }) => (
                         <View style={[styles.taskCard, { backgroundColor: value.selection === 'manual' ? (isDark ? 'rgba(38,137,111,0.16)' : '#EBF5F1') : surfaceAltBg, borderColor: value.selection === 'manual' ? (isDark ? '#26896F' : '#1B6350') : colors.border, transform: [{ scale: pressed ? 0.98 : 1 }] }]}>
@@ -875,7 +902,7 @@ export function FocusSessionSetupModal({
                         ) : null}
                       </View>
                       <Pressable
-                        onPress={() => navigateSubView('schedule')}
+                        onPress={openSchedule}
                         accessibilityRole="button"
                         accessibilityLabel="Change scheduled plan"
                       >
@@ -1149,7 +1176,7 @@ export function FocusSessionSetupModal({
                   <Txt color={colors.textMuted} size={13}>Loading scheduled plans...</Txt>
                 ) : (
                   <SchedulePlanList
-                    state={state}
+                    occurrences={allScheduleOccurrences}
                     search={scheduleSearch}
                     status={scheduleStatusTab}
                     selectedOccurrenceId={value.scheduleOccurrenceId ?? null}

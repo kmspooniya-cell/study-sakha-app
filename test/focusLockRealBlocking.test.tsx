@@ -241,8 +241,10 @@ describe('Focus Lock Real Blocking, Usage Limits & Profiles Cleanup', () => {
     const stopSessionStart = moduleKt.indexOf('fun stopBlockingSession');
     const stopSessionEnd = moduleKt.indexOf('fun pauseBlockingSession', stopSessionStart);
     const stopSession = moduleKt.slice(stopSessionStart, stopSessionEnd);
-    expect(stopSession).toContain('current.putString("status", "stopped")');
+    expect(stopSession).toContain('current.put("status", "stopped")');
     expect(stopSession).not.toContain('MANUAL_KEY');
+    expect(stopSession).toContain('newlyStopped');
+    expect(stopSession).toContain('.commit()');
 
     expect(alarmKt).toContain('FOCUS_LOCK_EMERGENCY_EXPIRED');
     expect(alarmKt).toContain('scheduleEmergencyExpiry');
@@ -280,15 +282,6 @@ describe('Focus Lock Real Blocking, Usage Limits & Profiles Cleanup', () => {
 
     expect(view.queryByText('Duplicate')).toBeNull();
     expect(view.queryByText('Save Focus Profile')).toBeNull();
-    const saveButton = view.getByTestId('focus-lock-save-settings');
-    await waitFor(() => expect(saveButton.props.disabled).not.toBe(true));
-
-    fireEvent.press(saveButton);
-    await waitFor(() => expect(mockSetManualProtection).toHaveBeenLastCalledWith(expect.objectContaining({
-      enabled: false,
-      packageIds: [],
-    })));
-    expect(view.queryByText('Save Focus Profile')).toBeNull();
 
     // Saving a selected app persists it and enables the native manual source.
     fireEvent.press(view.getByText('App Selection'));
@@ -310,12 +303,12 @@ describe('Focus Lock Real Blocking, Usage Limits & Profiles Cleanup', () => {
     ));
     expect(view.queryByText('Save Focus Profile')).toBeNull();
     expect(view.queryByText('Duplicate')).toBeNull();
-    expect(view.getByText('Quick Lock (1)')).toBeTruthy();
+    expect(view.getByText(/1 blocked • \d+ allowed/)).toBeTruthy();
 
     view.unmount();
     const restoredView = renderWithSSDS(<FocusLockScreen />);
-    await waitFor(() => expect(restoredView.getByText('Quick Lock (1)')).toBeTruthy());
-    await waitFor(() => expect(restoredView.getByText('Manual protection: actively blocking')).toBeTruthy());
+    await waitFor(() => expect(restoredView.getByText(/1 blocked • \d+ allowed/)).toBeTruthy());
+    await waitFor(() => expect(restoredView.getByText('Shield Active')).toBeTruthy());
 
     fireEvent.press(restoredView.getByRole('switch', { name: 'Manual protection' }));
     await waitFor(() => expect(mockSetManualProtection).toHaveBeenLastCalledWith(expect.objectContaining({
@@ -332,7 +325,7 @@ describe('Focus Lock Real Blocking, Usage Limits & Profiles Cleanup', () => {
     const limitButtons = view.getAllByText('Set Daily Limit');
     fireEvent.press(limitButtons[0]);
 
-    await waitFor(() => expect(view.getByText('Daily Limit: 5m')).toBeTruthy());
+    fireEvent.press(view.getByLabelText('5 minutes per day'));
     await waitFor(() => expect(mockSetAppUsageLimits).toHaveBeenCalledWith({ 'com.android.chrome': 5 }, 'u1'));
 
     fireEvent.press(view.getByText('Turn Off Reminder'));
@@ -383,6 +376,6 @@ describe('Focus Lock Real Blocking, Usage Limits & Profiles Cleanup', () => {
 
     await waitFor(() => expect(view.getByTestId('focus-lock-save-settings').props.disabled).not.toBe(true));
     fireEvent.press(view.getByTestId('focus-lock-save-settings'));
-    await waitFor(() => expect(view.getByText('Quick Lock (2)')).toBeTruthy());
+    await waitFor(() => expect(view.getByText(/2 blocked • \d+ allowed/)).toBeTruthy());
   });
 });

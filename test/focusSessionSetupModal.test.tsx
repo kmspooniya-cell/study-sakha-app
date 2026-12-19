@@ -1,6 +1,7 @@
 import React from 'react';
-import { fireEvent, render } from '@testing-library/react-native';
+import { act, fireEvent, render } from '@testing-library/react-native';
 import { beforeEach, describe, expect, it, jest } from '@jest/globals';
+import { Animated, Dimensions, Modal, StyleSheet } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { FocusSessionSetupModal } from '../components/FocusSessionSetupModal';
 import type { State } from '../lib/store';
@@ -51,7 +52,7 @@ function dateOffset(offset: number) {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
 }
 
-function setupModal() {
+function setupModal(onClose = jest.fn(), onChange = jest.fn()) {
   const value = {
     mode: 'timer' as const,
     durationMinutes: 25,
@@ -64,8 +65,8 @@ function setupModal() {
       <FocusSessionSetupModal
         visible
         value={value}
-        onChange={jest.fn()}
-        onClose={jest.fn()}
+        onChange={onChange}
+        onClose={onClose}
         onContinue={jest.fn()}
       />
     </SafeAreaProvider>,
@@ -99,9 +100,12 @@ describe('Focus Session Setup schedule picker', () => {
       storageReady: true,
       plannerScheduleItems: [
         { id: 'missed', category: 'Tasks', title: 'Missed Plan', date: dateOffset(-1) },
-        { id: 'upcoming', category: 'Classes', title: 'Upcoming Plan', date: dateOffset(1) },
+        { id: 'upcoming', category: 'Classes', title: 'Upcoming Plan', subject: 'Science', date: dateOffset(1), startTime: '07:30', endTime: '08:15' },
+        { id: 'completed', category: 'Tasks', title: 'Completed Plan', date: dateOffset(-1) },
       ],
-      plannerScheduleCompletions: {},
+      plannerScheduleCompletions: {
+        [`completed::${dateOffset(-1)}`]: dateOffset(-1),
+      },
       plannerTaskStudySeconds: {},
     } as Partial<State>;
   });
@@ -135,6 +139,73 @@ describe('Focus Session Setup schedule picker', () => {
     fireEvent.press(view.getByRole('tab', { name: 'Missed' }));
     expect(view.getByText('No missed plans')).toBeTruthy();
     expect(view.getByText('You’re all caught up with past plans.')).toBeTruthy();
+  });
+
+  it('does not read planner schedules before store hydration completes', () => {
+    mockState = { storageReady: false } as Partial<State>;
+    const view = setupModal();
+
+    fireEvent.press(view.getByText('From Schedule'));
+
+    expect(view.getByText('Loading scheduled plans...')).toBeTruthy();
+  });
+
+  it('searches schedule times and maps a selected plan to its subject and occurrence', () => {
+    const onChange = jest.fn();
+    const view = setupModal(jest.fn(), onChange);
+    fireEvent.press(view.getByText('From Schedule'));
+    fireEvent.changeText(view.getByPlaceholderText('Search subject, topic or time...'), '07:30');
+
+    expect(view.getByText('Upcoming Plan')).toBeTruthy();
+    fireEvent.press(view.getByText('Upcoming Plan'));
+
+    expect(onChange).toHaveBeenCalledWith(expect.objectContaining({
+      selection: 'schedule',
+      tag: 'Science',
+      tagType: 'subject',
+      scheduleOccurrenceId: `upcoming::${dateOffset(1)}`,
+      task: expect.objectContaining({ id: 'upcoming', subject: 'Science' }),
+      durationMinutes: 45,
+    }));
+    expect(mockState.plannerScheduleItems?.find((item) => item.id === 'upcoming')?.durationMinutes).toBeUndefined();
+  });
+
+  it('shows completed plans, dismisses only the active subview, and resets its filters when reopened', () => {
+    const onClose = jest.fn();
+    const view = setupModal(onClose);
+    fireEvent.press(view.getByText('From Schedule'));
+    fireEvent.press(view.getByRole('tab', { name: 'Done' }));
+    expect(view.getByText('Completed Plan')).toBeTruthy();
+
+    fireEvent.press(view.getByLabelText('Close focus session setup backdrop'));
+    expect(onClose).not.toHaveBeenCalled();
+    expect(view.getByText('Focus Session')).toBeTruthy();
+
+    fireEvent.press(view.getByText('Tag Manually'));
+    fireEvent.press(view.getByLabelText('Close focus session setup backdrop'));
+    expect(onClose).not.toHaveBeenCalled();
+    expect(view.getByText('Focus Session')).toBeTruthy();
+
+    fireEvent.press(view.getByText('Tag Manually'));
+    fireEvent.press(view.getByLabelText('Close tag manually'));
+    expect(onClose).not.toHaveBeenCalled();
+    expect(view.getByText('Focus Session')).toBeTruthy();
+
+    fireEvent.press(view.getByText('From Schedule'));
+    expect(view.getByRole('tab', { name: 'Upcoming' }).props.accessibilityState.selected).toBe(true);
+    expect(view.getByText('Upcoming Plan')).toBeTruthy();
+    const sheetStyle = view.UNSAFE_getAllByType(Animated.View)
+      .map((node) => StyleSheet.flatten(node.props.style))
+      .find((style) => typeof style?.maxHeight === 'number');
+    expect(sheetStyle?.maxHeight).toBeLessThan(Dimensions.get('window').height);
+    fireEvent.press(view.getByLabelText('Close scheduled task list'));
+    expect(view.getByText('Focus Session')).toBeTruthy();
+
+    fireEvent.press(view.getByText('From Schedule'));
+    const modal = view.UNSAFE_getByType(Modal);
+    act(() => modal.props.onRequestClose());
+    expect(onClose).not.toHaveBeenCalled();
+    expect(view.getByText('Focus Session')).toBeTruthy();
   });
 
   it('passes custom Pomodoro focus, break and round values when continuing', () => {

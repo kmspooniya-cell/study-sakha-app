@@ -37,6 +37,9 @@ class FocusLockAccessibilityService : AccessibilityService() {
   @Volatile private var currentForegroundBaseUsedMs = 0L
   @Volatile private var currentForegroundDateKey: String? = null
   @Volatile private var foregroundGeneration = 0L
+  private var pickerTransitionPackage: String? = null
+  private var pickerOriginPackage: String? = null
+  private var pickerGraceUntilElapsed = 0L
   @Volatile private var pendingBlockingPackage: String? = null
   @Volatile private var visibleBlockingPackage: String? = null
   @Volatile private var failedPresentationPackage: String? = null
@@ -71,6 +74,7 @@ class FocusLockAccessibilityService : AccessibilityService() {
     LinkedBlockingQueue(),
   )
   private val limitCheckRunnable = Runnable {
+    if (pickerOriginPackage != null) return@Runnable
     val pkg = currentForegroundPackage ?: return@Runnable
     evaluatePackage(pkg, isTimerTick = true, forceUsageRefresh = false)
   }
@@ -211,9 +215,76 @@ class FocusLockAccessibilityService : AccessibilityService() {
     return isHomeLauncherPackage(packageId)
   }
 
+  private fun isPickerActivity(packageId: String, className: String?): Boolean {
+    val activity = className?.trim().orEmpty()
+    if (activity.isEmpty()) return false
+    return when (packageId) {
+      "com.android.documentsui", "com.google.android.documentsui" ->
+        activity.endsWith(".picker.PickActivity") || activity.endsWith(".picker.DocumentsActivity")
+      "com.android.providers.media", "com.google.android.providers.media.module" ->
+        activity.endsWith("PhotoPickerActivity")
+      "com.android.intentresolver", "com.google.android.intentresolver" ->
+        activity.endsWith("ChooserActivity") || activity.endsWith("ResolverActivity")
+      else -> false
+    }
+  }
+
+  private fun clearPickerTransition() {
+    pickerTransitionPackage = null
+    pickerOriginPackage = null
+    pickerGraceUntilElapsed = 0L
+  }
+
+  private fun shouldPreservePickerTransition(packageId: String, className: String?): Boolean {
+    val now = SystemClock.elapsedRealtime()
+    val origin = pickerOriginPackage
+    val activePicker = pickerTransitionPackage
+    if (origin != null && packageId == origin) {
+      clearPickerTransition()
+      currentForegroundSinceElapsed = now
+      currentForegroundBaseUsedMs = maxOf(
+        currentForegroundBaseUsedMs,
+        FocusLockUsageLimits.getCachedPackageUsedMsToday(this, origin),
+      )
+      currentForegroundDateKey = FocusLockUsageLimits.todayDateKey()
+      foregroundGeneration += 1
+      mainHandler.removeCallbacks(limitCheckRunnable)
+      refreshUsageInBackground(origin, foregroundGeneration, isTimerTick = false)
+      return false
+    }
+    if (origin != null && packageId == activePicker) return true
+    if (
+      origin != null &&
+      now <= pickerGraceUntilElapsed &&
+      isPickerActivity(packageId, className)
+    ) {
+      pickerTransitionPackage = packageId
+      pickerGraceUntilElapsed = now + PICKER_TRANSITION_GRACE_MS
+      return true
+    }
+
+    clearPickerTransition()
+    val foreground = currentForegroundPackage ?: return false
+    if (!isAllowlistSessionActive() || !cachedAllowedPackages.contains(foreground)) return false
+    if (!isPickerActivity(packageId, className)) return false
+    if (currentForegroundSinceElapsed > 0L) {
+      currentForegroundBaseUsedMs += (now - currentForegroundSinceElapsed).coerceAtLeast(0L)
+    }
+    currentForegroundSinceElapsed = 0L
+    mainHandler.removeCallbacks(limitCheckRunnable)
+    pickerOriginPackage = foreground
+    pickerTransitionPackage = packageId
+    pickerGraceUntilElapsed = now + PICKER_TRANSITION_GRACE_MS
+    return true
+  }
+
   override fun onAccessibilityEvent(event: AccessibilityEvent?) {
     if (connectionState != "connected") return
     val packageId = event?.packageName?.toString() ?: return
+    if (shouldPreservePickerTransition(packageId, event.className?.toString())) {
+      removeReturnButtonOverlay()
+      return
+    }
     if (packageId == applicationContext.packageName) {
       if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
         removeReturnButtonOverlay()
@@ -757,10 +828,12 @@ class FocusLockAccessibilityService : AccessibilityService() {
   }
 
   override fun onInterrupt() {
+    clearPickerTransition()
     Log.w(TAG, "Accessibility lifecycle=interrupted")
   }
 
   override fun onUnbind(intent: Intent?): Boolean {
+    clearPickerTransition()
     removeReturnButtonOverlay()
     if (instance === this) {
       instance = null
@@ -772,6 +845,7 @@ class FocusLockAccessibilityService : AccessibilityService() {
   }
 
   override fun onDestroy() {
+    clearPickerTransition()
     removeReturnButtonOverlay()
     mainHandler.removeCallbacks(limitCheckRunnable)
     usageScanExecutor.shutdownNow()
@@ -797,6 +871,7 @@ class FocusLockAccessibilityService : AccessibilityService() {
     private const val RETURN_CHANNEL_ID = "focus_timer_return"
     const val BURST_DEBOUNCE_MS = 150L
     private const val VISIBILITY_ACK_TIMEOUT_MS = 900L
+    private const val PICKER_TRANSITION_GRACE_MS = 30_000L
     @Volatile var instance: FocusLockAccessibilityService? = null
     @Volatile var connectionState: String = "disconnected"
       private set

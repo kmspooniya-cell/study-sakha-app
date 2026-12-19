@@ -200,6 +200,11 @@ function FocusCenterContent({ focus }: { focus: FocusSessionContextValue }) {
   }, [refreshFocusLockSummary]);
 
   useEffect(() => subscribeFocusLockEvent('onServiceStateChanged', () => { void refreshFocusLockSummary(); }), [refreshFocusLockSummary]);
+  useEffect(() => {
+    const removeStopped = subscribeFocusLockEvent('onBlockingStopped', () => { void refreshFocusLockSummary(); });
+    const removeExpired = subscribeFocusLockEvent('onSessionExpired', () => { void refreshFocusLockSummary(); });
+    return () => { removeStopped(); removeExpired(); };
+  }, [refreshFocusLockSummary]);
   useEffect(() => subscribeFocusLockEvent('onBlockingError', (payload) => {
     setBlockingStatus('unavailable');
     setBlockingError(typeof payload === 'string' ? payload : 'Android blocking service disconnected.');
@@ -296,7 +301,9 @@ function FocusCenterContent({ focus }: { focus: FocusSessionContextValue }) {
           setBlockingStatus(Platform.OS === 'web' ? 'timer_only' : 'inactive');
         }
         returningToOrigin.current = false;
-        startSession(setup, route.params?.roomFocus ?? null);
+        if (!startSession(setup, route.params?.roomFocus ?? null)) {
+          throw new Error('Focus Timer could not be started.');
+        }
         navigation.setParams({ focusSession: undefined });
       } catch (error) {
         if (nativeSessionStarted) {
@@ -644,9 +651,6 @@ function FocusCenterContent({ focus }: { focus: FocusSessionContextValue }) {
                     const current = sessionRef.current;
                     if (!current) return;
                     returningToOrigin.current = true;
-                    if (current.focusLock?.enabled && Platform.OS === 'android') {
-                      void focusLockNative?.stopBlockingSession(current.id, true).catch(() => undefined);
-                    }
                     void discardSession(current, () => {
                       if (route.params?.roomFocus) navigation.setParams({ roomFocus: undefined });
                       navigation.popTo(current.groupId ? 'Groups' : sessionOrigin.current);
@@ -757,12 +761,6 @@ function FocusCenterContent({ focus }: { focus: FocusSessionContextValue }) {
                   onPress={() => {
                     const current = sessionRef.current;
                     if (current) {
-                      if (current.focusLock?.enabled && Platform.OS === 'android') {
-                        void focusLockNative?.stopBlockingSession(current.id, false).catch(() => {
-                          setBlockingStatus('unavailable');
-                          setBlockingError('Could not confirm that Android blocking stopped.');
-                        });
-                      }
                       void completeSession(current, 'saved_early', current.pendingRecord, {
                         onCompleted: navigateToCompletion,
                       });
@@ -795,9 +793,6 @@ function FocusCenterContent({ focus }: { focus: FocusSessionContextValue }) {
                       const current = sessionRef.current;
                       if (!current) return;
                       returningToOrigin.current = true;
-                      if (current.focusLock?.enabled && Platform.OS === 'android') {
-                        void focusLockNative?.stopBlockingSession(current.id, true).catch(() => undefined);
-                      }
                       void discardSession(current, () => {
                         if (route.params?.roomFocus) navigation.setParams({ roomFocus: undefined });
                         navigation.popTo(current.groupId ? 'Groups' : sessionOrigin.current);

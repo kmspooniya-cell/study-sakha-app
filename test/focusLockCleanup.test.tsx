@@ -112,6 +112,8 @@ describe('FocusLockScreen UI cleanup & feature removal', () => {
     expect(view.getByText('Focus Analytics')).toBeTruthy();
     expect(view.getByText('Web & Shorts')).toBeTruthy();
     expect(view.getByText('Android Protection Readiness')).toBeTruthy();
+    expect(view.queryByText('Focus Timer Lock')).toBeNull();
+    expect(view.queryByLabelText('Open Focus Centre timer')).toBeNull();
     expect(view.queryByText('BLOCKING PROFILES')).toBeNull();
     expect(view.queryByText('Blocking Modes')).toBeNull();
     expect(view.queryByText('Strict Mode')).toBeNull();
@@ -176,6 +178,10 @@ describe('FocusLockScreen UI cleanup & feature removal', () => {
 
     fireEvent.press(view.getByText('Select Allowed Apps'));
     expect(view.getByText('App Management')).toBeTruthy();
-    expect(view.getByText(/Allowed Apps/)).toBeTruthy();
+    expect(view.getByRole('tab', { name: 'Allowed' })).toBeTruthy();
+    expect(view.getAllByRole('tab')).toHaveLength(3);
+    expect(view.queryByText(/^Blocklist \(/)).toBeNull();
+    expect(view.queryByText('Select All')).toBeNull();
+    expect(view.queryByText('Clear')).toBeNull();
   });
 });

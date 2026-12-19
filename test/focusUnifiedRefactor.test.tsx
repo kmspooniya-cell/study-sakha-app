@@ -1,6 +1,6 @@
 import React from 'react';
 import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
-import { Pressable, Text, View } from 'react-native';
+import { Platform, Pressable, Text, View } from 'react-native';
 import { beforeEach, describe, expect, it, jest } from '@jest/globals';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { readFileSync } from 'node:fs';
@@ -37,6 +37,7 @@ jest.mock('react-native-gesture-handler', () => {
 });
 
 const mockStorage = new Map<string, string>();
+const mockStopBlockingSession = jest.fn(async (_sessionId: string, _emergencyExit?: boolean) => null);
 const mockSubmitStudyMemberActivityToGroups = jest.fn(async () => ({ groupIds: ['grp-1'], failures: [] as { groupId: string; message: string }[] }));
 
 jest.mock('@react-native-async-storage/async-storage', () => ({
@@ -51,6 +52,13 @@ jest.mock('@react-native-async-storage/async-storage', () => ({
 jest.mock('../lib/groupRooms', () => ({
   getActiveStudyGroups: jest.fn(async () => []),
   submitStudyMemberActivityToGroups: mockSubmitStudyMemberActivityToGroups,
+}));
+
+jest.mock('../lib/focusLockNative', () => ({
+  focusLockNative: {
+    stopBlockingSession: (sessionId: string, emergencyExit?: boolean) =>
+      mockStopBlockingSession(sessionId, emergencyExit),
+  },
 }));
 
 const mockStore = {
@@ -358,6 +366,93 @@ describe('Part 3: Focus Centre Top Controls', () => {
 });
 
 describe('Part 4 & 5: Unified ActiveSessionBar & Group Hall Exit', () => {
+  it('stops associated Android protection on completion and discard', async () => {
+    const originalPlatform = Platform.OS;
+    Platform.OS = 'android';
+    mockStorage.clear();
+    mockStopBlockingSession.mockClear();
+    mockStopBlockingSession.mockResolvedValue(null);
+    let completionTask: Promise<void> | undefined;
+    let discardTask: Promise<void> | undefined;
+
+    function Harness() {
+      const focus = useFocusSession();
+      return (
+        <View>
+          <Pressable
+            testID="start-protected-focus"
+            onPress={() => focus.startSession({
+              mode: 'timer',
+              durationMinutes: 25,
+              selection: null,
+              tag: '',
+              task: null,
+              focusLock: { enabled: true },
+            })}
+          />
+          <Pressable
+            testID="complete-protected-focus"
+            onPress={() => {
+              const current = focus.session;
+              if (current) {
+                completionTask = focus.completeSession({
+                  ...current,
+                  focusedMilliseconds: 60_000,
+                  focusSegmentStartedAt: null,
+                  phase: 'focus',
+                  resumePhase: null,
+                }, 'saved_early');
+              }
+            }}
+          />
+          <Pressable testID="pause-protected-focus" onPress={() => focus.togglePause()} />
+          <Pressable testID="reset-protected-focus" onPress={() => focus.resetSession()} />
+          <Pressable
+            testID="discard-protected-focus"
+            onPress={() => {
+              if (focus.session) discardTask = focus.discardSession(focus.session);
+            }}
+          />
+          <Text testID="protected-session-id">{focus.session?.id ?? 'none'}</Text>
+          <Text testID="protected-session-enabled">{String(focus.session?.focusLock?.enabled ?? false)}</Text>
+          <Text testID="protected-session-phase">{focus.session?.phase ?? 'none'}</Text>
+        </View>
+      );
+    }
+
+    try {
+      const view = render(<FocusSessionProvider><Harness /></FocusSessionProvider>);
+      await act(async () => { await Promise.resolve(); });
+      fireEvent.press(view.getByTestId('start-protected-focus'));
+      const completedId = view.getByTestId('protected-session-id').props.children;
+      fireEvent.press(view.getByTestId('complete-protected-focus'));
+      await act(async () => { await completionTask; });
+      expect(view.getByTestId('protected-session-id').props.children).toBe('none');
+      expect(mockStopBlockingSession).toHaveBeenLastCalledWith(completedId, false);
+
+      fireEvent.press(view.getByTestId('start-protected-focus'));
+      const discardedId = view.getByTestId('protected-session-id').props.children;
+      fireEvent.press(view.getByTestId('pause-protected-focus'));
+      await waitFor(() => {
+        expect(view.getByTestId('protected-session-phase').props.children).toBe('paused');
+      });
+      fireEvent.press(view.getByTestId('reset-protected-focus'));
+      await waitFor(() => {
+        expect(view.getByTestId('protected-session-phase').props.children).toBe('focus');
+      });
+      expect(view.getByTestId('protected-session-id').props.children).toBe(discardedId);
+      expect(view.getByTestId('protected-session-enabled').props.children).toBe('true');
+      expect(mockStopBlockingSession).toHaveBeenCalledTimes(1);
+      fireEvent.press(view.getByTestId('discard-protected-focus'));
+      await act(async () => { await discardTask; });
+      expect(view.getByTestId('protected-session-id').props.children).toBe('none');
+      expect(mockStopBlockingSession).toHaveBeenLastCalledWith(discardedId, true);
+      view.unmount();
+    } finally {
+      Platform.OS = originalPlatform;
+    }
+  });
+
   it('coalesces repeated route reports without re-rendering the focus provider forever', async () => {
     let renderCount = 0;
     function Harness() {

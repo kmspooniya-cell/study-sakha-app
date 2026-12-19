@@ -595,7 +595,7 @@ describe('Focus Centre UX, Navigation & Smart Duration Improvements', () => {
       const view = render(<ControlledSetupModal onContinue={onContinue} />);
 
       // Case A: 60m planned, 0m focused -> 60m auto-filled
-      fireEvent.press(view.getByText('Add from Schedule'));
+      fireEvent.press(view.getByText('From Schedule'));
       fireEvent.press(view.getByText('Modern History Revision'));
       expect(view.getByLabelText('Custom duration minutes').props.value).toBe('60');
       fireEvent.press(view.getByText('Continue to Full Focus'));
@@ -624,10 +624,10 @@ describe('Focus Centre UX, Navigation & Smart Duration Improvements', () => {
       // Case C: Completed task (60m / 60m) -> 0m auto-filled, prevents zero-duration start
       onContinue.mockClear();
       fireEvent.press(view.getByText('Change'));
-      fireEvent.press(view.getByRole('tab', { name: 'Completed' }));
+      fireEvent.press(view.getByRole('tab', { name: 'Done' }));
       fireEvent.press(view.getByText('Geography Mapping'));
       expect(view.getByLabelText('Custom duration minutes').props.value).toBe('0');
-      expect(view.getByText(/already complete/i)).toBeTruthy();
+      expect(view.getByText(/remaining \(Complete\)/i)).toBeTruthy();
 
       fireEvent.press(view.getByText('Continue to Full Focus'));
       expect(onContinue).not.toHaveBeenCalled();
@@ -636,7 +636,7 @@ describe('Focus Centre UX, Navigation & Smart Duration Improvements', () => {
       fireEvent.press(view.getByRole('tab', { name: 'Upcoming' }));
       fireEvent.press(view.getByText('Unscheduled Duration'));
       expect(view.getByLabelText('Custom duration minutes').props.value).toBe('');
-      expect(view.getByText('This scheduled task has no planned duration. Enter a duration to continue.')).toBeTruthy();
+      expect(view.getByText(/No planned duration set/)).toBeTruthy();
       fireEvent.press(view.getByText('Continue to Full Focus'));
       expect(onContinue).not.toHaveBeenCalled();
 
@@ -650,7 +650,7 @@ describe('Focus Centre UX, Navigation & Smart Duration Improvements', () => {
       onContinue.mockClear();
       fireEvent.press(view.getByText('Change'));
       fireEvent.press(view.getByText('Zero Duration Plan'));
-      expect(view.getByText('This scheduled task has no planned duration. Enter a duration to continue.')).toBeTruthy();
+      expect(view.getByText(/0m remaining \(Complete\)/)).toBeTruthy();
       fireEvent.press(view.getByText('Continue to Full Focus'));
       expect(onContinue).not.toHaveBeenCalled();
     });
