@@ -19,9 +19,12 @@ import {
   View,
 } from 'react-native';
 import Svg, { Circle, Path, Rect } from 'react-native-svg';
-import { DateTimePickerAndroid } from '@react-native-community/datetimepicker';
-import { WebDatePicker } from './NativeSchedulePickers';
-import { MaterialDatePickerModal, MaterialTimePickerModal, type SchedulePickerTarget } from './MaterialSchedulePickers';
+import {
+  MaterialDatePickerModal,
+  MaterialTimePickerModal,
+  type ScheduleDatePickerTarget,
+  type SchedulePickerTarget,
+} from './MaterialSchedulePickers';
 import { useTheme } from '../lib/theme';
 import { TimeframeSection } from '../src/features/planner/components/TimeframeSection';
 import {
@@ -142,17 +145,6 @@ function makeDate(y: number, m: number, d: number): Date {
   return new Date(y, m, d, 0, 0, 0, 0);
 }
 
-function parsePickerDate(value: string): Date {
-  const [year, month, day] = value.split('-').map(Number);
-  return Number.isFinite(year) && Number.isFinite(month) && Number.isFinite(day)
-    ? makeDate(year, month - 1, day)
-    : makeDate(1970, 0, 1);
-}
-
-function formatPickerDate(value: Date): string {
-  return toKey(value);
-}
-
 function parseInitialDate(value: Date | undefined, fallback: Date): Date {
   if (!value) return makeDate(fallback.getFullYear(), fallback.getMonth(), fallback.getDate());
   return makeDate(value.getFullYear(), value.getMonth(), value.getDate());
@@ -173,6 +165,96 @@ function toKey(dt: Date): string {
 
 function addDays(dt: Date, offset: number): Date {
   return makeDate(dt.getFullYear(), dt.getMonth(), dt.getDate() + offset);
+}
+
+function dateOrdinal(dt: Date): number {
+  return Date.UTC(dt.getFullYear(), dt.getMonth(), dt.getDate()) / 86400000;
+}
+
+function addMonthsClamped(dt: Date, offset: number): Date {
+  const monthIndex = dt.getFullYear() * 12 + dt.getMonth() + offset;
+  const year = Math.floor(monthIndex / 12);
+  const month = monthIndex - year * 12;
+  const lastDay = new Date(year, month + 1, 0).getDate();
+  return makeDate(year, month, Math.min(dt.getDate(), lastDay));
+}
+
+function addYearsClamped(dt: Date, offset: number): Date {
+  const year = dt.getFullYear() + offset;
+  const lastDay = new Date(year, dt.getMonth() + 1, 0).getDate();
+  return makeDate(year, dt.getMonth(), Math.min(dt.getDate(), lastDay));
+}
+
+function nextMonthlyOccurrence(startDate: Date, referenceDate: Date, interval: number): Date {
+  const elapsedMonths = (referenceDate.getFullYear() - startDate.getFullYear()) * 12
+    + referenceDate.getMonth() - startDate.getMonth();
+  let intervalCount = Math.floor(elapsedMonths / interval);
+  let candidate = addMonthsClamped(startDate, intervalCount * interval);
+  while (candidate <= referenceDate) {
+    intervalCount += 1;
+    candidate = addMonthsClamped(startDate, intervalCount * interval);
+  }
+  return candidate;
+}
+
+function nextYearlyOccurrence(startDate: Date, referenceDate: Date, interval: number): Date {
+  let intervalCount = Math.floor((referenceDate.getFullYear() - startDate.getFullYear()) / interval);
+  let candidate = addYearsClamped(startDate, intervalCount * interval);
+  while (candidate <= referenceDate) {
+    intervalCount += 1;
+    candidate = addYearsClamped(startDate, intervalCount * interval);
+  }
+  return candidate;
+}
+
+export function getNextRepeatOccurrence(
+  startDate: Date,
+  repeat: RepeatOptionId,
+  customRepeat: CustomRepeatConfig,
+  referenceDate: Date,
+): Date {
+  const start = makeDate(startDate.getFullYear(), startDate.getMonth(), startDate.getDate());
+  const reference = referenceDate > start
+    ? makeDate(referenceDate.getFullYear(), referenceDate.getMonth(), referenceDate.getDate())
+    : start;
+  const daysSinceStart = dateOrdinal(reference) - dateOrdinal(start);
+  const interval = Number.isFinite(customRepeat.every)
+    ? Math.max(1, Math.trunc(customRepeat.every))
+    : 1;
+  const selectedWeekdays = customRepeat.weekdays.filter((day) => Number.isInteger(day) && day >= 0 && day <= 6);
+  const weekdays = selectedWeekdays.length ? selectedWeekdays : [start.getDay()];
+  const weeklyOccurrence = (weekInterval: number) => {
+    const currentWeek = Math.floor(daysSinceStart / 7);
+    let activeWeek = Math.ceil(currentWeek / weekInterval) * weekInterval;
+    while (true) {
+      const dayOffsets = weekdays
+        .map((day) => (day - start.getDay() + 7) % 7)
+        .filter((offset) => activeWeek * 7 + offset > daysSinceStart)
+        .sort((left, right) => left - right);
+      const dayOffset = dayOffsets[0];
+      if (dayOffset !== undefined) return addDays(start, activeWeek * 7 + dayOffset);
+      activeWeek += weekInterval;
+    }
+  };
+  const dailyOccurrence = (dayInterval: number) => {
+    const intervalCount = Math.floor(daysSinceStart / dayInterval) + 1;
+    return addDays(start, intervalCount * dayInterval);
+  };
+  const monthOccurrence = (monthInterval: number) => nextMonthlyOccurrence(start, reference, monthInterval);
+  const yearOccurrence = (yearInterval: number) => nextYearlyOccurrence(start, reference, yearInterval);
+
+  if (repeat === 'Every day') return dailyOccurrence(1);
+  if (repeat === 'Every week') return weeklyOccurrence(1);
+  if (repeat === 'Every 2 weeks') return weeklyOccurrence(2);
+  if (repeat === 'Every month') return monthOccurrence(1);
+  if (repeat === 'Every year') return yearOccurrence(1);
+  if (repeat === 'Custom') {
+    if (customRepeat.unit === 'day') return dailyOccurrence(interval);
+    if (customRepeat.unit === 'week') return weeklyOccurrence(interval);
+    if (customRepeat.unit === 'month') return monthOccurrence(interval);
+    return yearOccurrence(interval);
+  }
+  return addDays(reference, 1);
 }
 
 const DATE_OPTIONS_MAX = makeDate(2035, 11, 31);
@@ -387,11 +469,10 @@ const StudySakhaScheduleSection = forwardRef<StudySakhaScheduleRef, StudySakhaSc
     // ------------------------------------------------------------------------
     // SUB-POPUP VISIBILITY STATES
     // ------------------------------------------------------------------------
-    const [datePickerTarget, setDatePickerTarget] = useState<SchedulePickerTarget | null>(null);
+    const [datePickerTarget, setDatePickerTarget] = useState<ScheduleDatePickerTarget | null>(null);
     const [timePickerTarget, setTimePickerTarget] = useState<SchedulePickerTarget | null>(null);
     const [repeatMenuVisible, setRepeatMenuVisible] = useState<boolean>(false);
     const [customRepeatVisible, setCustomRepeatVisible] = useState<boolean>(false);
-    const [repeatEndVisible, setRepeatEndVisible] = useState<boolean>(false);
 
     // Draft state for Custom Repeat Modal
     const [draftCustomNumText, setDraftCustomNumText] = useState<string>('1');
@@ -711,27 +792,8 @@ const StudySakhaScheduleSection = forwardRef<StudySakhaScheduleRef, StudySakhaSc
     const openScheduleDatePicker = (target: SchedulePickerTarget) => setDatePickerTarget(target);
     const openScheduleTimePicker = (target: SchedulePickerTarget) => setTimePickerTarget(target);
 
-    // ------------------------------------------------------------------------
-    // WHEEL DATA MEMOS (Repeat End Dialog)
-    // ------------------------------------------------------------------------
     const handleOpenRepeatEnd = () => {
-      if (Platform.OS === 'android') {
-        DateTimePickerAndroid.open({
-          value: repeatEndDate,
-          mode: 'date',
-          design: 'default',
-          positiveButton: { label: 'OK' },
-          negativeButton: { label: 'Cancel' },
-          onChange: (event, date) => {
-            if (event.type === 'set' && date && Number.isFinite(date.getTime())) {
-              setRepeatEndType('date');
-              setRepeatEndDate(makeDate(date.getFullYear(), date.getMonth(), date.getDate()));
-            }
-          },
-        });
-        return;
-      }
-      setRepeatEndVisible(true);
+      setDatePickerTarget('repeatEnd');
     };
 
     // ------------------------------------------------------------------------
@@ -776,6 +838,14 @@ const StudySakhaScheduleSection = forwardRef<StudySakhaScheduleRef, StudySakhaSc
 
     const isRepeating = repeat !== 'Not set';
     const repeatDisplayLabel = repeat === 'Custom' ? customSummary : repeat;
+    const repeatEndPickerDate = repeatEndType === 'date'
+      ? repeatEndDate
+      : getNextRepeatOccurrence(
+          startDate,
+          repeat,
+          { every: customEveryNum, unit: customEveryUnit, weekdays: customWeekdays },
+          today,
+        );
 
     // ------------------------------------------------------------------------
     // RENDER
@@ -1117,30 +1187,20 @@ const StudySakhaScheduleSection = forwardRef<StudySakhaScheduleRef, StudySakhaSc
           </Pressable>
         </Modal>
 
-        <WebDatePicker
-          visible={repeatEndVisible}
-          value={toKey(repeatEndDate)}
-          title="Repeat end"
-          palette={{ card: '#FFFFFF', field: '#F8FAFC', text: '#0F172A', muted: '#64748B', blue: '#0B8F87', border: '#CBD5E1' }}
-          parseDate={parsePickerDate}
-          formatDate={formatPickerDate}
-          onSave={(value) => {
-            setRepeatEndType('date');
-            setRepeatEndDate(parsePickerDate(value));
-            setRepeatEndVisible(false);
-          }}
-          onCancel={() => setRepeatEndVisible(false)}
-        />
-
         <MaterialDatePickerModal
           visible={datePickerTarget !== null}
           target={datePickerTarget ?? 'start'}
-          value={datePickerTarget === 'end' ? endDate : startDate}
+          value={datePickerTarget === 'end' ? endDate : datePickerTarget === 'repeatEnd' ? repeatEndPickerDate : startDate}
           onCancel={() => setDatePickerTarget(null)}
           onConfirm={(date) => {
             const target = datePickerTarget;
             setDatePickerTarget(null);
-            if (target) commitDateValue(target, date);
+            if (target === 'repeatEnd') {
+              setRepeatEndType('date');
+              setRepeatEndDate(makeDate(date.getFullYear(), date.getMonth(), date.getDate()));
+            } else if (target) {
+              commitDateValue(target, date);
+            }
           }}
         />
         <MaterialTimePickerModal

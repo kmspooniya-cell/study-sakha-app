@@ -5,6 +5,7 @@ export type InstalledFocusApp = {
   packageId: string;
   name: string;
   iconBase64?: string;
+  category?: string;
 };
 
 export type ReminderSuspendDuration = 'rest_of_day' | 'till_tomorrow' | '7_days';
@@ -64,6 +65,12 @@ export type NativeBlockingSession = {
   pausedRemainingMs?: number;
   pausedAt?: number;
   emergencyExit?: boolean;
+};
+
+export type ReturnButtonSettings = {
+  enabled: boolean;
+  side: 'left' | 'right';
+  yPercent: number;
 };
 
 export type PendingFocusCompletion = {
@@ -176,10 +183,14 @@ export type FocusLockEventName =
   | 'onEmergencyAccessExpired'
   | 'onPermissionChanged'
   | 'onServiceStateChanged'
-  | 'onBlockingError';
+  | 'onBlockingError'
+  | 'onAppRedirected';
 
 type FocusLockModule = {
   getInstalledApps(): Promise<InstalledFocusApp[]>;
+  launchApp?(packageId: string): Promise<void>;
+  getReturnButtonSettings?(): Promise<ReturnButtonSettings>;
+  setReturnButtonSettings?(settings: ReturnButtonSettings): Promise<void>;
   getUsageStats(): Promise<FocusAppUsage[]>;
   getBlockingStatus(): Promise<BlockingStatus>;
   setActiveUser?(userId: string): Promise<void>;
@@ -237,6 +248,11 @@ type FocusLockModule = {
     hasConfiguredPin: boolean;
     limitEmergencyExits: boolean;
   }): Promise<void>;
+  updateActiveSessionApps?(config: {
+    strategy: 'block' | 'allow';
+    packageIds: string[];
+    allowedPackageIds?: string[];
+  }): Promise<NativeBlockingSession>;
   requestEmergencyAccess?(packageId: string, source?: string): Promise<EmergencyGrantResult>;
   getEmergencyAccessState?(): Promise<EmergencyAccessState>;
 };

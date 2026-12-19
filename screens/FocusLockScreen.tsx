@@ -19,8 +19,9 @@
  */
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useLayoutEffect, useMemo, useRef, useCallback } from 'react';
 import { useFocusEffect, useNavigation, useRoute } from '@react-navigation/native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import {
   View,
   ScrollView,
@@ -30,6 +31,8 @@ import {
   Platform,
   Dimensions,
   AppState,
+  Image,
+  Pressable,
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import Svg, {
@@ -55,6 +58,7 @@ import {
   Pause,
   ChevronLeft,
   ChevronRight,
+  ChevronDown,
   Sun,
   Moon,
   Check,
@@ -105,6 +109,7 @@ import {
 import { clearExitPin, isValidExitPin, loadExitPin, saveExitPin, verifyExitPin } from '../lib/focusLockPin';
 import { FOCUS_LOCK_STORAGE_KEY } from '../lib/focusLockSnapshot';
 import { useTheme, type Palette } from '../lib/theme';
+import { formatFocusClock, useOptionalFocusSession } from '../lib/focusSession';
 import {
   SSDSBadge,
   SSDSButton,
@@ -129,12 +134,12 @@ import {
 
 export type ScreenName =
   | 'home'
-  | 'modes'
   | 'apps'
   | 'strict'
   | 'analytics'
   | 'content'
-  | 'settings';
+  | 'settings'
+  | 'restriction';
 
 export type AnalyticsRange = 'Daily' | 'Weekly' | 'Monthly';
 export type AppStrategy = 'block' | 'allow';
@@ -153,6 +158,7 @@ export interface InstalledApp {
   id: string;
   name: string;
   pkg: string;
+  iconBase64?: string;
   category: string;
   dailyMins: number;
   usedMs?: number;
@@ -163,13 +169,6 @@ export interface InstalledApp {
   distracting: boolean;
   gradientColors: [string, string];
   short: string;
-}
-
-export interface PresetList {
-  id: string;
-  name: string;
-  desc: string;
-  appIds: string[];
 }
 
 export interface BlockingMode {
@@ -202,6 +201,7 @@ export interface StrictConfig {
   lockProfileEdit: boolean;
   lockScheduleEdit: boolean;
   confirmEmergency: boolean;
+  syncPomodoro: boolean;
 }
 
 export interface ContentRules {
@@ -242,7 +242,7 @@ export interface AppAttemptPoint {
 export interface AnalyticsRangeData {
   summary: {
     blockedTime: string;
-    blockedAttempts: number;
+    blockedAttempts: number | null;
     sessionsCompleted: number;
     longestSession: string;
     focusScore: number;
@@ -352,16 +352,6 @@ export const AppDiscoveryService = {
   getCategories(): string[] {
     return ['All', 'Installed Apps'];
   },
-  getPresetLists(): PresetList[] {
-    return [];
-    /* return [
-      { id: 'complete', name: 'Complete Distraction Block', desc: 'Social, Games & Streaming', appIds: ['instagram', 'youtube', 'x', 'snapchat', 'facebook', 'reddit', 'netflix', 'bgmi', 'freefire'] },
-      { id: 'social', name: 'Social Media Shield', desc: 'Feeds & short-form apps', appIds: ['instagram', 'x', 'snapchat', 'facebook', 'reddit'] },
-      { id: 'entertainment', name: 'Entertainment Detox', desc: 'Video & streaming apps', appIds: ['youtube', 'netflix', 'reddit'] },
-      { id: 'gaming', name: 'Gaming Lockout', desc: 'Block mobile games', appIds: ['bgmi', 'freefire'] },
-      { id: 'custom', name: 'Custom Study List', desc: 'Your hand-picked selection', appIds: ['instagram', 'youtube', 'bgmi', 'whatsapp'] },
-    ]; */
-  },
 };
 
 export const AppBlockingService = {
@@ -389,135 +379,6 @@ export const PermissionService = {
       { id: 'battery', name: 'Battery Optimization', status: 'Needs Attention', desc: 'Shows whether Android battery optimization is exempted for Study Sakha.', why: 'An exemption can reduce some background limits, but does not guarantee Accessibility Service persistence.' },
       { id: 'dnd', name: 'Do Not Disturb Access', status: 'Needs Attention', desc: 'Optional: silences distracting notifications during Focus Lock when enabled.', why: 'Only needed to change and restore Android Do Not Disturb policy.' },
     ];
-  },
-};
-
-export const FocusAnalyticsService = {
-  getDataByRange(range: AnalyticsRange): AnalyticsRangeData {
-    // Analytics are populated from verified focus-history and native blocking records.
-    // Until those records exist, keep the Gemini surfaces in an honest empty state.
-    return {
-      summary: {
-        blockedTime: '0m', blockedAttempts: 0, sessionsCompleted: 0, longestSession: '0m',
-        focusScore: 0, scoreDelta: '—', mostDistractingApp: 'No activity yet', mostDistractingTime: 'No activity yet',
-        unlockAttempts: 0, emergencyBreaks: 0, consistency: '—', streak: 0,
-        actualDistractionUsage: 'Unavailable', estimatedTimeReclaimed: '0m',
-      },
-      focusTrend: [],
-      appAttempts: [],
-    };
-    /*
-    if (range === 'Daily') {
-      return {
-        summary: {
-          blockedTime: '4h 20m',
-          blockedAttempts: 27,
-          sessionsCompleted: 5,
-          longestSession: '90m',
-          focusScore: 89,
-          scoreDelta: '+7%',
-          mostDistractingApp: 'YouTube',
-          mostDistractingTime: '7 PM – 9 PM',
-          unlockAttempts: 6,
-          emergencyBreaks: 1,
-          consistency: '92%',
-          streak: 14,
-          actualDistractionUsage: '48m',
-          estimatedTimeReclaimed: '1h 55m',
-        },
-        focusTrend: [
-          { label: '6 AM', focusMins: 75, completion: 100 },
-          { label: '10 AM', focusMins: 50, completion: 100 },
-          { label: '2 PM', focusMins: 60, completion: 90 },
-          { label: '5 PM', focusMins: 25, completion: 80 },
-          { label: '7 PM', focusMins: 50, completion: 85 },
-        ],
-        appAttempts: [
-          { app: 'YouTube', attempts: 10, actualMins: 22 },
-          { app: 'Instagram', attempts: 8, actualMins: 14 },
-          { app: 'X', attempts: 5, actualMins: 7 },
-          { app: 'BGMI', attempts: 4, actualMins: 5 },
-        ],
-      };
-    }
-    if (range === 'Monthly') {
-      return {
-        summary: {
-          blockedTime: '112h 45m',
-          blockedAttempts: 642,
-          sessionsCompleted: 118,
-          longestSession: '2h 30m',
-          focusScore: 86,
-          scoreDelta: '+14%',
-          mostDistractingApp: 'YouTube',
-          mostDistractingTime: '8 PM – 10 PM',
-          unlockAttempts: 74,
-          emergencyBreaks: 9,
-          consistency: '88%',
-          streak: 14,
-          actualDistractionUsage: '19h 10m',
-          estimatedTimeReclaimed: '44h 20m',
-        },
-        focusTrend: [
-          { label: 'Wk 1', focusMins: 1480, completion: 82 },
-          { label: 'Wk 2', focusMins: 1690, completion: 86 },
-          { label: 'Wk 3', focusMins: 1820, completion: 91 },
-          { label: 'Wk 4', focusMins: 1775, completion: 89 },
-        ],
-        appAttempts: [
-          { app: 'YouTube', attempts: 245, actualMins: 510 },
-          { app: 'Instagram', attempts: 198, actualMins: 340 },
-          { app: 'BGMI', attempts: 112, actualMins: 185 },
-          { app: 'X', attempts: 87, actualMins: 115 },
-        ],
-      };
-    }
-    return {
-      summary: {
-        blockedTime: '28h 40m',
-        blockedAttempts: 164,
-        sessionsCompleted: 31,
-        longestSession: '2h 00m',
-        focusScore: 91,
-        scoreDelta: '+11%',
-        mostDistractingApp: 'YouTube',
-        mostDistractingTime: '7 PM – 9 PM',
-        unlockAttempts: 18,
-        emergencyBreaks: 2,
-        consistency: '94%',
-        streak: 14,
-        actualDistractionUsage: '4h 35m',
-        estimatedTimeReclaimed: '11h 15m',
-      },
-      focusTrend: [
-        { label: 'Mon', focusMins: 240, completion: 95 },
-        { label: 'Tue', focusMins: 210, completion: 88 },
-        { label: 'Wed', focusMins: 290, completion: 100 },
-        { label: 'Thu', focusMins: 260, completion: 92 },
-        { label: 'Fri', focusMins: 230, completion: 85 },
-        { label: 'Sat', focusMins: 310, completion: 100 },
-        { label: 'Sun', focusMins: 180, completion: 80 },
-      ],
-      appAttempts: [
-        { app: 'YouTube', attempts: 58, actualMins: 118 },
-        { app: 'Instagram', attempts: 49, actualMins: 82 },
-        { app: 'X', attempts: 31, actualMins: 44 },
-        { app: 'BGMI', attempts: 26, actualMins: 31 },
-      ],
-    }; */
-  },
-  getHourlyHeatmap(): HeatmapData {
-    return { slots: [], rows: [] };
-    /* return {
-      slots: ['6a', '9a', '12p', '3p', '7p', '10p'],
-      rows: [
-        { day: 'Mon', vals: [0, 1, 2, 1, 4, 2] },
-        { day: 'Tue', vals: [1, 0, 2, 2, 3, 2] },
-        { day: 'Wed', vals: [0, 1, 1, 1, 4, 1] },
-        { day: 'Thu', vals: [0, 2, 2, 2, 4, 3] },
-        { day: 'Fri', vals: [1, 1, 3, 2, 3, 2] },
-      ],
-    }; */
   },
 };
 
@@ -551,6 +412,14 @@ const MODE_ICONS = {
   Sliders,
   ShieldAlert,
 };
+
+function formatElapsedHms(seconds: number): string {
+  const total = Math.max(0, Math.floor(seconds));
+  const hours = Math.floor(total / 3600);
+  const minutes = Math.floor((total % 3600) / 60);
+  const remaining = total % 60;
+  return [hours, minutes, remaining].map((value) => String(value).padStart(2, '0')).join(':');
+}
 
 export function resolveBlockedPackages(
   apps: readonly InstalledApp[],
@@ -777,20 +646,23 @@ export function AppSelectionList({
         return (
           <View
             key={app.id}
-            style={[styles.appRow, { backgroundColor: theme.cardBg, borderColor: theme.border, flexDirection: 'column', alignItems: 'stretch', gap: 8 }]}
+            style={[styles.appRow, { backgroundColor: theme.cardBg, borderColor: theme.border, alignItems: 'stretch', gap: 6, padding: 8 }]}
           >
             <SSDSListItem
               title={app.name}
-              subtitle={`${app.category} • ${formatUsageDuration(usedMs)} today${limitMins > 0 ? ` • Limit ${limitMins}m (${exceeded ? '0m left' : `${formatUsageDuration(remainingMs)} left`})` : ''}`}
+              subtitle={`${app.category} · ${formatUsageDuration(usedMs)} today${limitMins > 0 ? ` · ${exceeded ? 'limit reached' : `${formatUsageDuration(remainingMs)} left`}` : ''}`}
               onPress={() => onToggleApp(app.id)}
               leading={
-                <LinearGradient colors={app.gradientColors} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.appBadge}>
-                  <Text style={styles.appBadgeText}>{app.short}</Text>
-                </LinearGradient>
+                app.iconBase64 ? (
+                  <Image source={{ uri: `data:image/png;base64,${app.iconBase64}` }} style={styles.appBadge} />
+                ) : (
+                  <LinearGradient colors={app.gradientColors} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.appBadge}>
+                    <Text style={styles.appBadgeText}>{app.short}</Text>
+                  </LinearGradient>
+                )
               }
               trailing={
                 <View style={styles.rowGap6}>
-                  {app.distracting && <SSDSBadge variant="warning" size="sm">High risk</SSDSBadge>}
                   <SSDSBadge variant={isBlockedEffectively ? 'danger' : 'success'} size="sm">{statusText}</SSDSBadge>
                   <View
                     style={[
@@ -807,7 +679,7 @@ export function AppSelectionList({
             />
 
             {(onCycleAppLimit || onOpenSuspendReminder) && (
-              <View style={[styles.rowBetween, { paddingTop: 6, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: theme.border }]}>
+              <View style={[styles.rowBetween, { paddingTop: 5, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: theme.border }]}>
                 <View style={styles.rowGap6}>
                   {onCycleAppLimit && (
                     <SSDSButton
@@ -885,7 +757,7 @@ export function StrictModeSelector({
     {
       id: 1,
       name: 'Level 1 — Normal',
-      badge: 'Flexible',
+      badge: 'Quick Lock · Flexible',
       color: theme.indigoLight,
       softBg: theme.indigoSoft,
       border: '#6366F1',
@@ -894,7 +766,7 @@ export function StrictModeSelector({
     {
       id: 2,
       name: 'Level 2 — Strong',
-      badge: 'Recommended',
+      badge: 'Strict Lock · Recommended',
       color: theme.amber,
       softBg: theme.amberSoft,
       border: '#F59E0B',
@@ -903,7 +775,7 @@ export function StrictModeSelector({
     {
       id: 3,
       name: 'Level 3 — Extreme',
-      badge: 'Exam Mode',
+      badge: 'Deep Focus · Exam Sprint',
       color: theme.rose,
       softBg: theme.roseSoft,
       border: '#F43F5E',
@@ -1117,7 +989,9 @@ export function DistractionChart({
             </Text>
           )}
         </View>
-        <Svg width={chartWidth} height={barChartH}>
+        {appAttempts.length === 0 ? (
+          <Text style={[styles.text10Muted, { color: theme.textMuted }]}>No app-level blocked-attempt history is available for this range.</Text>
+        ) : (<Svg width={chartWidth} height={barChartH}>
           {[0, 0.5, 1].map((frac, idx) => {
             const y = padT + barInnerH * (1 - frac);
             return (
@@ -1143,33 +1017,37 @@ export function DistractionChart({
               </G>
             );
           })}
-        </Svg>
+        </Svg>)}
       </SSDSCard>
 
       {/* Chart 3: Hourly Distraction Heatmap */}
       <SSDSCard variant="outlined" style={[styles.cardRounded2xl, { backgroundColor: theme.cardBg, borderColor: theme.border, padding: 16 }]}>
         <View style={{ marginBottom: 10 }}>
           <Text style={[styles.textXsBold, { color: theme.textPrimary }]}>Hourly Distraction Heatmap</Text>
-          <Text style={[styles.text10Muted, { color: theme.textMuted }]}>Peak impulse vulnerability: 7 PM – 9 PM</Text>
+          <Text style={[styles.text10Muted, { color: theme.textMuted }]}>
+            {heatmap.rows.length ? 'Based on recorded distraction activity' : 'Hourly distraction history is not available yet.'}
+          </Text>
         </View>
-        <View style={{ gap: 6 }}>
-          <View style={styles.heatmapRow}>
-            <View style={{ width: 30 }} />
-            {heatmap.slots.map((s) => (
-              <Text key={s} style={styles.heatmapSlotText}>
-                {s}
-              </Text>
-            ))}
-          </View>
-          {heatmap.rows.map((r) => (
-            <View key={r.day} style={styles.heatmapRow}>
-              <Text style={[styles.text10Semi, { width: 30, color: theme.textMuted }]}>{r.day}</Text>
-              {r.vals.map((v, i) => (
-                <View key={i} style={[styles.heatmapCell, { backgroundColor: heatColor(v) }]} />
+        {heatmap.rows.length ? (
+          <View style={{ gap: 6 }}>
+            <View style={styles.heatmapRow}>
+              <View style={{ width: 30 }} />
+              {heatmap.slots.map((s) => (
+                <Text key={s} style={styles.heatmapSlotText}>
+                  {s}
+                </Text>
               ))}
             </View>
-          ))}
-        </View>
+            {heatmap.rows.map((r) => (
+              <View key={r.day} style={styles.heatmapRow}>
+                <Text style={[styles.text10Semi, { width: 30, color: theme.textMuted }]}>{r.day}</Text>
+                {r.vals.map((v, i) => (
+                  <View key={i} style={[styles.heatmapCell, { backgroundColor: heatColor(v) }]} />
+                ))}
+              </View>
+            ))}
+          </View>
+        ) : null}
       </SSDSCard>
     </View>
   );
@@ -1182,10 +1060,14 @@ export function PermissionStatusCard({
   perm,
   onGrant,
   theme,
+  expanded = false,
+  onToggleExpand,
 }: {
   perm: PermissionItem;
   onGrant: (id: string) => void;
   theme: ThemePalette;
+  expanded?: boolean;
+  onToggleExpand?: () => void;
 }) {
   const statusVariant: Record<PermissionStatusType, 'success' | 'danger' | 'warning' | 'neutral' | 'info'> = {
     Granted: 'success',
@@ -1207,7 +1089,7 @@ export function PermissionStatusCard({
   ].includes(perm.status);
 
   return (
-    <SSDSCard variant="outlined" compact style={{ gap: 10 }}>
+    <SSDSCard variant="outlined" compact style={{ gap: 8 }}>
       <View style={styles.rowBetween}>
         <View style={[styles.flex1, { paddingRight: 8 }]}>
           <SSDSText variant="CardTitle">{perm.name}</SSDSText>
@@ -1218,12 +1100,16 @@ export function PermissionStatusCard({
         <SSDSBadge variant={statusVariant[perm.status]} size="sm">{perm.status}</SSDSBadge>
       </View>
 
-      <View style={[styles.whyBox, { backgroundColor: theme.surfaceBg, borderRadius: 12 }]}>
-        <SSDSIcon icon={Info} size={14} color="info" style={{ marginTop: 1 }} />
-        <SSDSText variant="Caption" color="textSecondary" style={{ flex: 1 }}>
-          {perm.statusReason ?? `Why needed: ${perm.why}`}
+      <Pressable onPress={onToggleExpand} style={[styles.rowGap6, { alignItems: 'center' }]}>
+        <SSDSIcon icon={Info} size={14} color="info" />
+        <SSDSText variant="Caption" color="textSecondary">Why needed</SSDSText>
+        <ChevronDown size={14} color={theme.textMuted} />
+      </Pressable>
+      {expanded ? (
+        <SSDSText variant="Caption" color="textSecondary">
+          {perm.statusReason ?? perm.why}
         </SSDSText>
-      </View>
+      ) : null}
 
       {needsRecovery && (
         <SSDSButton
@@ -1461,6 +1347,7 @@ export default function FocusLockScreen() {
   const focusLockUserId = state.user?.id;
   const navigation = useNavigation<AppNavigation>();
   const route = useRoute<AppRoute<'FocusLock'>>();
+  const focusSession = useOptionalFocusSession();
   const { scheme, colors } = useTheme();
   const { tokens } = useSSDSTheme();
   // Theme & Navigation State (React Navigation compatible)
@@ -1486,14 +1373,29 @@ export default function FocusLockScreen() {
     amber: tokens.colors.warning,
     teal: tokens.colors.secondary,
   }), [colors, isDark, tokens]);
-  const disciplineColumns = disciplineGridWidth >= 640 ? 5 : disciplineGridWidth >= 250 ? 2 : 1;
+  const disciplineColumns = disciplineGridWidth >= 250 ? 2 : 1;
   const disciplineCardWidth = disciplineGridWidth > 0
     ? (disciplineGridWidth - 10 * (disciplineColumns - 1)) / disciplineColumns
     : undefined;
-  const [screen, setScreen] = useState<ScreenName>('home');
+  const [screen, setScreen] = useState<ScreenName>(() => (
+    route.params?.showRestriction ? 'restriction' : route.params?.openAllowedApps ? 'apps' : 'home'
+  ));
   const [toastMsg, setToastMsg] = useState<string>('');
-
-  const [screenNowMs] = useState(() => Date.now());
+  const [screenNowMs, setScreenNowMs] = useState(() => Date.now());
+  const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
+  const [limitTargetApp, setLimitTargetApp] = useState<InstalledApp | null>(null);
+  const [lastRedirectNotice, setLastRedirectNotice] = useState<string | null>(() => (
+    route.params?.blockedAppName
+      ? `${route.params.blockedAppName} is not allowed during Focus Timer — redirected back to Study Sakha.`
+      : null
+  ));
+  const [returnButtonEnabled, setReturnButtonEnabled] = useState(true);
+  const [returnButtonSide, setReturnButtonSide] = useState<'left' | 'right'>('right');
+  const [returnButtonYPercent, setReturnButtonYPercent] = useState(50);
+  const [settingsTab, setSettingsTab] = useState<'permissions' | 'alerts'>('permissions');
+  const [expandedPermissionId, setExpandedPermissionId] = useState<string | null>(null);
+  const [oemGuidanceExpanded, setOemGuidanceExpanded] = useState(false);
+  const [restrictionEditMode, setRestrictionEditMode] = useState(false);
 
   // Blocking Modes & Profiles
   const modes = useMemo(() => AppBlockingService.getBlockingModes(), []);
@@ -1520,7 +1422,7 @@ export default function FocusLockScreen() {
   const [reminderSuspensions, setReminderSuspensions] = useState<Record<string, ReminderSuspensionInfo>>({});
   const [emergencyState, setEmergencyState] = useState<EmergencyAccessState | null>(null);
   const [suspendTargetApp, setSuspendTargetApp] = useState<InstalledApp | null>(null);
-  const [appStrategy, setAppStrategy] = useState<AppStrategy>('block');
+  const [appStrategy, setAppStrategy] = useState<AppStrategy>(() => route.params?.openAllowedApps ? 'allow' : 'block');
   const nextScheduleText = useMemo(
     () => getNextFocusScheduleLabel(state.plannerScheduleItems ?? []),
     [state.plannerScheduleItems],
@@ -1528,7 +1430,7 @@ export default function FocusLockScreen() {
   const [selectedAppIds, setSelectedAppIds] = useState<string[]>([]);
   const [appSearch, setAppSearch] = useState<string>('');
   const [appCategoryFilter, setAppCategoryFilter] = useState<string>('All');
-  const [appQuickFilter, setAppQuickFilter] = useState<'all' | 'recent' | 'distracting'>('all');
+  const [appQuickFilter, setAppQuickFilter] = useState<'all' | 'blocked' | 'allowed'>('all');
 
   // Strict Mode State
   const [strictLevel, setStrictLevel] = useState<number>(2);
@@ -1548,6 +1450,7 @@ export default function FocusLockScreen() {
     lockProfileEdit: true,
     lockScheduleEdit: true,
     confirmEmergency: true,
+    syncPomodoro: true,
   });
 
   // Content & Website Blocking State
@@ -1566,7 +1469,6 @@ export default function FocusLockScreen() {
 
   // Analytics State
   const [analyticsRange, setAnalyticsRange] = useState<AnalyticsRange>('Weekly');
-  const [showEmptyAnalytics, setShowEmptyAnalytics] = useState<boolean>(false);
 
   // Permissions & Device Controls State
   const [permissions] = useState<PermissionItem[]>(() => PermissionService.getInitialPermissions());
@@ -1599,6 +1501,39 @@ export default function FocusLockScreen() {
     }, 0);
     return () => clearTimeout(timer);
   }, [navigation, route.params?.emergencyPkg]);
+
+  useLayoutEffect(() => {
+    if (route.params?.showRestriction) {
+      setScreen('restriction');
+      if (route.params.blockedAppName) {
+        setLastRedirectNotice(
+          `${route.params.blockedAppName} is not allowed during Focus Timer — redirected back to Study Sakha.`,
+        );
+      }
+      navigation.setParams({
+        showRestriction: undefined,
+        blockedPackageId: undefined,
+        blockedAppName: undefined,
+      });
+      return;
+    }
+    if (route.params?.openAllowedApps) {
+      setAppStrategy('allow');
+      setScreen('apps');
+      navigation.setParams({ openAllowedApps: undefined });
+    }
+  }, [
+    navigation,
+    route.params?.blockedAppName,
+    route.params?.openAllowedApps,
+    route.params?.showRestriction,
+  ]);
+
+  useEffect(() => {
+    if (!focusSession?.session && !nativeStatus?.activeSession && screen !== 'restriction') return;
+    const timer = setInterval(() => setScreenNowMs(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [focusSession?.session, nativeStatus?.activeSession, screen]);
 
   // Restore user preferences once per account. Invalid or stale values are ignored.
   useEffect(() => {
@@ -1651,6 +1586,7 @@ export default function FocusLockScreen() {
             lockProfileEdit: typeof saved.strictConfig?.lockProfileEdit === 'boolean' ? saved.strictConfig.lockProfileEdit : prev.lockProfileEdit,
             lockScheduleEdit: typeof saved.strictConfig?.lockScheduleEdit === 'boolean' ? saved.strictConfig.lockScheduleEdit : prev.lockScheduleEdit,
             confirmEmergency: typeof saved.strictConfig?.confirmEmergency === 'boolean' ? saved.strictConfig.confirmEmergency : prev.confirmEmergency,
+            syncPomodoro: typeof saved.strictConfig?.syncPomodoro === 'boolean' ? saved.strictConfig.syncPomodoro : prev.syncPomodoro,
           }));
         }
         if (typeof saved.dailyIntention === 'string') setDailyIntention(saved.dailyIntention);
@@ -1684,6 +1620,7 @@ export default function FocusLockScreen() {
     scheduledProtectionEnabled,
     contentRules,
     notifSettings,
+    syncPomodoro: strictConfig.syncPomodoro,
   }), [
     selectedAppIds,
     appStrategy,
@@ -1699,6 +1636,7 @@ export default function FocusLockScreen() {
     scheduledProtectionEnabled,
     contentRules,
     notifSettings,
+    strictConfig.syncPomodoro,
   ]);
 
   // Persist all user-owned Focus Lock configuration without writing on every 1s countdown tick.
@@ -1760,7 +1698,7 @@ export default function FocusLockScreen() {
           id: app.packageId,
           name: app.name,
           pkg: app.packageId,
-          category: 'Installed Apps',
+          category: app.category ?? 'Installed app',
           dailyMins: u?.dailyMins ?? 0,
           usedMs: u?.usedMs ?? Math.round((u?.dailyMins ?? 0) * 60_000),
           limitMins: u?.limitMins ?? 0,
@@ -1768,6 +1706,7 @@ export default function FocusLockScreen() {
           suspensionDuration: u?.suspensionDuration,
           recent: Boolean(u?.dailyMins),
           distracting: (u?.dailyMins ?? 0) >= 30,
+          iconBase64: app.iconBase64,
           gradientColors: ['#4F46E5', '#0EA5E9'] as [string, string],
           short: app.name.slice(0, 2).toUpperCase(),
         };
@@ -1837,6 +1776,46 @@ export default function FocusLockScreen() {
     toastRef.current = setTimeout(() => setToastMsg(''), 2600);
   }, []);
 
+  const refreshReturnButtonSettings = useCallback(async () => {
+    if (!focusLockNative?.getReturnButtonSettings || Platform.OS !== 'android') return;
+    try {
+      const settings = await focusLockNative.getReturnButtonSettings();
+      setReturnButtonEnabled(settings.enabled);
+      setReturnButtonSide(settings.side);
+      setReturnButtonYPercent(settings.yPercent);
+    } catch (error) {
+      console.error('[FocusLock] Return button settings could not be read.', error);
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshReturnButtonSettings();
+    const subscription = AppState.addEventListener('change', (next) => {
+      if (next === 'active') void refreshReturnButtonSettings();
+    });
+    return () => subscription.remove();
+  }, [refreshReturnButtonSettings]);
+
+  const updateReturnButtonSettings = useCallback(async (next: {
+    enabled: boolean;
+    side: 'left' | 'right';
+    yPercent: number;
+  }) => {
+    if (!focusLockNative?.setReturnButtonSettings || Platform.OS !== 'android') {
+      showToast('The Focus Timer return button is available in an Android build.');
+      return;
+    }
+    try {
+      await focusLockNative.setReturnButtonSettings(next);
+      setReturnButtonEnabled(next.enabled);
+      setReturnButtonSide(next.side);
+      setReturnButtonYPercent(next.yPercent);
+    } catch (error) {
+      console.error('[FocusLock] Return button settings could not be saved.', error);
+      showToast('Return button settings could not be saved.');
+    }
+  }, [showToast]);
+
   useEffect(() => {
     const unsub = subscribeFocusLockEvent('onEmergencyAccessExpired', () => {
       void refreshNativeState();
@@ -1844,6 +1823,15 @@ export default function FocusLockScreen() {
     });
     return unsub;
   }, [refreshNativeState, showToast]);
+
+  useEffect(() => subscribeFocusLockEvent('onAppRedirected', (payload) => {
+    const appName = payload && typeof payload === 'object' &&
+      typeof (payload as { appName?: unknown }).appName === 'string'
+      ? (payload as { appName: string }).appName
+      : 'This app';
+    setLastRedirectNotice(`${appName} is not allowed during Focus Timer — redirected back to Study Sakha.`);
+    setScreen('restriction');
+  }), []);
 
   useEffect(() => {
     return () => {
@@ -1861,7 +1849,27 @@ export default function FocusLockScreen() {
     nativeStatus.activeSession.userId === (focusLockUserId ?? 'local-user') &&
     nativeStatus.accessibilityEnabled &&
     nativeStatus.serviceRunning,
+  ) || Boolean(focusSession?.session);
+  const isFocusTimerRunning = Boolean(
+    (focusSession?.session && focusSession.isRunning) ||
+    nativeStatus?.activeSession?.status === 'active',
   );
+  const focusTimerElapsedSeconds = focusSession?.session
+    ? focusSession.actualFocusedSeconds
+    : nativeStatus?.activeSession
+      ? Math.max(0, Math.floor((screenNowMs - nativeStatus.activeSession.startedAt) / 1000))
+      : 0;
+  const allowedPackageIds = nativeStatus?.activeSession?.strategy === 'allow'
+    ? nativeStatus.activeSession.allowedPackageIds ?? []
+    : appStrategy === 'allow'
+      ? selectedAppIds
+      : [];
+  const allowedTimerApps = allApps.filter((app) => allowedPackageIds.includes(app.pkg));
+  const statusLabel = isFocusTimerRunning
+    ? `Studying · ${formatElapsedHms(focusTimerElapsedSeconds)}`
+    : nativeStatus?.manualBlockingActive || nativeStatus?.scheduledBlockingActive || hasActiveFocusSession
+      ? 'Shield Active'
+      : 'Idle';
 
   useEffect(() => {
     const removeBlocked = subscribeFocusLockEvent('onBlockedAppDetected', (payload) => {
@@ -2003,6 +2011,7 @@ export default function FocusLockScreen() {
     setSelectedAppIds(validAppIds);
     setAppStrategy(profile.strategy);
     if (profile.modeId) setSelectedModeId(profile.modeId);
+    setHasUnsavedChanges(true);
     showToast(`Profile "${profile.name}" activated`);
   };
 
@@ -2046,6 +2055,7 @@ export default function FocusLockScreen() {
     }
 
     if (Platform.OS !== 'android' || !focusLockNative?.setManualProtection) {
+      setHasUnsavedChanges(false);
       showToast('Settings saved. App blocking is available only in the Android build.');
       return;
     }
@@ -2067,10 +2077,24 @@ export default function FocusLockScreen() {
         packageIds: appStrategy === 'allow' ? selectedAppIds : effective,
         allowedPackageIds: appStrategy === 'allow' ? selectedAppIds : undefined,
       });
+      if (
+        nativeStatus?.activeSession?.status === 'active' &&
+        nativeStatus.activeSession.userId === (focusLockUserId ?? 'local-user')
+      ) {
+        if (!focusLockNative.updateActiveSessionApps) {
+          throw new Error('This Android build cannot update the active Focus Timer allowlist.');
+        }
+        await focusLockNative.updateActiveSessionApps({
+          strategy: appStrategy,
+          packageIds: appStrategy === 'allow' ? selectedAppIds : effective,
+          allowedPackageIds: appStrategy === 'allow' ? selectedAppIds : [],
+        });
+      }
       const status = await refreshNativeState();
       if (status?.manualProtectionEnabled !== enabled) {
         throw new Error('Android did not confirm the saved protection setting.');
       }
+      setHasUnsavedChanges(false);
       showToast(enabled
         ? 'Settings saved and protection enabled'
         : 'Settings saved; no apps are selected to block');
@@ -2081,19 +2105,7 @@ export default function FocusLockScreen() {
   };
 
   const handleCycleAppLimit = (app: InstalledApp) => {
-    const current = appLimits[app.pkg] ?? 0;
-    const idx = APP_DAILY_LIMIT_PRESETS_MINS.indexOf(current as (typeof APP_DAILY_LIMIT_PRESETS_MINS)[number]);
-    const next = APP_DAILY_LIMIT_PRESETS_MINS[(idx + 1) % APP_DAILY_LIMIT_PRESETS_MINS.length];
-    setAppLimits((prev) => {
-      const updated = { ...prev };
-      if (next <= 0) {
-        delete updated[app.pkg];
-      } else {
-        updated[app.pkg] = next;
-      }
-      return updated;
-    });
-    showToast(next > 0 ? `${app.name} daily limit set to ${next}m` : `${app.name} daily limit removed`);
+    setLimitTargetApp(app);
   };
 
   const handleSuspendReminder = async (pkg: string, duration: ReminderSuspendDuration) => {
@@ -2131,7 +2143,19 @@ export default function FocusLockScreen() {
   };
 
   const handleToggleApp = (appId: string) => {
+    setHasUnsavedChanges(true);
     setSelectedAppIds((prev) => (prev.includes(appId) ? prev.filter((id) => id !== appId) : [...prev, appId]));
+  };
+
+  const handleSetAppLimit = (app: InstalledApp, limitMins: number) => {
+    setAppLimits((previous) => {
+      const next = { ...previous };
+      if (limitMins <= 0) delete next[app.pkg];
+      else next[app.pkg] = limitMins;
+      return next;
+    });
+    setLimitTargetApp(null);
+    showToast(limitMins > 0 ? `${app.name} daily limit set to ${limitMins}m` : `${app.name} daily limit removed`);
   };
 
   const handleRequestStrictLevel = (lvl: number) => {
@@ -2139,6 +2163,8 @@ export default function FocusLockScreen() {
       setPendingExtremeConfirm(true);
     } else {
       setStrictLevel(lvl);
+      setSelectedModeId(lvl === 1 ? 'quick' : lvl === 2 ? 'strict' : 'deep');
+      setHasUnsavedChanges(true);
       showToast(`Strictness set to Level ${lvl}`);
     }
   };
@@ -2186,18 +2212,22 @@ export default function FocusLockScreen() {
       const value = record as FocusHistoryRecord & { actualSeconds?: number; minutes?: number };
       return Math.max(max, Number(value.actualSeconds) || Number(value.minutes) * 60 || 0);
     }, 0);
+    const usageMs = allApps.reduce((total, app) => total + Math.max(0, app.usedMs ?? 0), 0);
     return {
       summary: {
-        blockedTime: 'Unavailable', blockedAttempts: blockedAttemptsToday, sessionsCompleted: completed,
+        blockedTime: 'Unavailable', blockedAttempts: analyticsRange === 'Daily' ? blockedAttemptsToday : null, sessionsCompleted: completed,
         longestSession: longest ? `${Math.round(longest / 60)}m` : '0m', focusScore: completed ? Math.round((completed / Math.max(1, records.length)) * 100) : 0,
         scoreDelta: '—', mostDistractingApp: 'Unavailable', mostDistractingTime: 'Unavailable', unlockAttempts: 0, emergencyBreaks: 0,
         consistency: records.length ? `${Math.round((completed / records.length) * 100)}%` : '—', streak: 0,
-        actualDistractionUsage: 'Unavailable', estimatedTimeReclaimed: 'Unavailable',
+        actualDistractionUsage: analyticsRange === 'Daily' && nativeStatus?.usageAccessEnabled
+          ? formatUsageDuration(usageMs)
+          : 'Unavailable',
+        estimatedTimeReclaimed: 'Unavailable',
       },
       focusTrend: seconds ? [{ label: analyticsRange, focusMins: Math.round(seconds / 60), completion: completed ? Math.round((completed / Math.max(1, records.length)) * 100) : 0 }] : [],
       appAttempts: [],
     };
-  }, [analyticsRange, blockedAttemptsToday, historyRecords, screenNowMs]);
+  }, [allApps, analyticsRange, blockedAttemptsToday, historyRecords, nativeStatus?.usageAccessEnabled, screenNowMs]);
   const heatmapData = useMemo<HeatmapData>(() => ({ slots: [], rows: [] }), []);
   const permissionItems = useMemo(() => permissions.map((permission) => {
     if (Platform.OS !== 'android') return { ...permission, status: 'Unavailable' as const };
@@ -2268,25 +2298,49 @@ export default function FocusLockScreen() {
   const filteredApps = useMemo(() => {
     return allApps.filter((a) => {
       if (appCategoryFilter !== 'All' && a.category !== appCategoryFilter) return false;
-      if (appQuickFilter === 'recent' && !a.recent) return false;
-      if (appQuickFilter === 'distracting' && !a.distracting) return false;
-      if (appSearch.trim() && !a.name.toLowerCase().includes(appSearch.toLowerCase())) return false;
+      const isSelected = selectedAppIds.includes(a.id);
+      const isBlocked = appStrategy === 'block' ? isSelected : !isSelected;
+      if (appQuickFilter === 'blocked' && !isBlocked) return false;
+      if (appQuickFilter === 'allowed' && isBlocked) return false;
+      const query = appSearch.trim().toLowerCase();
+      if (query && !`${a.name} ${a.pkg}`.toLowerCase().includes(query)) return false;
       return true;
     });
-  }, [allApps, appCategoryFilter, appQuickFilter, appSearch]);
+  }, [allApps, appCategoryFilter, appQuickFilter, appSearch, appStrategy, selectedAppIds]);
 
   const renderSubHeader = (title: string, subtitle?: string) => (
     <SSDSScreenHeader
+      safeTop
       title={title}
       subtitle={subtitle}
-      onBackPress={() => setScreen('home')}
+      onBackPress={() => {
+        if (screen === 'apps' && restrictionEditMode) {
+          setRestrictionEditMode(false);
+          setScreen('restriction');
+          return;
+        }
+        setScreen('home');
+      }}
       rightActions={
-        <SSDSIconButton
-          icon={isDark ? Sun : Moon}
-          label={isDark ? 'Switch to light theme' : 'Switch to dark theme'}
-          size="small"
-          onPress={() => dispatch({ type: 'settings', patch: { themeMode: isDark ? 'light' : 'dark' } })}
-        />
+        <View style={styles.rowGap8}>
+          {hasUnsavedChanges && (
+            <SSDSButton
+              variant="secondary"
+              size="small"
+              disabled={!hydrated || hydratedUserId !== (focusLockUserId ?? null)}
+              onPress={() => void handleSaveSettings()}
+              style={[styles.smallPillBtn, { backgroundColor: theme.indigoSoft, borderColor: theme.indigoBorder }]}
+            >
+              Save
+            </SSDSButton>
+          )}
+          <SSDSIconButton
+            icon={isDark ? Sun : Moon}
+            label={isDark ? 'Switch to light theme' : 'Switch to dark theme'}
+            size="small"
+            onPress={() => dispatch({ type: 'settings', patch: { themeMode: isDark ? 'light' : 'dark' } })}
+          />
+        </View>
       }
     />
   );
@@ -2300,44 +2354,81 @@ export default function FocusLockScreen() {
         return (
           <View style={styles.flex1}>
             <SSDSScreenHeader
+              safeTop
               title="Focus Lock"
               subtitle="Choose apps and check Android protection"
               onBackPress={() => navigation.goBack()}
               rightActions={
-                <SSDSIconButton
-                  icon={isDark ? Sun : Moon}
-                  label={isDark ? 'Switch to light theme' : 'Switch to dark theme'}
-                  size="small"
-                  onPress={() => dispatch({ type: 'settings', patch: { themeMode: isDark ? 'light' : 'dark' } })}
-                />
+                <View style={styles.rowGap8}>
+                  {hasUnsavedChanges && (
+                    <SSDSButton
+                      variant="secondary"
+                      size="small"
+                      testID="focus-lock-save-settings"
+                      disabled={!hydrated || hydratedUserId !== (focusLockUserId ?? null)}
+                      onPress={() => void handleSaveSettings()}
+                      style={[styles.smallPillBtn, { backgroundColor: theme.indigoSoft, borderColor: theme.indigoBorder }]}
+                    >
+                      Save
+                    </SSDSButton>
+                  )}
+                  <SSDSIconButton
+                    icon={isDark ? Sun : Moon}
+                    label={isDark ? 'Switch to light theme' : 'Switch to dark theme'}
+                    size="small"
+                    onPress={() => dispatch({ type: 'settings', patch: { themeMode: isDark ? 'light' : 'dark' } })}
+                  />
+                </View>
               }
             />
             {/* SCROLLABLE DASHBOARD BODY */}
             <ScrollView contentContainerStyle={styles.scrollBody} showsVerticalScrollIndicator={false}>
               <SSDSCard variant="outlined" style={[styles.cardRounded2xl, { backgroundColor: theme.cardBg, borderColor: theme.border, gap: 12 }]}>
                 <View style={styles.rowBetween}>
-                  <View style={styles.flex1}>
+                  <View>
                     <SSDSText variant="CardTitle" style={{ color: theme.textPrimary }}>
                       Focus Lock protection
                     </SSDSText>
                     <Text style={[styles.text10Muted, { color: theme.textMuted, marginTop: 3 }]}>
-                      {Platform.OS !== 'android'
-                        ? 'Android is required for native app blocking.'
-                        : !nativeStatus
-                          ? 'Checking Android protection status…'
-                          : !nativeStatus.accessibilityEnabled
-                            ? 'Accessibility permission is missing.'
-                            : !nativeStatus.serviceRunning
-                              ? 'Accessibility permission is enabled, but the service is disconnected.'
-                              : `${selectedAppIds.length} selected apps • Native monitoring connected.`}
+                      {nativeStatus?.serviceRunning
+                        ? 'Android protection is connected.'
+                        : Platform.OS === 'android'
+                          ? 'Android protection is not connected.'
+                          : 'App blocking requires an Android build.'}
                     </Text>
                   </View>
-                  {nativeStatus?.serviceRunning && nativeStatus.accessibilityEnabled
-                    ? <ShieldCheck size={18} color={theme.emerald} />
-                    : <ShieldAlert size={18} color={theme.amber} />}
+                  <View style={[styles.statusPill, {
+                    backgroundColor: isFocusTimerRunning ? theme.tealSoft : statusLabel === 'Idle' ? theme.surfaceBg : theme.emeraldSoft,
+                    borderColor: isFocusTimerRunning ? theme.teal : statusLabel === 'Idle' ? theme.border : theme.emerald,
+                  }]}>
+                    {statusLabel === 'Idle' ? <ShieldAlert size={14} color={theme.textMuted} /> : <ShieldCheck size={14} color={isFocusTimerRunning ? theme.teal : theme.emerald} />}
+                    <Text style={[styles.text10Bold, { color: isFocusTimerRunning ? theme.teal : statusLabel === 'Idle' ? theme.textMuted : theme.emerald }]}>
+                      {statusLabel}
+                    </Text>
+                  </View>
                 </View>
-                <View style={{ gap: 10, padding: 12, borderRadius: 16, backgroundColor: theme.surfaceBg, borderWidth: 1, borderColor: theme.border }}>
-                  <Text style={[styles.textXsBold, { color: theme.textPrimary }]}>Protection sources</Text>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Open Focus Centre timer"
+                  onPress={() => navigation.navigate('FocusCenter')}
+                  style={[styles.inlinePanel, { backgroundColor: theme.surfaceBg, borderColor: theme.border }]}
+                >
+                  <View style={styles.rowGap10}>
+                    <Timer size={17} color={theme.teal} />
+                    <View>
+                      <Text style={[styles.text11Bold, { color: theme.textPrimary }]}>Focus Timer Lock</Text>
+                      <Text style={[styles.text10Muted, { color: theme.textMuted, marginTop: 2 }]}>
+                        {focusSession?.session
+                          ? `${focusSession.session.focusLock?.enabled ? 'Protection on' : 'Timer only'} · ${formatElapsedHms(focusSession.actualFocusedSeconds)}`
+                          : 'Synced with your active Focus Centre timer'}
+                      </Text>
+                    </View>
+                  </View>
+                  <Text style={[styles.text10Bold, { color: focusSession?.session?.focusLock?.enabled ? theme.emerald : theme.textMuted }]}>
+                    {focusSession?.session?.focusLock?.enabled ? 'ON' : focusSession?.session ? 'OFF' : 'OPEN'}
+                  </Text>
+                </Pressable>
+                <View style={{ gap: 12, padding: 12, borderRadius: 16, backgroundColor: theme.surfaceBg, borderWidth: 1, borderColor: theme.border }}>
                   <View style={styles.rowBetween}>
                     <View style={styles.flex1}>
                       <Text style={[styles.text11Bold, { color: theme.textPrimary }]}>Manual protection</Text>
@@ -2350,19 +2441,14 @@ export default function FocusLockScreen() {
                       isDark={theme.isDark}
                     />
                   </View>
+                  <View style={{ height: StyleSheet.hairlineWidth, backgroundColor: theme.border }} />
                   <View style={styles.rowBetween}>
                     <View style={styles.flex1}>
                       <Text style={[styles.text11Bold, { color: theme.textPrimary }]}>Scheduled protection</Text>
                       <Text style={[styles.text10Muted, { color: theme.textMuted }]}>
-                        {!nativeStatus?.serviceRunning || !nativeStatus.accessibilityEnabled
-                          ? nativeStatus?.scheduledProtectionEnabled
-                            ? 'Enabled, but Android monitoring is unavailable.'
-                            : 'Uses timed Planner tasks and classes.'
-                          : nativeStatus.scheduledBlockingActive
-                          ? 'A timed Planner task or class is active.'
-                          : nativeStatus?.scheduledProtectionEnabled
-                            ? 'Enabled; no timed Planner task or class is active now.'
-                            : 'Uses timed Planner tasks and classes.'}
+                        {nativeStatus?.scheduledBlockingActive
+                          ? 'A Planner window is active now.'
+                          : `Next: ${nextScheduleText}`}
                       </Text>
                     </View>
                     <PillToggle
@@ -2378,100 +2464,8 @@ export default function FocusLockScreen() {
                       isDark={theme.isDark}
                     />
                   </View>
-                  <View style={{ gap: 5 }}>
-                    {nativeStatus?.scheduledProtectionEnabled && nativeStatus.exactAlarmEnabled === false && (
-                      <Text style={[styles.text10Muted, { color: theme.amber }]}>
-                        Exact alarms are unavailable; Android may delay schedule transitions.
-                      </Text>
-                    )}
-                    <Text style={[styles.text10Muted, { color: theme.textMuted }]}>
-                      Manual protection: {nativeStatus?.manualBlockingActive
-                        ? 'actively blocking'
-                        : nativeStatus?.manualProtectionEnabled
-                          ? 'configured; Android monitoring is unavailable'
-                          : 'off'}
-                    </Text>
-                    <Text style={[styles.text10Muted, { color: theme.textMuted }]}>
-                      Usage limits: {nativeStatus?.usageLimitBlockingActive
-                        ? 'currently blocking an app'
-                        : Object.keys(appLimits).length > 0
-                          ? 'configured; no limit is currently reached'
-                          : 'not configured'}
-                    </Text>
-                    <Text style={[styles.text10Muted, { color: theme.textMuted }]}>
-                      Focus Session: {hasActiveFocusSession ? nativeStatus?.activeSession?.status : 'inactive'}
-                    </Text>
-                    {!hasActiveFocusSession && !nativeStatus?.manualBlockingActive &&
-                    !nativeStatus?.scheduledBlockingActive && !nativeStatus?.usageLimitBlockingActive ? (
-                      <Text style={[styles.text10Bold, { color: theme.amber }]}>No blocking source is active.</Text>
-                    ) : null}
-                    {nativeStatus?.blockingActivityLaunchFailed ? (
-                      <Text style={[styles.text10Bold, { color: theme.rose }]}>
-                        Android could not open the blocking screen; enforcement may be limited by device settings.
-                      </Text>
-                    ) : null}
-                  </View>
                 </View>
               </SSDSCard>
-
-              {/* BLOCKING PROFILES */}
-              <View style={{ gap: 10 }}>
-                <View style={[styles.rowBetween, { paddingHorizontal: 4 }]}>
-                  <View>
-                    <SSDSText variant="Overline" style={{ color: theme.textMuted }}>BLOCKING PROFILES</SSDSText>
-                    <Text style={[styles.text10Muted, { color: theme.textMuted, marginTop: 1 }]}>
-                      Next scheduled: {nextScheduleText}
-                    </Text>
-                  </View>
-                  <SSDSButton
-                    variant="secondary"
-                    size="small"
-                    testID="focus-lock-save-settings"
-                    disabled={!hydrated || hydratedUserId !== (focusLockUserId ?? null)}
-                    onPress={() => void handleSaveSettings()}
-                    style={[styles.smallPillBtn, { backgroundColor: theme.indigoSoft, borderColor: theme.indigoBorder }]}
-                  >
-                    Save
-                  </SSDSButton>
-                </View>
-                {presetLists.length === 0 ? (
-                <SSDSSurface variant="outlined" radius="xl" padding="cardPadding">
-                    <SSDSText variant="BodySecondary" style={{ color: theme.textMuted }}>
-                      Select apps in App Selection, then tap Save to save and enable your protection settings.
-                    </SSDSText>
-                  </SSDSSurface>
-                ) : (
-                  <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
-                    {presetLists.map((pl) => {
-                      const active = activeProfileId === pl.id;
-                      return (
-                        <SSDSCard
-                          key={pl.id}
-                          interactive
-                          selected={active}
-                          onPress={() => handleApplyProfile(pl)}
-                          style={[
-                            styles.profileCard,
-                            active
-                              ? { backgroundColor: '#4F46E5', borderColor: '#6366F1' }
-                              : { backgroundColor: theme.cardBg, borderColor: theme.border },
-                          ]}
-                        >
-                          <Text numberOfLines={1} style={[styles.textXsBold, { color: active ? '#FFFFFF' : theme.textPrimary }]}>
-                            {pl.name}
-                          </Text>
-                          <Text
-                            numberOfLines={1}
-                            style={{ fontSize: 10, marginTop: 2, color: active ? '#E0E7FF' : theme.textMuted }}
-                          >
-                            {pl.appIds.length} apps • {pl.strategy === 'allow' ? 'Allowlist' : 'Blocklist'}
-                          </Text>
-                        </SSDSCard>
-                      );
-                    })}
-                  </ScrollView>
-                )}
-              </View>
 
               {/* F–L. DISCIPLINE CONTROLS (2-COLUMN GRID) */}
               <View style={{ gap: 10 }}>
@@ -2487,9 +2481,10 @@ export default function FocusLockScreen() {
                   style={styles.disciplineControlsGrid}
                 >
                   {([
-                    { id: 'modes', title: 'Blocking Modes', sub: activeMode.name, icon: Layers, color: '#6366F1', bg: 'rgba(99,102,241,0.12)' },
-                    { id: 'apps', title: 'App Selection', sub: `${selectedAppIds.length} ${appStrategy === 'block' ? 'blocked' : 'allowed'}`, icon: Smartphone, color: '#8B5CF6', bg: 'rgba(139,92,246,0.12)' },
-                    { id: 'strict', title: 'Strict Mode', sub: `Level ${strictLevel} • ${strictLevel === 3 ? 'Extreme' : strictLevel === 2 ? 'Strong' : 'Normal'}`, icon: Lock, color: strictLevel === 3 ? '#F43F5E' : '#F59E0B', bg: strictLevel === 3 ? 'rgba(244,63,94,0.12)' : 'rgba(245,158,11,0.12)' },
+                    { id: 'strict', title: 'Lock Mode & Strictness', sub: `Level ${strictLevel} • ${strictLevel === 3 ? 'Extreme' : strictLevel === 2 ? 'Strong' : 'Normal'}`, icon: Lock, color: strictLevel === 3 ? '#F43F5E' : '#F59E0B', bg: strictLevel === 3 ? 'rgba(244,63,94,0.12)' : 'rgba(245,158,11,0.12)' },
+                    { id: 'apps', title: 'App Selection', sub: appStrategy === 'allow'
+                      ? `${selectedAppIds.length} allowed • ${Math.max(0, allApps.length - selectedAppIds.length)} blocked`
+                      : `${selectedAppIds.length} blocked • ${Math.max(0, allApps.length - selectedAppIds.length)} allowed`, icon: Smartphone, color: '#8B5CF6', bg: 'rgba(139,92,246,0.12)' },
                     { id: 'analytics', title: 'Focus Analytics', sub: `Score ${analyticsData.summary.focusScore}/100`, icon: BarChart3, color: '#6366F1', bg: 'rgba(99,102,241,0.12)' },
                     { id: 'content', title: 'Web & Shorts', sub: 'Reels & URL guard', icon: Globe, color: '#F43F5E', bg: 'rgba(244,63,94,0.12)' },
                   ] as const).map((item) => {
@@ -2528,7 +2523,7 @@ export default function FocusLockScreen() {
               <SSDSCard
                 interactive
                 onPress={() => setScreen('settings')}
-                style={[styles.cardRounded2xl, styles.rowBetween, { backgroundColor: theme.cardBg, borderColor: theme.border }]}
+                style={[styles.cardRounded2xl, { backgroundColor: theme.cardBg, borderColor: theme.border, gap: 12 }]}
               >
                 <View style={[styles.rowGap10, { flex: 1 }]}>
                   <Cpu size={18} color={readinessPct === 100 ? theme.emerald : theme.amber} />
@@ -2542,62 +2537,10 @@ export default function FocusLockScreen() {
                 <Text style={[styles.textXsExtraBold, { color: readinessPct === 100 ? theme.emerald : theme.amber }]}>
                   {readinessPct}%
                 </Text>
+                <View style={[styles.progressTrack, { backgroundColor: theme.surfaceElevated }]}>
+                  <View style={[styles.progressFill, { width: `${readinessPct}%`, backgroundColor: readinessPct === 100 ? theme.emerald : theme.amber }]} />
+                </View>
               </SSDSCard>
-            </ScrollView>
-          </View>
-        );
-
-      case 'modes':
-        return (
-          <View style={styles.flex1}>
-            {renderSubHeader('Blocking Modes', 'Choose how Study Sakha enforces protection')}
-            <ScrollView contentContainerStyle={styles.scrollBody}>
-              {modes.map((m) => (
-                <BlockingModeCard
-                  key={m.id}
-                  mode={m}
-                  selected={selectedModeId === m.id}
-                  onSelect={(modeObj) => {
-                    if (modeObj.supported === false) {
-                      showToast(modeObj.unsupportedReason ?? `${modeObj.name} is not supported in this build`);
-                      return;
-                    }
-                    if (hasActiveFocusSession && strictLevel >= 2) {
-                      showToast('Cannot switch blocking mode during an active Strict session');
-                      return;
-                    }
-                    setSelectedModeId(modeObj.id);
-                    if (modeObj.id === 'allowlist') {
-                      setAppStrategy('allow');
-                      setStrictLevel(modeObj.strictDefault);
-                    } else if (modeObj.id === 'pomodoro') {
-                      setAppStrategy('block');
-                      setStrictLevel(modeObj.strictDefault);
-                    } else if (modeObj.id === 'deep') {
-                      setAppStrategy('block');
-                      if (strictLevel !== 3) setPendingExtremeConfirm(true);
-                      if (nativeStatus?.dndAccessEnabled) {
-                        setNotifSettings((prev) => ({ ...prev, dndIntegration: true }));
-                      }
-                    } else if (modeObj.id === 'scheduled') {
-                      setAppStrategy('block');
-                      setStrictLevel(modeObj.strictDefault);
-                      setScheduledProtectionEnabled(true);
-                      showToast(`Scheduled protection enabled. Next Planner window: ${nextScheduleText}`);
-                      return;
-                    } else if (modeObj.id === 'emergency') {
-                      showToast('Emergency Access is available during a Focus Centre session');
-                      navigation.navigate('FocusCenter');
-                      return;
-                    } else {
-                      setAppStrategy('block');
-                      setStrictLevel(modeObj.strictDefault);
-                    }
-                    showToast(`${modeObj.name} activated (Level ${modeObj.strictDefault})`);
-                  }}
-                  theme={theme}
-                />
-              ))}
             </ScrollView>
           </View>
         );
@@ -2613,8 +2556,8 @@ export default function FocusLockScreen() {
               value={appStrategy}
               onChange={setAppStrategy}
               options={[
-                { label: `Block Selected (${selectedAppIds.length})`, value: 'block' },
-                { label: 'Allow Only Selected', value: 'allow' },
+                { label: `Blocklist (${appStrategy === 'block' ? selectedAppIds.length : allApps.length - selectedAppIds.length})`, value: 'block' },
+                { label: `Allowed Apps (${appStrategy === 'allow' ? selectedAppIds.length : allApps.length - selectedAppIds.length})`, value: 'allow' },
               ]}
             />
 
@@ -2633,8 +2576,8 @@ export default function FocusLockScreen() {
                   onChange={setAppQuickFilter}
                   options={[
                     { label: 'All', value: 'all' },
-                    { label: 'Most Distracting', value: 'distracting' },
-                    { label: 'Recently Used', value: 'recent' },
+                      { label: 'Blocked / Not Allowed', value: 'blocked' },
+                      { label: 'Allowed', value: 'allowed' },
                   ]}
                 />
                 <View style={styles.rowGap8}>
@@ -2685,8 +2628,11 @@ export default function FocusLockScreen() {
       case 'strict':
         return (
           <View style={styles.flex1}>
-            {renderSubHeader('Strict Mode', 'Configure discipline friction & safeguards')}
+            {renderSubHeader('Lock Mode & Strictness', 'Choose discipline level and safety friction')}
             <ScrollView contentContainerStyle={styles.scrollBody}>
+              <SSDSText variant="Overline" style={{ color: theme.textMuted, paddingHorizontal: 4 }}>
+                DISCIPLINE MODE & LEVEL
+              </SSDSText>
               <StrictModeSelector level={strictLevel} onRequestSelectLevel={handleRequestStrictLevel} theme={theme} />
 
               <SSDSCard variant="outlined" style={[styles.cardRounded2xl, { backgroundColor: theme.cardBg, borderColor: theme.border, padding: 16, gap: 12 }]}>
@@ -2696,7 +2642,10 @@ export default function FocusLockScreen() {
                   <Text style={[styles.textXsSemi, { color: theme.textSecondary }]}>Unlock Cooldown</Text>
                   <SSDSSegmentedControl
                     value={strictConfig.cooldownMins}
-                    onChange={(cooldownMins) => setStrictConfig((c) => ({ ...c, cooldownMins }))}
+                    onChange={(cooldownMins) => {
+                      setStrictConfig((current) => ({ ...current, cooldownMins }));
+                      setHasUnsavedChanges(true);
+                    }}
                     options={[1, 5, 10, 15].map((m) => ({ label: `${m}m`, value: m }))}
                   />
                 </View>
@@ -2728,9 +2677,11 @@ export default function FocusLockScreen() {
                             return;
                           }
                           setStrictConfig((c) => ({ ...c, pinProtection: !c.pinProtection }));
+                          setHasUnsavedChanges(true);
                           return;
                         }
                         setStrictConfig((c) => ({ ...c, [opt.key]: !c[opt.key] }));
+                        setHasUnsavedChanges(true);
                       }}
                       isDark={theme.isDark}
                     />
@@ -2765,6 +2716,7 @@ export default function FocusLockScreen() {
                         void clearExitPin(state.user?.id).then(() => {
                           setHasConfiguredPin(false);
                           setStrictConfig((c) => ({ ...c, pinProtection: false }));
+                          setHasUnsavedChanges(true);
                           showToast('Exit PIN removed');
                         }).catch((error) => {
                           console.error('[FocusLock] Exit PIN could not be removed.', error);
@@ -2776,6 +2728,20 @@ export default function FocusLockScreen() {
                     </SSDSButton>
                   </View>
                 )}
+                <View style={styles.rowBetween}>
+                  <View style={[styles.flex1, { paddingRight: 10 }]}>
+                    <Text style={[styles.textXsSemi, { color: theme.textSecondary }]}>Sync with Focus Centre Pomodoro</Text>
+                    <Text style={[styles.text10Muted, { color: theme.textMuted }]}>Pause app protection during scheduled breaks.</Text>
+                  </View>
+                  <PillToggle
+                    value={strictConfig.syncPomodoro}
+                    onToggle={() => {
+                      setStrictConfig((current) => ({ ...current, syncPomodoro: !current.syncPomodoro }));
+                      setHasUnsavedChanges(true);
+                    }}
+                    isDark={theme.isDark}
+                  />
+                </View>
               </SSDSCard>
 
               <SSDSCard variant="filled" style={[styles.cardRounded2xl, { backgroundColor: theme.emeraldSoft, borderColor: 'rgba(16,185,129,0.22)', gap: 6 }]}>
@@ -2799,25 +2765,18 @@ export default function FocusLockScreen() {
               <View style={styles.rowBetween}>
               <SSDSSegmentedControl
                 value={analyticsRange}
-                onChange={(range) => {
-                  setShowEmptyAnalytics(false);
-                  setAnalyticsRange(range);
-                }}
+                onChange={setAnalyticsRange}
                 options={(['Daily', 'Weekly', 'Monthly'] as const).map((range) => ({ label: range, value: range }))}
               />
-              <SSDSButton variant="text" size="small" onPress={() => setShowEmptyAnalytics((e) => !e)}>
-                {showEmptyAnalytics ? 'Show Data' : 'Empty State'}
-              </SSDSButton>
               </View>
 
-              {showEmptyAnalytics ? (
+              {analyticsData.focusTrend.length === 0 && (analyticsData.summary.blockedAttempts ?? 0) === 0 ? (
                 <View style={[styles.emptyAnalyticsBox, { backgroundColor: theme.cardBg, borderColor: theme.border }]}>
                   <BarChart3 size={40} color={theme.textMuted} />
                   <Text style={[styles.textSmBold, { color: theme.textPrimary }]}>No Focus Data Yet</Text>
                   <Text style={[styles.textXsMutedCenter, { color: theme.textMuted }]}>
                     Complete your first Study Sakha Focus Lock session to unlock behavioral heatmaps and distraction trends.
                   </Text>
-                  <SSDSButton onPress={() => setShowEmptyAnalytics(false)}>View Available Data</SSDSButton>
                 </View>
               ) : (
                 <>
@@ -2831,7 +2790,7 @@ export default function FocusLockScreen() {
                     <View style={[styles.separationCol, { borderLeftWidth: 1, borderRightWidth: 1, borderColor: theme.indigoBorder }]}>
                       <Text style={[styles.separationLabel, { color: theme.textMuted }]}>BLOCKED ATTEMPTS</Text>
                       <Text style={[styles.textXsExtraBold, { color: theme.rose, marginTop: 2 }]}>
-                        {analyticsData.summary.blockedAttempts}
+                        {analyticsData.summary.blockedAttempts ?? 'Unavailable'}
                       </Text>
                     </View>
                     <View style={styles.separationCol}>
@@ -2979,6 +2938,168 @@ export default function FocusLockScreen() {
           </View>
         );
 
+      case 'restriction':
+        return (
+          <View style={[styles.flex1, { backgroundColor: theme.screenBg }]}>
+            <SSDSScreenHeader
+              safeTop
+              title="Study Sakha"
+              subtitle={isFocusTimerRunning ? 'Studying · Focus Timer active' : 'Focus Timer restriction'}
+              rightActions={
+                <View style={[styles.rowGap8, { alignItems: 'center' }]}>
+                  <View style={[styles.statusPill, { backgroundColor: theme.tealSoft, borderColor: theme.teal }]}>
+                    <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: theme.teal }} />
+                    <Text style={[styles.text10Bold, { color: theme.teal }]}>Studying</Text>
+                  </View>
+                  <SSDSIconButton
+                    icon={isDark ? Sun : Moon}
+                    label={isDark ? 'Switch to light theme' : 'Switch to dark theme'}
+                    size="small"
+                    onPress={() => dispatch({ type: 'settings', patch: { themeMode: isDark ? 'light' : 'dark' } })}
+                  />
+                </View>
+              }
+            />
+            <ScrollView contentContainerStyle={[styles.scrollBody, { flexGrow: 1 }]}>
+              <View style={[styles.centerModalCard, { backgroundColor: theme.cardBg, borderColor: theme.border, alignItems: 'center', gap: 12 }]}>
+                <View style={[styles.iconBox44, { backgroundColor: theme.tealSoft }]}>
+                  <ShieldCheck size={23} color={theme.teal} />
+                </View>
+                <Text style={[styles.timerDigits, { color: theme.textPrimary, fontVariant: ['tabular-nums'] }]}>
+                  {formatElapsedHms(focusTimerElapsedSeconds)}
+                </Text>
+                <Text style={[styles.textXsMutedCenter, { color: theme.textMuted }]}>
+                  Only allowed apps can be used during your active Focus Timer.
+                </Text>
+                {Boolean(lastRedirectNotice) ? (
+                  <Pressable onPress={() => setLastRedirectNotice(null)} style={[styles.redirectNotice, { backgroundColor: theme.surfaceElevated, borderColor: theme.border }]}>
+                    <Text style={[styles.text10Muted, { color: theme.textSecondary, flex: 1 }]}>{lastRedirectNotice}</Text>
+                    <X size={14} color={theme.textMuted} />
+                  </Pressable>
+                ) : null}
+              </View>
+
+              <SSDSCard variant="outlined" style={[styles.cardRounded2xl, { backgroundColor: theme.cardBg, borderColor: theme.border, gap: 12 }]}>
+                <View style={styles.rowBetween}>
+                  <View style={styles.flex1}>
+                    <SSDSText variant="CardTitle">Allowed Apps</SSDSText>
+                    <SSDSText variant="Caption" color="textTertiary">
+                      {allowedTimerApps.length ? `${allowedTimerApps.length} apps available during focus` : 'Choose apps that may open during focus'}
+                    </SSDSText>
+                  </View>
+                  {allowedTimerApps.length ? (
+                    <SSDSButton
+                      variant="text"
+                      size="small"
+                      onPress={() => {
+                        setAppStrategy('allow');
+                        setRestrictionEditMode(true);
+                        setScreen('apps');
+                      }}
+                    >
+                      Edit
+                    </SSDSButton>
+                  ) : null}
+                </View>
+                {allowedTimerApps.length === 0 ? (
+                  <View style={[styles.emptyAllowedCard, { backgroundColor: theme.surfaceElevated, borderColor: theme.border }]}>
+                    <Text style={[styles.textXsSemi, { color: theme.textPrimary }]}>No Allowed Apps</Text>
+                    <Text style={[styles.text10Muted, { color: theme.textMuted, textAlign: 'center' }]}>
+                      Select the apps you want available while the timer is running.
+                    </Text>
+                    <SSDSButton
+                      variant="secondary"
+                      onPress={() => {
+                        setAppStrategy('allow');
+                        setHasUnsavedChanges(true);
+                        setRestrictionEditMode(true);
+                        setScreen('apps');
+                      }}
+                    >
+                      Select Allowed Apps
+                    </SSDSButton>
+                  </View>
+                ) : (
+                  <View style={styles.allowedAppsGrid}>
+                    {allowedTimerApps.map((app) => (
+                      <Pressable
+                        key={app.pkg}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Open ${app.name}`}
+                        style={[styles.allowedAppItem, { backgroundColor: theme.surfaceElevated, borderColor: theme.border }]}
+                        onPress={() => {
+                          const launchApp = focusLockNative?.launchApp;
+                          if (!launchApp) {
+                            showToast('Open apps from the return screen is available in an updated Android build.');
+                            return;
+                          }
+                          void launchApp(app.pkg).catch((error) => {
+                            console.error(`[FocusLock] ${app.name} could not be opened from the Focus Timer screen.`, error);
+                            showToast(`${app.name} could not be opened.`);
+                          });
+                        }}
+                      >
+                        {app.iconBase64 ? (
+                          <Image source={{ uri: `data:image/png;base64,${app.iconBase64}` }} style={styles.allowedAppIcon} />
+                        ) : (
+                          <View style={[styles.allowedAppIcon, styles.appFallbackIcon, { backgroundColor: theme.tealSoft }]}>
+                            <Text style={[styles.text10Bold, { color: theme.teal }]}>{app.short}</Text>
+                          </View>
+                        )}
+                        <Text numberOfLines={1} style={[styles.text10Semi, { color: theme.textPrimary }]}>{app.name}</Text>
+                      </Pressable>
+                    ))}
+                  </View>
+                )}
+              </SSDSCard>
+
+              <SSDSCard variant="outlined" style={[styles.cardRounded2xl, { backgroundColor: theme.cardBg, borderColor: theme.border, gap: 12 }]}>
+                <View style={styles.rowBetween}>
+                  <View style={styles.flex1}>
+                    <SSDSText variant="CardTitle">Show return button</SSDSText>
+                    <SSDSText variant="Caption" color="textTertiary">Keep a quick way back while using an allowed app.</SSDSText>
+                  </View>
+                  <PillToggle
+                    value={returnButtonEnabled}
+                    onToggle={() => void updateReturnButtonSettings({
+                      enabled: !returnButtonEnabled,
+                      side: returnButtonSide,
+                      yPercent: returnButtonYPercent,
+                    })}
+                    isDark={theme.isDark}
+                  />
+                </View>
+                {returnButtonEnabled ? (
+                  <View style={styles.rowBetween}>
+                    <Text style={[styles.textXsSemi, { color: theme.textSecondary }]}>Docked edge</Text>
+                    <SSDSSegmentedControl
+                      value={returnButtonSide}
+                      onChange={(side) => void updateReturnButtonSettings({
+                        enabled: returnButtonEnabled,
+                        side,
+                        yPercent: returnButtonYPercent,
+                      })}
+                      options={[
+                        { label: 'Left', value: 'left' },
+                        { label: 'Right', value: 'right' },
+                      ]}
+                    />
+                  </View>
+                ) : null}
+              </SSDSCard>
+            </ScrollView>
+            <View style={[styles.restrictionDock, { backgroundColor: theme.screenBg, borderTopColor: theme.border }]}>
+              <SSDSButton
+                fullWidth
+                leadingIcon={ChevronLeft}
+                onPress={() => navigation.navigate('DashboardRoot')}
+              >
+                Back to Study Sakha
+              </SSDSButton>
+            </View>
+          </View>
+        );
+
       case 'settings': {
         const serviceHealth = getAccessibilityServiceHealth(nativeStatus);
         const serviceLabel = {
@@ -3019,55 +3140,74 @@ export default function FocusLockScreen() {
               : manufacturer.includes('vivo')
                 ? 'If blocking stops while the service still shows Connected, allow Study Sakha background power use and auto-start in device settings.'
                 : null;
+        const deviceControls = [
+          { key: 'dndIntegration', label: 'Do Not Disturb Integration', desc: nativeStatus?.dndAccessEnabled ? 'Auto-enable DND during sessions & restore on end' : 'Grant Do Not Disturb Access below to enable' },
+          { key: 'allowSelectedCalls', label: 'Allow Selected Calls (OS DND Policy)', desc: 'Configured in Android System Do Not Disturb settings' },
+          { key: 'allowEmergencyContacts', label: 'Allow Emergency Contacts (OS DND Policy)', desc: 'Configured in Android System Do Not Disturb settings' },
+          { key: 'suppressNotifications', label: 'Suppress Distracting Banners (OS DND)', desc: 'Applied by Android DND interruption filter while active' },
+          { key: 'sessionStartNotif', label: 'Session Start & End Alerts', desc: 'Local notification when Focus Lock starts or completes' },
+          { key: 'sessionCompleteNotif', label: 'Completion Summary Alert', desc: 'Notify when Focus Lock finishes' },
+          { key: 'breakReminders', label: 'Break Reminders (In-App)', desc: 'In-app toast when Smart Break ends' },
+          { key: 'restartRecovery', label: 'Device Restart Recovery', desc: 'Restore active Focus Lock after Android reboot' },
+        ] as const;
+        const permissionReadyCount = permissionItems.filter((item) => item.status === 'Granted').length;
+        const permissionReadyPercent = permissionItems.length
+          ? Math.round((permissionReadyCount / permissionItems.length) * 100)
+          : 0;
         return (
           <View style={styles.flex1}>
             {renderSubHeader('Settings & Service Health', 'Android DND, notifications & permissions')}
             <ScrollView contentContainerStyle={styles.scrollBody}>
               <SSDSCard variant="outlined" style={{ gap: 10 }}>
                 <View style={styles.rowBetween}>
-                  <SSDSText variant="CardTitle">Accessibility service health</SSDSText>
-                  <SSDSBadge variant={serviceBadgeVariant} size="sm">{serviceLabel}</SSDSBadge>
+                  <View style={styles.flex1}>
+                    <SSDSText variant="CardTitle">Android Readiness {permissionReadyCount}/{permissionItems.length} ({permissionReadyPercent}%)</SSDSText>
+                    <SSDSText variant="Caption" color="textTertiary">
+                      {nativeStatusVerifiedAt
+                        ? `Last checked ${new Date(nativeStatusVerifiedAt).toLocaleTimeString()} · ${serviceLabel}`
+                        : `Not checked yet · ${serviceLabel}`}
+                    </SSDSText>
+                  </View>
+                  <SSDSBadge variant={serviceBadgeVariant} size="sm">{serviceHealth === 'connected' ? 'Ready' : 'Check'}</SSDSBadge>
                 </View>
-                <SSDSText variant="BodySecondary">{serviceDescription}</SSDSText>
-                <SSDSText variant="Caption" color="textTertiary">
-                  {nativeStatusVerifiedAt
-                    ? `Last successful check ${new Date(nativeStatusVerifiedAt).toLocaleTimeString()}`
-                    : 'No successful status check yet'}
-                </SSDSText>
-                <SSDSButton
-                  variant="outline"
-                  size="small"
-                  leadingIcon={RefreshCw}
-                  loading={refreshingNativeStatus}
-                  disabled={refreshingNativeStatus}
-                  onPress={() => void refreshNativeState()}
-                >
-                  Recheck Android status
-                </SSDSButton>
+                <View style={[styles.progressTrack, { backgroundColor: theme.surfaceElevated }]}>
+                  <View style={[styles.progressFill, { width: `${permissionReadyPercent}%`, backgroundColor: theme.teal }]} />
+                </View>
+                <View style={styles.rowBetween}>
+                  <Text numberOfLines={1} style={[styles.text10Muted, styles.flex1, { color: theme.textMuted }]}>{serviceDescription}</Text>
+                  <SSDSButton
+                    variant="outline"
+                    size="small"
+                    leadingIcon={RefreshCw}
+                    loading={refreshingNativeStatus}
+                    disabled={refreshingNativeStatus}
+                    onPress={() => void refreshNativeState()}
+                  >
+                    Recheck
+                  </SSDSButton>
+                </View>
               </SSDSCard>
 
-              <SSDSCard variant="outlined" style={[styles.cardRounded2xl, { backgroundColor: theme.cardBg, borderColor: theme.border, padding: 16, gap: 8 }]}>
-                <Text style={[styles.textXsBold, { color: theme.textPrimary }]}>Daily Study Intention (Shown on Intervention)</Text>
-                <SSDSTextInput
-                  accessibilityLabel="Daily study intention"
-                  value={dailyIntention}
-                  onChangeText={setDailyIntention}
-                />
-              </SSDSCard>
+              <SSDSSegmentedControl
+                options={[
+                  { value: 'permissions', label: `Permissions (${permissionReadyCount}/${permissionItems.length})` },
+                  { value: 'alerts', label: 'DND & Alerts' },
+                ]}
+                value={settingsTab}
+                onChange={(value) => setSettingsTab(value as 'permissions' | 'alerts')}
+              />
 
+              {settingsTab === 'alerts' ? (
               <SSDSCard variant="outlined" style={[styles.cardRounded2xl, { backgroundColor: theme.cardBg, borderColor: theme.border, padding: 16, gap: 12 }]}>
                 <Text style={[styles.textXsExtraBold, { color: theme.textPrimary }]}>Android Notification & Device Controls</Text>
-                {([
-                  { key: 'dndIntegration', label: 'Do Not Disturb Integration', desc: nativeStatus?.dndAccessEnabled ? 'Auto-enable DND during sessions & restore on end' : 'Grant Do Not Disturb Access below to enable' },
-                  { key: 'allowSelectedCalls', label: 'Allow Selected Calls (OS DND Policy)', desc: 'Configured in Android System Do Not Disturb settings' },
-                  { key: 'allowEmergencyContacts', label: 'Allow Emergency Contacts (OS DND Policy)', desc: 'Configured in Android System Do Not Disturb settings' },
-                  { key: 'suppressNotifications', label: 'Suppress Distracting Banners (OS DND)', desc: 'Applied by Android DND interruption filter while active' },
-                  { key: 'sessionStartNotif', label: 'Session Start & End Alerts', desc: 'Local notification when Focus Lock starts or completes' },
-                  { key: 'sessionCompleteNotif', label: 'Completion Summary Alert', desc: 'Notify when Focus Lock finishes' },
-                  { key: 'breakReminders', label: 'Break Reminders (In-App)', desc: 'In-app toast when Smart Break ends' },
-                  { key: 'restartRecovery', label: 'Device Restart Recovery', desc: 'Restore active Focus Lock after Android reboot' },
-                ] as const).map((s) => (
-                  <View key={s.key} style={styles.rowBetween}>
+                {deviceControls.map((s, index) => (
+                  <React.Fragment key={s.key}>
+                  {index === 0 || index === 4 ? (
+                    <SSDSText variant="Overline" style={{ color: theme.textMuted }}>
+                      {index === 0 ? 'DND & CALL POLICY' : 'ALERTS & DEVICE RECOVERY'}
+                    </SSDSText>
+                  ) : null}
+                  <View style={styles.rowBetween}>
                     <View style={[styles.flex1, { paddingRight: 10 }]}>
                       <Text style={[styles.textXsSemi, { color: theme.textPrimary }]}>{s.label}</Text>
                       <Text style={[styles.text10Muted, { color: theme.textMuted }]}>{s.desc}</Text>
@@ -3114,10 +3254,12 @@ export default function FocusLockScreen() {
                       isDark={theme.isDark}
                     />
                   </View>
+                  </React.Fragment>
                 ))}
               </SSDSCard>
+              ) : null}
 
-              {Platform.OS === 'android' ? (
+              {settingsTab === 'permissions' && Platform.OS === 'android' ? (
               <View style={{ gap: 10 }}>
                 <SSDSText variant="Overline" style={{ color: theme.textMuted, paddingHorizontal: 4 }}>
                   ANDROID PERMISSIONS & SERVICE HEALTH
@@ -3144,26 +3286,56 @@ export default function FocusLockScreen() {
                   </SSDSCard>
                 ) : null}
                 {oemGuidance ? (
-                  <SSDSCard variant="filled" style={{ gap: 8 }}>
-                    <SSDSText variant="CardTitle">Background activity guidance · {nativeStatus?.deviceManufacturer}</SSDSText>
-                    <SSDSText variant="BodySecondary">{oemGuidance}</SSDSText>
-                    <SSDSText variant="Caption" color="textTertiary">
-                      This is device-specific guidance, not a detected restriction. Android does not expose a universal API for these OEM controls.
-                    </SSDSText>
+                  <SSDSCard variant="outlined" style={{ padding: 0, overflow: 'hidden' }}>
+                    <Pressable onPress={() => setOemGuidanceExpanded((expanded) => !expanded)} style={[styles.rowBetween, { padding: 14 }]}>
+                      <SSDSText variant="CardTitle">Background activity guidance · {nativeStatus?.deviceManufacturer}</SSDSText>
+                      <ChevronDown size={16} color={theme.textMuted} />
+                    </Pressable>
+                    {oemGuidanceExpanded ? (
+                      <View style={{ paddingHorizontal: 14, paddingBottom: 14, gap: 8 }}>
+                        <SSDSText variant="BodySecondary">{oemGuidance}</SSDSText>
+                        <SSDSText variant="Caption" color="textTertiary">
+                          This is device-specific guidance, not a detected restriction. Android does not expose a universal API for these OEM controls.
+                        </SSDSText>
+                      </View>
+                    ) : null}
                   </SSDSCard>
                 ) : null}
-                {permissionItems.map((perm) => (
-                  <PermissionStatusCard key={perm.id} perm={perm} onGrant={handleGrantPermission} theme={theme} />
+                <SSDSText variant="Overline" style={{ color: theme.textMuted, paddingHorizontal: 4 }}>
+                  ACTION NEEDED · {permissionItems.filter((perm) => perm.status !== 'Granted' && perm.status !== 'Unavailable').length}
+                </SSDSText>
+                {permissionItems.filter((perm) => perm.status !== 'Granted' && perm.status !== 'Unavailable').map((perm) => (
+                  <PermissionStatusCard
+                    key={perm.id}
+                    perm={perm}
+                    onGrant={handleGrantPermission}
+                    theme={theme}
+                    expanded={expandedPermissionId === perm.id}
+                    onToggleExpand={() => setExpandedPermissionId((current) => current === perm.id ? null : perm.id)}
+                  />
+                ))}
+                <SSDSText variant="Overline" style={{ color: theme.textMuted, paddingHorizontal: 4 }}>
+                  READY · {permissionReadyCount}
+                </SSDSText>
+                {permissionItems.filter((perm) => perm.status === 'Granted').map((perm) => (
+                  <PermissionStatusCard
+                    key={perm.id}
+                    perm={perm}
+                    onGrant={handleGrantPermission}
+                    theme={theme}
+                    expanded={expandedPermissionId === perm.id}
+                    onToggleExpand={() => setExpandedPermissionId((current) => current === perm.id ? null : perm.id)}
+                  />
                 ))}
               </View>
-              ) : (
+              ) : settingsTab === 'permissions' ? (
                 <SSDSCard variant="outlined" style={[styles.cardRounded2xl, { backgroundColor: theme.surfaceElevated, borderColor: theme.border, gap: 8 }]}>
                   <SSDSText variant="Overline" style={{ color: theme.textMuted }}>ANDROID APP BLOCKING UNAVAILABLE</SSDSText>
                   <Text style={[styles.text10Muted, { color: theme.textSecondary }]}>
                     Web Preview can run a focus timer, but it cannot discover apps, monitor Android permissions, or block apps.
                   </Text>
                 </SSDSCard>
-              )}
+              ) : null}
             </ScrollView>
           </View>
         );
@@ -3175,10 +3347,12 @@ export default function FocusLockScreen() {
   };
 
   return (
-    <Shell active="Dashboard" title="" scroll={false} fitContentToBottomNav onAndroidBack={handleAndroidBack}>
+    <Shell active="Dashboard" title="" scroll={false} onAndroidBack={handleAndroidBack}>
       <StatusBar barStyle={isDark ? 'light-content' : 'dark-content'} backgroundColor={theme.screenBg} />
 
-      <SSDSSurface variant="flat" style={styles.flex1}>{renderScreenContent()}</SSDSSurface>
+      <SafeAreaView edges={['bottom']} style={[styles.flex1, { backgroundColor: theme.screenBg }]}>
+        <SSDSSurface variant="flat" style={styles.flex1}>{renderScreenContent()}</SSDSSurface>
+      </SafeAreaView>
 
       {/* Temporary Reminder Suspension Modal */}
       <Modal visible={suspendTargetApp !== null} transparent animationType="fade">
@@ -3217,6 +3391,32 @@ export default function FocusLockScreen() {
         </View>
       </Modal>
 
+      <Modal visible={limitTargetApp !== null} transparent animationType="fade">
+        <View style={styles.modalBackdropCenter}>
+          <View style={[styles.centerModalCard, { backgroundColor: theme.cardBg, borderColor: theme.border, gap: 10 }]}>
+            <Text style={[styles.textBaseExtraBold, { color: theme.textPrimary }]}>
+              Daily limit · {limitTargetApp?.name}
+            </Text>
+            <Text style={[styles.textXsMutedCenter, { color: theme.textMuted }]}>
+              Choose a daily usage reminder for this installed app.
+            </Text>
+            {APP_DAILY_LIMIT_PRESETS_MINS.map((minutes) => (
+              <SSDSButton
+                key={minutes}
+                variant={(appLimits[limitTargetApp?.pkg ?? ''] ?? 0) === minutes ? 'primary' : 'secondary'}
+                fullWidth
+                onPress={() => {
+                  if (limitTargetApp) handleSetAppLimit(limitTargetApp, minutes);
+                }}
+              >
+                {minutes === 0 ? 'No daily limit' : `${minutes} minutes per day`}
+              </SSDSButton>
+            ))}
+            <SSDSButton variant="outline" fullWidth onPress={() => setLimitTargetApp(null)}>Cancel</SSDSButton>
+          </View>
+        </View>
+      </Modal>
+
       {/* Extreme Mode Confirmation Modal */}
       <Modal visible={pendingExtremeConfirm} transparent animationType="fade">
         <View style={styles.modalBackdropCenter}>
@@ -3241,6 +3441,8 @@ export default function FocusLockScreen() {
                 variant="destructive"
                 onPress={() => {
                   setStrictLevel(3);
+                  setSelectedModeId('deep');
+                  setHasUnsavedChanges(true);
                   setPendingExtremeConfirm(false);
                   showToast('Extreme Mode Armed');
                 }}
@@ -3544,6 +3746,13 @@ const styles = StyleSheet.create({
   timerCenterOverlay: { position: 'absolute', alignItems: 'center', justifyContent: 'center', paddingHorizontal: 16 },
   timerLabel: { fontSize: 10, fontWeight: '700', letterSpacing: 1.6, color: '#94A3B8', marginBottom: 4 },
   timerDigits: { fontSize: 36, fontWeight: '800', fontVariant: ['tabular-nums'] },
+  redirectNotice: { width: '100%', flexDirection: 'row', alignItems: 'center', gap: 8, padding: 10, borderWidth: 1, borderRadius: 12 },
+  emptyAllowedCard: { alignItems: 'center', gap: 10, padding: 18, borderWidth: 1, borderStyle: 'dashed', borderRadius: 16 },
+  allowedAppsGrid: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', gap: 8 },
+  allowedAppItem: { width: '22%', alignItems: 'center', gap: 6, paddingVertical: 8, paddingHorizontal: 4, borderRadius: 12, borderWidth: 1 },
+  allowedAppIcon: { width: 42, height: 42, borderRadius: 11 },
+  appFallbackIcon: { alignItems: 'center', justifyContent: 'center' },
+  restrictionDock: { paddingHorizontal: 16, paddingTop: 10, paddingBottom: 12, borderTopWidth: StyleSheet.hairlineWidth },
 
   // Modes & Apps
   modeCard: { borderRadius: 16, borderWidth: 1, padding: 14, flexDirection: 'row', alignItems: 'flex-start', gap: 12 },

@@ -1,5 +1,10 @@
 import { describe, expect, it } from '@jest/globals';
-import { getAndroidBackTarget, getNotificationNavigationRoute, normalizeFocusLockPath } from '../lib/navigation';
+import {
+  getAndroidBackTarget,
+  getNotificationNavigationRoute,
+  normalizeFocusLockPath,
+  shouldHideAppShell,
+} from '../lib/navigation';
 
 describe('Android back targets', () => {
   it('normalizes the legacy Focus Lock deep link to the canonical route', () => {
@@ -38,6 +43,11 @@ describe('Android back targets', () => {
 
   it('leaves Android back handling to the system on the dashboard', () => {
     expect(getAndroidBackTarget('DashboardRoot', ['DashboardRoot'])).toBeNull();
+  });
+
+  it('uses the Focus Lock screen shell and previous-route back behavior', () => {
+    expect(shouldHideAppShell('FocusLock')).toBe(true);
+    expect(getAndroidBackTarget('FocusLock', ['DashboardRoot', 'Settings'])).toBeNull();
   });
 
   it('keeps Settings and App Guide return navigation stable across repeated opens', () => {

@@ -12,6 +12,7 @@ export type FocusLockSnapshot = {
   activeProfileId?: string;
   selectedModeId?: string;
   strictLevel?: number;
+  syncPomodoro?: boolean;
   blockedAttemptsToday?: number;
   focusPoints?: number;
   sessionStartTime?: string | null;
@@ -33,6 +34,7 @@ export async function readFocusLockSnapshot(userId?: string | null): Promise<Foc
       activeProfileId: typeof record.activeProfileId === 'string' ? record.activeProfileId : undefined,
       selectedModeId: typeof record.selectedModeId === 'string' ? record.selectedModeId : undefined,
       strictLevel: typeof record.strictLevel === 'number' && Number.isFinite(record.strictLevel) ? record.strictLevel : undefined,
+      syncPomodoro: typeof record.syncPomodoro === 'boolean' ? record.syncPomodoro : undefined,
       blockedAttemptsToday: typeof record.blockedAttemptsToday === 'number' && Number.isFinite(record.blockedAttemptsToday) ? record.blockedAttemptsToday : undefined,
       focusPoints: typeof record.focusPoints === 'number' && Number.isFinite(record.focusPoints) ? record.focusPoints : undefined,
       sessionStartTime: typeof record.sessionStartTime === 'string' ? record.sessionStartTime : null,

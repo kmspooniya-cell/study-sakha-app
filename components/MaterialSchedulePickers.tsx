@@ -21,10 +21,11 @@ import { Ionicons } from '@expo/vector-icons';
 import { useTheme } from '../lib/theme';
 
 export type SchedulePickerTarget = 'start' | 'end';
+export type ScheduleDatePickerTarget = SchedulePickerTarget | 'repeatEnd';
 
 interface MaterialDatePickerModalProps {
   visible: boolean;
-  target: SchedulePickerTarget;
+  target: ScheduleDatePickerTarget;
   value: Date;
   onCancel: () => void;
   onConfirm: (date: Date) => void;
@@ -80,6 +81,7 @@ function clampYearDate(date: Date, year: number): Date {
 
 export function MaterialDatePickerModal({ visible, target, value, onCancel, onConfirm }: MaterialDatePickerModalProps) {
   const palette = useSafePickerPalette();
+  const targetLabel = target === 'repeatEnd' ? 'REPEAT END' : target.toUpperCase();
   const [selected, setSelected] = useState<Date>(value);
   const [month, setMonth] = useState(() => localDate(value.getFullYear(), value.getMonth(), 1));
   const [yearView, setYearView] = useState(false);
@@ -127,7 +129,7 @@ export function MaterialDatePickerModal({ visible, target, value, onCancel, onCo
               <TouchableOpacity onPress={() => setYearView(true)} accessibilityLabel="Choose year">
                 <Text style={styles.yearText}>{selected.getFullYear()}</Text>
               </TouchableOpacity>
-              <View style={styles.targetBadge}><Text style={styles.targetBadgeText}>{target.toUpperCase()} DATE</Text></View>
+              <View style={styles.targetBadge}><Text style={styles.targetBadgeText}>{targetLabel} DATE</Text></View>
             </View>
             <TouchableOpacity onPress={() => setYearView(false)} accessibilityLabel="Return to month calendar">
               <Text style={styles.selectedDateText}>{formatShortCalendarDate(selected)}</Text>

@@ -238,13 +238,20 @@ function FocusCenterContent({ focus }: { focus: FocusSessionContextValue }) {
       navigation.setParams({ focusSession: undefined });
       return;
     }
-    const startUnifiedSession = async (timerOnly = false) => {
+    const startUnifiedSession = async () => {
       if (startInFlightRef.current) return;
       startInFlightRef.current = true;
       const unifiedId = incoming.sessionId ?? createFocusSessionId();
-      const setup = { ...incoming, sessionId: unifiedId, focusLock: incoming.focusLock ? { ...incoming.focusLock, enabled: timerOnly ? false : incoming.focusLock.enabled } : incoming.focusLock };
+      let nativeSessionStarted = false;
+      const setup = {
+        ...incoming,
+        sessionId: unifiedId,
+        focusLock: Platform.OS === 'android'
+          ? { ...(incoming.focusLock ?? { enabled: true }), enabled: true, strategy: 'allow' as const }
+          : incoming.focusLock,
+      };
       try {
-        if (setup.focusLock?.enabled && Platform.OS === 'android') {
+        if (Platform.OS === 'android') {
           setBlockingStatus('starting');
           const [status, snapshot, apps] = await Promise.all([
             focusLockNative?.getBlockingStatus(),
@@ -254,12 +261,24 @@ function FocusCenterContent({ focus }: { focus: FocusSessionContextValue }) {
           if (!focusLockNative || !status?.accessibilityEnabled || !status.serviceRunning) {
             throw new Error(status?.accessibilityEnabled ? 'Accessibility monitoring is disconnected.' : 'Enable the Focus Lock Accessibility service first.');
           }
-          const selected = setup.focusLock.selectedAppIds ?? snapshot?.selectedAppIds ?? [];
-          const strategy = setup.focusLock.strategy ?? snapshot?.appStrategy ?? 'block';
+          const configuredStrategy = incoming.focusLock?.strategy ?? snapshot?.appStrategy ?? 'block';
+          const selected = configuredStrategy === 'allow'
+            ? incoming.focusLock?.selectedAppIds ?? snapshot?.selectedAppIds ?? []
+            : [];
+          const strategy = 'allow';
+          setup.focusLock = {
+            ...setup.focusLock,
+            enabled: true,
+            strategy,
+            selectedAppIds: selected,
+            syncPomodoro: incoming.focusLock?.syncPomodoro ?? snapshot?.syncPomodoro ?? true,
+          };
           const packages = resolveEffectiveBlockedPackages(apps.map((app) => ({ id: app.packageId, pkg: app.packageId })), selected, strategy, false);
-          if (packages.length === 0) throw new Error('Choose at least one installed app in Focus Lock settings.');
           const startedAt = Date.now();
-          const endsAt = startedAt + Math.max(1, setup.durationMinutes) * 60_000;
+          const protectionDurationMs = setup.mode === 'stopwatch'
+            ? 30 * 24 * 60 * 60 * 1000
+            : Math.max(1, setup.durationMinutes) * 60_000;
+          const endsAt = startedAt + protectionDurationMs;
           const native = await focusLockNative.startBlockingSession({
             sessionId: unifiedId,
             userId: focusLockUserId ?? 'local-user',
@@ -270,6 +289,7 @@ function FocusCenterContent({ focus }: { focus: FocusSessionContextValue }) {
             strategy,
           });
           if (native.id !== unifiedId || native.status !== 'active') throw new Error('Android did not confirm active blocking.');
+          nativeSessionStarted = true;
           setBlockedAppsCount(new Set(native.packageIds).size);
           setBlockingStatus('active');
         } else {
@@ -279,12 +299,16 @@ function FocusCenterContent({ focus }: { focus: FocusSessionContextValue }) {
         startSession(setup, route.params?.roomFocus ?? null);
         navigation.setParams({ focusSession: undefined });
       } catch (error) {
-        const message = error instanceof Error ? error.message : 'Android blocking could not start.';
+        if (nativeSessionStarted) {
+          void focusLockNative?.stopBlockingSession(unifiedId, true).catch((cleanupError) => {
+            console.error('[FocusCenter] Failed to clean up Focus Lock after timer startup failed.', cleanupError);
+          });
+        }
+        const message = error instanceof Error ? error.message : 'Focus Timer protection could not start.';
         setBlockingStatus('unavailable');
         setBlockingError(message);
-        Alert.alert('Focus Lock unavailable', `${message}\n\nStart this session as a timer only?`, [
-          { text: 'Open settings', onPress: () => navigation.navigate('FocusLock') },
-          { text: 'Timer only', onPress: () => { void startUnifiedSession(true); } },
+        Alert.alert('Focus Timer unavailable', `${message}\n\nEnable Android Focus Lock protection before starting a timer.`, [
+          { text: 'Open Focus Lock', onPress: () => navigation.navigate('FocusLock') },
           { text: 'Cancel', style: 'cancel' },
         ]);
       } finally {
@@ -351,6 +375,35 @@ function FocusCenterContent({ focus }: { focus: FocusSessionContextValue }) {
   ]));
 
   const currentSession = session;
+  useEffect(() => {
+    if (
+      !session?.focusLock?.enabled ||
+      session.mode !== 'pomodoro' ||
+      session.focusLock.syncPomodoro === false ||
+      (session.phase !== 'focus' && session.phase !== 'break') ||
+      Platform.OS !== 'android' ||
+      !focusLockNative
+    ) return undefined;
+    const nativeModule = focusLockNative;
+    let active = true;
+    const syncBlockingPhase = async () => {
+      const blocking = await nativeModule.getActiveSession();
+      if (!active || !blocking || blocking.id !== session.id) return;
+      if (session.phase === 'break' && blocking.status === 'active') {
+        if (!nativeModule.pauseBlockingSession) throw new Error('Android cannot pause Focus Lock for a Pomodoro break.');
+        await nativeModule.pauseBlockingSession(session.id);
+      } else if (session.phase === 'focus' && blocking.status === 'paused') {
+        if (!nativeModule.resumeBlockingSession) throw new Error('Android cannot resume Focus Lock after a Pomodoro break.');
+        await nativeModule.resumeBlockingSession(session.id);
+      }
+    };
+    void syncBlockingPhase().catch((error) => {
+      console.error('[FocusCenter] Focus Lock could not sync with the Pomodoro phase.', error);
+      setBlockingError('Focus Lock could not sync with the Pomodoro phase.');
+    });
+    return () => { active = false; };
+  }, [session?.focusLock?.enabled, session?.focusLock?.syncPomodoro, session?.id, session?.mode, session?.phase]);
+
   const focusTimerController: FocusTimerController | null = currentSession ? {
     totalSeconds: isOnBreak
       ? currentSession.breakDurationSeconds ?? breakSeconds

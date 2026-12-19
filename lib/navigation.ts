@@ -81,7 +81,13 @@ export type AppStackParamList = {
     message: string;
     groupSyncWarning?: string;
   };
-  FocusLock: (HeaderParams & { emergencyPkg?: string }) | undefined;
+  FocusLock: (HeaderParams & {
+    emergencyPkg?: string;
+    showRestriction?: boolean;
+    blockedPackageId?: string;
+    blockedAppName?: string;
+    openAllowedApps?: boolean;
+  }) | undefined;
   Profile: OptionalScreenParams;
   Settings: (HeaderParams & { openDetail?: string }) | undefined;
   AppGuide: OptionalScreenParams;
@@ -135,7 +141,7 @@ const APP_BACK_TARGETS: Partial<Record<AppStackRouteName, AppStackRouteName>> = 
 
 export function shouldHideAppShell(routeName?: string, params?: unknown): boolean {
   if (!routeName) return false;
-  if (routeName === 'Notifications' || routeName === 'NotificationSettings') return true;
+  if (routeName === 'Notifications' || routeName === 'NotificationSettings' || routeName === 'FocusLock') return true;
   if (routeName === 'Groups' && params && typeof params === 'object' && 'fullScreen' in params) {
     return Boolean((params as { fullScreen?: boolean }).fullScreen);
   }
@@ -146,7 +152,7 @@ export function getAndroidBackTarget(
   currentRoute: AppStackRouteName,
   previousRoutes: readonly AppStackRouteName[]
 ): AppStackRouteName | null {
-  if (currentRoute === 'DashboardRoot') return null;
+  if (currentRoute === 'DashboardRoot' || currentRoute === 'FocusLock') return null;
   if (currentRoute === 'NoteEditor' || currentRoute === 'BookReader') {
     return previousRoutes.at(-1) ?? 'DashboardRoot';
   }

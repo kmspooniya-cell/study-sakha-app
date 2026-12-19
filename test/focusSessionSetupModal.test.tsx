@@ -72,6 +72,27 @@ function setupModal() {
   );
 }
 
+function PomodoroSetupHarness({ onContinue }: { onContinue: (value: unknown) => void }) {
+  const [value, setValue] = React.useState({
+    mode: 'timer' as 'timer' | 'pomodoro',
+    durationMinutes: 25,
+    selection: null,
+    tag: '',
+    task: null,
+  });
+  return (
+    <SafeAreaProvider initialMetrics={{ frame: { x: 0, y: 0, width: 390, height: 844 }, insets: { top: 24, right: 0, bottom: 20, left: 0 } }}>
+      <FocusSessionSetupModal
+        visible
+        value={value}
+        onChange={setValue as never}
+        onClose={jest.fn()}
+        onContinue={onContinue as never}
+      />
+    </SafeAreaProvider>
+  );
+}
+
 describe('Focus Session Setup schedule picker', () => {
   beforeEach(() => {
     mockState = {
@@ -87,7 +108,7 @@ describe('Focus Session Setup schedule picker', () => {
 
   it('opens the schedule bottom sheet with only the selected Missed or Upcoming plans', () => {
     const view = setupModal();
-    fireEvent.press(view.getByText('Add from Schedule'));
+    fireEvent.press(view.getByText('From Schedule'));
 
     expect(view.getByRole('tab', { name: 'Upcoming' })).toBeTruthy();
     expect(view.getByText('Upcoming Plan')).toBeTruthy();
@@ -106,7 +127,7 @@ describe('Focus Session Setup schedule picker', () => {
       plannerTaskStudySeconds: {},
     } as Partial<State>;
     const view = setupModal();
-    fireEvent.press(view.getByText('Add from Schedule'));
+    fireEvent.press(view.getByText('From Schedule'));
 
     expect(view.getByText('No upcoming plans')).toBeTruthy();
     expect(view.getByText('Add a plan in Study Planner to see it here.')).toBeTruthy();
@@ -114,5 +135,19 @@ describe('Focus Session Setup schedule picker', () => {
     fireEvent.press(view.getByRole('tab', { name: 'Missed' }));
     expect(view.getByText('No missed plans')).toBeTruthy();
     expect(view.getByText('You’re all caught up with past plans.')).toBeTruthy();
+  });
+
+  it('passes custom Pomodoro focus, break and round values when continuing', () => {
+    const onContinue = jest.fn();
+    const view = render(<PomodoroSetupHarness onContinue={onContinue} />);
+    fireEvent.press(view.getByText('Pomodoro'));
+    fireEvent.press(view.getByText('50 / 10'));
+    fireEvent.press(view.getByText('6×'));
+    fireEvent.press(view.getByText('Continue to Full Focus'));
+    expect(onContinue).toHaveBeenCalledWith(expect.objectContaining({
+      mode: 'pomodoro',
+      pomodoro: { focusMinutes: 50, breakMinutes: 10, rounds: 6 },
+      durationMinutes: 300,
+    }));
   });
 });

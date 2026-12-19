@@ -1,6 +1,6 @@
 import { describe, expect, it } from '@jest/globals';
 import type { PlannerScheduleItem, State } from '../lib/store';
-import { createDateWheelOptions } from '../components/GeminiPlannerSchedule';
+import { createDateWheelOptions, getNextRepeatOccurrence } from '../components/GeminiPlannerSchedule';
 import {
   getPlannerScheduleOccurrence,
   getPlannerScheduleOccurrences,
@@ -27,6 +27,46 @@ function makeState(overrides: Partial<State> = {}) {
 }
 
 describe('schedule plan occurrences', () => {
+  it('defaults Repeat End to the next daily occurrence on or after today', () => {
+    const next = getNextRepeatOccurrence(
+      new Date(2026, 11, 14),
+      'Every day',
+      { every: 1, unit: 'day', weekdays: [] },
+      new Date(2026, 11, 19),
+    );
+    const futureStartNext = getNextRepeatOccurrence(
+      new Date(2026, 11, 22),
+      'Every day',
+      { every: 1, unit: 'day', weekdays: [] },
+      new Date(2026, 11, 19),
+    );
+
+    expect(next).toEqual(new Date(2026, 11, 20));
+    expect(futureStartNext).toEqual(new Date(2026, 11, 23));
+  });
+
+  it('keeps biweekly weekday defaults aligned with the Start date cadence', () => {
+    const next = getNextRepeatOccurrence(
+      new Date(2026, 11, 7),
+      'Every 2 weeks',
+      { every: 2, unit: 'week', weekdays: [1] },
+      new Date(2026, 11, 20),
+    );
+
+    expect(next).toEqual(new Date(2026, 11, 21));
+  });
+
+  it('clamps a custom monthly occurrence to the target month end', () => {
+    const next = getNextRepeatOccurrence(
+      new Date(2026, 0, 31),
+      'Custom',
+      { every: 1, unit: 'month', weekdays: [] },
+      new Date(2026, 1, 10),
+    );
+
+    expect(next).toEqual(new Date(2026, 1, 28));
+  });
+
   it('generates date-wheel entries through December 31, 2035 with full date labels', () => {
     const options = createDateWheelOptions(new Date(2026, 11, 11));
     const dateKeys = new Set(options.map((option) => option.key));

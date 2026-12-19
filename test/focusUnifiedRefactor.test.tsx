@@ -214,7 +214,7 @@ describe('Part 1: Inline Custom Duration Input', () => {
     const view = render(<Harness onContinue={onContinue} />);
 
     expect(view.getByText('15m')).toBeTruthy();
-    expect(view.getByText('25m')).toBeTruthy();
+    expect(view.getAllByText('25m').length).toBeGreaterThan(0);
     expect(view.getByText('40m')).toBeTruthy();
     expect(view.getByText('Custom')).toBeTruthy();
     expect(view.queryByText('CUSTOM DURATION (MINUTES)')).toBeNull();
@@ -274,7 +274,7 @@ describe('Part 1: Inline Custom Duration Input', () => {
 
     const onContinue = jest.fn();
     const view = render(<Harness onContinue={onContinue} />);
-    fireEvent.press(view.getByText('Add from Schedule'));
+    fireEvent.press(view.getByText('From Schedule'));
     fireEvent.press(view.getByText('Polity Revision'));
 
     const input = view.getByLabelText('Custom duration minutes');

@@ -4,6 +4,7 @@ import { renderWithSSDS } from './ssdsTestUtils';
 import { beforeEach, describe, expect, it, jest } from '@jest/globals';
 
 let mockScheme: 'light' | 'dark' = 'light';
+let mockRouteParams: Record<string, unknown> = {};
 const mockDispatch = jest.fn();
 const mockNavigate = jest.fn();
 
@@ -18,7 +19,7 @@ jest.mock('@react-navigation/native', () => {
   return {
     useFocusEffect: (callback: () => void | (() => void)) => React.useEffect(callback, [callback]),
     useNavigation: () => navigation,
-    useRoute: () => ({ params: {} }),
+    useRoute: () => ({ params: mockRouteParams }),
   };
 });
 
@@ -96,114 +97,85 @@ describe('FocusLockScreen UI cleanup & feature removal', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     mockScheme = 'light';
+    mockRouteParams = {};
   });
 
-  it('renders only Blocking Profiles, Discipline Controls (5 items), and Android Protection Readiness', async () => {
+  it('renders the redesigned four-card Focus Lock dashboard and Android readiness', async () => {
     const view = renderWithSSDS(<FocusLockScreen />);
 
     await waitFor(() => {
-      expect(view.getByText('BLOCKING PROFILES')).toBeTruthy();
+      expect(view.getByText('DISCIPLINE CONTROLS')).toBeTruthy();
     });
 
-    // 1. Blocking Profiles (without Manage Apps button)
-    expect(view.queryByText(/Manage Apps/)).toBeNull();
-
-    // 2. Discipline Controls (only the 5 retained cards)
-    expect(view.getByText('DISCIPLINE CONTROLS')).toBeTruthy();
-    expect(view.getByText('Blocking Modes')).toBeTruthy();
+    expect(view.getByText('Lock Mode & Strictness')).toBeTruthy();
     expect(view.getByText('App Selection')).toBeTruthy();
-    expect(view.getByText('Strict Mode')).toBeTruthy();
     expect(view.getByText('Focus Analytics')).toBeTruthy();
     expect(view.getByText('Web & Shorts')).toBeTruthy();
-
-    // 3. Android Protection Readiness
     expect(view.getByText('Android Protection Readiness')).toBeTruthy();
-
-    // Removed sections & features must not appear anywhere
-    expect(view.queryByText('Ready to Focus')).toBeNull();
-    expect(view.queryByText('Blocked Apps')).toBeNull();
-    expect(view.queryByText('Duration')).toBeNull();
-    expect(view.queryByText('Blocked Today')).toBeNull();
-    expect(view.queryByText('Quick Focus Lock')).toBeNull();
-    expect(view.queryByText('Instant Start')).toBeNull();
-    expect(view.queryByText('START FOCUS LOCK')).toBeNull();
-    expect(view.queryByText('Sakha Owl • Ready to Guard')).toBeNull();
-    expect(view.queryByText('Preview Intervention Screen')).toBeNull();
-    expect(view.queryByText('Sakha AI →')).toBeNull();
-    expect(view.queryByText('Usage Rules')).toBeNull();
-    expect(view.queryByText('Smart Schedules')).toBeNull();
-    expect(view.queryByText('Smart Breaks')).toBeNull();
-    expect(view.queryByText('Study Sakha Exclusive Suite')).toBeNull();
-    expect(view.queryByTestId('focus-lock-start-button')).toBeNull();
-    expect(view.queryByTestId('focus-lock-open-focus-centre')).toBeNull();
-    expect(view.getByText('Save')).toBeTruthy();
-    expect(view.queryByText('Save Profile')).toBeNull();
-    expect(view.queryByText('Open Focus Centre')).toBeNull();
-    expect(view.queryByText('Set up Android protection')).toBeNull();
+    expect(view.queryByText('BLOCKING PROFILES')).toBeNull();
+    expect(view.queryByText('Blocking Modes')).toBeNull();
+    expect(view.queryByText('Strict Mode')).toBeNull();
     expect(mockNavigate).not.toHaveBeenCalled();
   });
 
-  it('opens each retained Discipline Controls screen correctly', async () => {
+  it('opens each Discipline Controls screen correctly', async () => {
     const view = renderWithSSDS(<FocusLockScreen />);
 
     await waitFor(() => {
-      expect(view.getByText('Blocking Modes')).toBeTruthy();
+      expect(view.getByText('Lock Mode & Strictness')).toBeTruthy();
     });
 
-    fireEvent.press(view.getByText('Blocking Modes'));
-    expect(view.getByText('Choose how Study Sakha enforces protection')).toBeTruthy();
+    fireEvent.press(view.getByText('Lock Mode & Strictness'));
+    expect(view.getByText('Choose discipline level and safety friction')).toBeTruthy();
+    fireEvent.press(view.getByLabelText('Go back'));
 
-    // Verify dark mode also renders cleanly
+    fireEvent.press(view.getByText('App Selection'));
+    expect(view.getByText('App Management')).toBeTruthy();
+    fireEvent.press(view.getByLabelText('Go back'));
+
+    fireEvent.press(view.getByText('Focus Analytics'));
+    expect(view.getByText('Actual usage vs blocked attempts kept separate')).toBeTruthy();
+    fireEvent.press(view.getByLabelText('Go back'));
+
+    fireEvent.press(view.getByText('Web & Shorts'));
+    expect(view.getByText('Content & Web Filtering')).toBeTruthy();
+
     mockScheme = 'dark';
     const darkView = renderWithSSDS(<FocusLockScreen />);
-    await waitFor(() => {
-      expect(darkView.getByText('App Selection')).toBeTruthy();
-    });
-    fireEvent.press(darkView.getByText('App Selection'));
-    expect(darkView.getByText('App Management')).toBeTruthy();
-
-    // Strict Mode
-    const strictView = renderWithSSDS(<FocusLockScreen />);
-    await waitFor(() => {
-      expect(strictView.getByText('Strict Mode')).toBeTruthy();
-    });
-    fireEvent.press(strictView.getByText('Strict Mode'));
-    expect(strictView.getByText('Configure discipline friction & safeguards')).toBeTruthy();
-
-    // Focus Analytics
-    const analyticsView = renderWithSSDS(<FocusLockScreen />);
-    await waitFor(() => {
-      expect(analyticsView.getByText('Focus Analytics')).toBeTruthy();
-    });
-    fireEvent.press(analyticsView.getByText('Focus Analytics'));
-    expect(analyticsView.getByText('Actual usage vs blocked attempts kept separate')).toBeTruthy();
-
-    // Web & Shorts
-    const contentView = renderWithSSDS(<FocusLockScreen />);
-    await waitFor(() => {
-      expect(contentView.getByText('Web & Shorts')).toBeTruthy();
-    });
-    fireEvent.press(contentView.getByText('Web & Shorts'));
-    expect(contentView.getByText('Content & Web Filtering')).toBeTruthy();
+    expect(darkView.getByText('Lock Mode & Strictness')).toBeTruthy();
   });
 
-  it('sizes all five Discipline Controls cards evenly at narrow, medium, and wide widths', async () => {
+  it('sizes the four Discipline Controls cards evenly at narrow, medium, and wide widths', async () => {
     const view = renderWithSSDS(<FocusLockScreen />);
-    const cardIds = ['modes', 'apps', 'strict', 'analytics', 'content'];
+    const cardIds = ['strict', 'apps', 'analytics', 'content'];
 
     await waitFor(() => {
       expect(view.getByTestId('focus-lock-discipline-grid')).toBeTruthy();
     });
 
-    for (const [gridWidth, expectedCardWidth] of [[240, 240], [320, 155], [630, 310], [640, 120], [800, 152]]) {
+    for (const [gridWidth, expectedCardWidth] of [[240, 240], [320, 155], [630, 310], [640, 315], [800, 395]]) {
       fireEvent(view.getByTestId('focus-lock-discipline-grid'), 'layout', {
         nativeEvent: { layout: { x: 0, y: 0, width: gridWidth } },
       });
 
       await waitFor(() => {
         expect(cardIds.map((id) => view.getByTestId(`focus-lock-discipline-card-${id}`).props.style[1].width))
-          .toEqual(Array(5).fill(expectedCardWidth));
+          .toEqual(Array(4).fill(expectedCardWidth));
       });
     }
+  });
+
+  it('shows the restriction empty state and opens Allowed Apps directly', async () => {
+    mockRouteParams = { showRestriction: true, blockedAppName: 'Video App' };
+    const view = renderWithSSDS(<FocusLockScreen />);
+
+    await waitFor(() => {
+      expect(view.getByText('No Allowed Apps')).toBeTruthy();
+    });
+    expect(view.getByText(/Video App is not allowed during Focus Timer/)).toBeTruthy();
+
+    fireEvent.press(view.getByText('Select Allowed Apps'));
+    expect(view.getByText('App Management')).toBeTruthy();
+    expect(view.getByText(/Allowed Apps/)).toBeTruthy();
   });
 });

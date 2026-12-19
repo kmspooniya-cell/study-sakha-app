@@ -83,6 +83,11 @@ export type ActiveFocusSession = {
   endRequested: boolean;
   /** Configuration only; native enforcement remains authoritative on Android. */
   focusLock?: FocusLockSessionConfig;
+  pomodoro?: {
+    focusMinutes: number;
+    breakMinutes: number;
+    rounds: number;
+  };
   pendingRecord?: CompletionRecord;
 };
 
@@ -134,13 +139,30 @@ export function isValidFocusSessionSetup(value: unknown): value is FocusSessionS
   if (value.selection !== null && value.selection !== 'manual' && value.selection !== 'schedule') return false;
   if (typeof value.tag !== 'string') return false;
   if (value.tagType !== undefined && value.tagType !== 'subject' && value.tagType !== 'activity') return false;
+  if (value.pomodoro !== undefined) {
+    if (!isRecord(value.pomodoro)) return false;
+    if (!isNonNegativeFiniteNumber(value.pomodoro.focusMinutes) ||
+      value.pomodoro.focusMinutes < 5 ||
+      value.pomodoro.focusMinutes > 120) return false;
+    if (!isNonNegativeFiniteNumber(value.pomodoro.breakMinutes) ||
+      value.pomodoro.breakMinutes < 1 ||
+      value.pomodoro.breakMinutes > 45) return false;
+    if (!Number.isInteger(value.pomodoro.rounds) ||
+      ![2, 3, 4, 6].includes(value.pomodoro.rounds)) return false;
+  }
   if (value.startInBreak !== undefined && typeof value.startInBreak !== 'boolean') return false;
   if (value.focusLock !== undefined) {
     if (!isRecord(value.focusLock) || typeof value.focusLock.enabled !== 'boolean') return false;
     if (value.focusLock.profileId !== undefined && typeof value.focusLock.profileId !== 'string') return false;
     if (value.focusLock.strategy !== undefined && value.focusLock.strategy !== 'block' && value.focusLock.strategy !== 'allow') return false;
-    if (value.focusLock.strictLevel !== undefined && (!Number.isInteger(value.focusLock.strictLevel) || value.focusLock.strictLevel < 1 || value.focusLock.strictLevel > 3)) return false;
+    if (value.focusLock.strictLevel !== undefined && (
+      typeof value.focusLock.strictLevel !== 'number' ||
+      !Number.isInteger(value.focusLock.strictLevel) ||
+      value.focusLock.strictLevel < 1 ||
+      value.focusLock.strictLevel > 3
+    )) return false;
     if (value.focusLock.selectedAppIds !== undefined && (!Array.isArray(value.focusLock.selectedAppIds) || !value.focusLock.selectedAppIds.every((id) => typeof id === 'string'))) return false;
+    if (value.focusLock.syncPomodoro !== undefined && typeof value.focusLock.syncPomodoro !== 'boolean') return false;
   }
   if (
     value.scheduleOccurrenceId !== undefined &&
@@ -177,7 +199,17 @@ export function isActiveFocusSession(value: unknown): value is ActiveFocusSessio
     (value.groupId === null || typeof value.groupId === 'string') &&
     typeof value.sessionLabel === 'string' &&
     typeof value.endRequested === 'boolean' &&
-    (value.focusLock === undefined || (isRecord(value.focusLock) && typeof value.focusLock.enabled === 'boolean')) &&
+    (value.focusLock === undefined || (
+      isRecord(value.focusLock) &&
+      typeof value.focusLock.enabled === 'boolean' &&
+      (value.focusLock.syncPomodoro === undefined || typeof value.focusLock.syncPomodoro === 'boolean')
+    )) &&
+    (value.pomodoro === undefined || (
+      isRecord(value.pomodoro) &&
+      isNonNegativeFiniteNumber(value.pomodoro.focusMinutes) &&
+      isNonNegativeFiniteNumber(value.pomodoro.breakMinutes) &&
+      Number.isInteger(value.pomodoro.rounds)
+    )) &&
     (value.pendingRecord === undefined || isCompletionRecord(value.pendingRecord));
 }
 
@@ -537,7 +569,10 @@ export function FocusSessionProvider({
       resumePhase: null,
       breakElapsedMilliseconds: 0,
       breakStartedAt: setup.startInBreak ? now : null,
-      breakDurationSeconds: (storeState.settings?.shortBreakMinutes ?? 5) * 60,
+      breakDurationSeconds: setup.mode === 'pomodoro'
+        ? (setup.pomodoro?.breakMinutes ?? storeState.settings?.shortBreakMinutes ?? 5) * 60
+        : (storeState.settings?.shortBreakMinutes ?? 5) * 60,
+      ...(setup.pomodoro ? { pomodoro: setup.pomodoro } : {}),
       subject,
       activity,
       topic: getTaskTitle(task),
@@ -1042,7 +1077,7 @@ export function FocusSessionProvider({
         breakElapsedMilliseconds: 0,
         breakStartedAt: now,
         breakDurationSeconds: (current.mode === 'pomodoro'
-          ? storeState.settings?.longBreakMinutes ?? 15
+          ? current.pomodoro?.breakMinutes ?? storeState.settings?.longBreakMinutes ?? 15
           : storeState.settings?.shortBreakMinutes ?? 5) * 60,
       };
       publishRoomUpdate(next, 'break', 'break', now);

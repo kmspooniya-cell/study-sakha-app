@@ -1,14 +1,29 @@
 package com.anonymous.agonpreview
 
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
 import android.accessibilityservice.AccessibilityService
 import android.content.Intent
 import android.content.SharedPreferences
+import android.graphics.Color
+import android.graphics.PixelFormat
+import android.graphics.drawable.GradientDrawable
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.os.Build
 import android.util.Log
+import android.view.Gravity
+import android.view.MotionEvent
+import android.view.WindowManager
+import android.widget.TextView
 import android.view.accessibility.AccessibilityEvent
 import android.view.inputmethod.InputMethodManager
+import android.net.Uri
+import android.animation.ValueAnimator
+import android.view.animation.DecelerateInterpolator
 import org.json.JSONObject
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.ThreadPoolExecutor
@@ -37,6 +52,15 @@ class FocusLockAccessibilityService : AccessibilityService() {
   @Volatile private var cachedAllowedPackages: Set<String> = emptySet()
   @Volatile private var cachedRawLimits: String? = null
   @Volatile private var cachedLimits: Map<String, Int> = emptyMap()
+  private var returnTabView: TextView? = null
+  private var returnTabParams: WindowManager.LayoutParams? = null
+  private var returnTabWindowManager: WindowManager? = null
+  private var returnTabStartX = 0f
+  private var returnTabStartY = 0f
+  private var returnTabInitialX = 0
+  private var returnTabInitialY = 0
+  private var returnTabDragged = false
+  private var returnOverlayUnavailable = false
 
   private val mainHandler = Handler(Looper.getMainLooper())
   private val usageScanExecutor = ThreadPoolExecutor(
@@ -53,7 +77,10 @@ class FocusLockAccessibilityService : AccessibilityService() {
 
   private val prefsListener = SharedPreferences.OnSharedPreferenceChangeListener { prefs, key ->
     when (key) {
-      FocusLockModule.SESSION_KEY -> reloadSessionCache(prefs.getString(FocusLockModule.SESSION_KEY, null))
+      FocusLockModule.SESSION_KEY -> {
+        reloadSessionCache(prefs.getString(FocusLockModule.SESSION_KEY, null))
+        updateReturnButtonOverlay()
+      }
       FocusLockUsageLimits.LIMITS_KEY,
       FocusLockUsageLimits.LIMITS_BY_USER_KEY,
       FocusLockProtectionSources.ACTIVE_USER_KEY -> reloadLimitsCache()
@@ -176,6 +203,7 @@ class FocusLockAccessibilityService : AccessibilityService() {
   }
 
   private fun isSystemOrIgnoredPackage(packageId: String): Boolean {
+    if (isHomeLauncherPackage(packageId) && isAllowlistSessionActive()) return false
     if (FocusLockModule.isCriticalPackageStatic(packageId)) return true
     if (packageId == "com.android.vending" || packageId == "com.google.android.packageinstaller" || packageId == "com.android.packageinstaller") {
       return false
@@ -188,6 +216,7 @@ class FocusLockAccessibilityService : AccessibilityService() {
     val packageId = event?.packageName?.toString() ?: return
     if (packageId == applicationContext.packageName) {
       if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+        removeReturnButtonOverlay()
         lastBlockedPackage = null
         currentForegroundPackage = null
         currentForegroundBaseUsedMs = 0L
@@ -207,6 +236,7 @@ class FocusLockAccessibilityService : AccessibilityService() {
         foregroundGeneration += 1
         mainHandler.removeCallbacks(limitCheckRunnable)
       }
+      updateReturnButtonOverlay()
       return
     }
 
@@ -226,8 +256,14 @@ class FocusLockAccessibilityService : AccessibilityService() {
     }
 
     evaluatePackage(packageId, isTimerTick = false, forceUsageRefresh = false)
+    updateReturnButtonOverlay()
     if (packageChanged) refreshUsageInBackground(packageId, foregroundGeneration, isTimerTick = false)
   }
+
+  private fun isAllowlistSessionActive(): Boolean =
+    cachedStrategy == "allow" &&
+      cachedSession?.optString("status") == "active" &&
+      cachedSession?.let { !FocusLockSessionTiming.isExpired(this, it) } == true
 
   private fun refreshUsageInBackground(packageId: String, generation: Long, isTimerTick: Boolean) {
     usageScanExecutor.queue.clear()
@@ -296,11 +332,7 @@ class FocusLockAccessibilityService : AccessibilityService() {
         reloadSessionCache(null)
       } else {
         val blockedBySession = if (cachedStrategy == "allow") {
-          if (cachedAllowedPackages.isNotEmpty()) {
-            !cachedAllowedPackages.contains(packageId)
-          } else {
-            cachedPackages.contains(packageId)
-          }
+          !cachedAllowedPackages.contains(packageId)
         } else {
           cachedPackages.contains(packageId)
         }
@@ -400,6 +432,10 @@ class FocusLockAccessibilityService : AccessibilityService() {
     isTimerTick: Boolean,
   ) {
     val elapsedNow = SystemClock.elapsedRealtime()
+    if (reason == "session" && isAllowlistSessionActive()) {
+      redirectToStudySakha(packageId, elapsedNow)
+      return
+    }
     if (visibleBlockingPackage == packageId || pendingBlockingPackage == packageId || failedPresentationPackage == packageId) return
     if (!isTimerTick && lastBlockedPackage == packageId && elapsedNow - lastBlockedElapsedMs < BURST_DEBOUNCE_MS) {
       Log.d(TAG, "Blocking launch debounced; scheduling retry in ${BURST_DEBOUNCE_MS}ms")
@@ -424,6 +460,268 @@ class FocusLockAccessibilityService : AccessibilityService() {
     pendingBlockingPackage = packageId
     requestBlockingActivity(intent, packageId, reason, attempt = 0)
   }
+
+  private fun redirectToStudySakha(packageId: String, elapsedNow: Long) {
+    if (lastBlockedPackage == packageId && elapsedNow - lastBlockedElapsedMs < BURST_DEBOUNCE_MS) return
+    lastBlockedPackage = packageId
+    lastBlockedElapsedMs = elapsedNow
+    val appName = runCatching {
+      packageManager.getApplicationLabel(packageManager.getApplicationInfo(packageId, 0)).toString()
+    }.getOrDefault(packageId)
+    FocusLockModule.recordBlockedAttemptGlobal(packageId)
+    FocusLockModule.emitGlobal("onAppRedirected", com.facebook.react.bridge.Arguments.createMap().apply {
+      putString("packageId", packageId)
+      putString("appName", appName)
+    })
+    val intent = packageManager.getLaunchIntentForPackage(applicationContext.packageName)
+    if (intent == null) {
+      Log.e(TAG, "Study Sakha launch intent is unavailable during Focus Timer redirect.")
+      return
+    }
+    intent.data = Uri.parse("studysakha://focus/lock").buildUpon()
+      .appendQueryParameter("showRestriction", "true")
+      .appendQueryParameter("blockedPackageId", packageId)
+      .appendQueryParameter("blockedAppName", appName)
+      .build()
+    intent.addFlags(
+      Intent.FLAG_ACTIVITY_NEW_TASK or
+        Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or
+        Intent.FLAG_ACTIVITY_SINGLE_TOP
+    )
+    runCatching { startActivity(intent) }
+      .onFailure { error -> Log.e(TAG, "Study Sakha could not be brought forward after a Focus Timer redirect.", error) }
+  }
+
+  fun updateReturnButtonOverlay(forceRetry: Boolean = false) {
+    mainHandler.post {
+      if (forceRetry) returnOverlayUnavailable = false
+      val prefs = getSharedPreferences(FocusLockModule.PREFS, MODE_PRIVATE)
+      val packageId = currentForegroundPackage
+      val shouldShow = prefs.getBoolean(FocusLockModule.RETURN_BUTTON_ENABLED_KEY, true) &&
+        isAllowlistSessionActive() &&
+        packageId != null &&
+        cachedAllowedPackages.contains(packageId)
+      if (!shouldShow) {
+        removeReturnButtonOverlay()
+        return@post
+      }
+      if (returnTabView != null) {
+        cancelReturnNotification()
+        positionReturnButtonOverlay()
+        return@post
+      }
+      if (returnOverlayUnavailable) {
+        showReturnNotification()
+        return@post
+      }
+      attachReturnButtonOverlay(prefs)
+    }
+  }
+
+  private fun attachReturnButtonOverlay(prefs: SharedPreferences) {
+    val windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
+    val darkMode = (resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
+      android.content.res.Configuration.UI_MODE_NIGHT_YES
+    val view = TextView(this).apply {
+      textSize = 13f
+      gravity = Gravity.CENTER
+      setPadding(dp(13), 0, dp(13), 0)
+      elevation = dp(8).toFloat()
+      isClickable = true
+      contentDescription = "Return to Study Sakha"
+    }
+    val initialSide = prefs.getString(FocusLockModule.RETURN_BUTTON_SIDE_KEY, "right") ?: "right"
+    styleReturnButtonEdge(view, initialSide, darkMode)
+    val params = WindowManager.LayoutParams(
+      dp(92),
+      dp(50),
+      WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+      WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+      PixelFormat.TRANSLUCENT,
+    ).apply {
+      gravity = Gravity.TOP or Gravity.LEFT
+    }
+    returnTabView = view
+    returnTabParams = params
+    returnTabWindowManager = windowManager
+    view.setOnClickListener { returnToStudySakha() }
+    val screenWidth = resources.displayMetrics.widthPixels
+    val screenHeight = resources.displayMetrics.heightPixels
+    val side = prefs.getString(FocusLockModule.RETURN_BUTTON_SIDE_KEY, "right") ?: "right"
+    val yPercent = prefs.getInt(FocusLockModule.RETURN_BUTTON_Y_PERCENT_KEY, 50).coerceIn(5, 95)
+    params.x = if (side == "left") 0 else (screenWidth - dp(92)).coerceAtLeast(0)
+    params.y = (yPercent * (screenHeight - dp(50)) / 100).coerceAtLeast(0)
+    view.setOnTouchListener { _, event ->
+      when (event.action) {
+        MotionEvent.ACTION_DOWN -> {
+          returnTabDragged = false
+          returnTabStartX = event.rawX
+          returnTabStartY = event.rawY
+          returnTabInitialX = params.x
+          returnTabInitialY = params.y
+          true
+        }
+        MotionEvent.ACTION_MOVE -> {
+          val dx = event.rawX - returnTabStartX
+          val dy = event.rawY - returnTabStartY
+          if (kotlin.math.abs(dx) > dp(5) || kotlin.math.abs(dy) > dp(5)) returnTabDragged = true
+          if (returnTabDragged) {
+            val screenWidth = resources.displayMetrics.widthPixels
+            val screenHeight = resources.displayMetrics.heightPixels
+            params.x = (returnTabInitialX + dx.toInt()).coerceIn(0, (screenWidth - view.width).coerceAtLeast(0))
+            params.y = (returnTabInitialY + dy.toInt()).coerceIn(0, (screenHeight - view.height).coerceAtLeast(0))
+            runCatching { windowManager.updateViewLayout(view, params) }
+          }
+          true
+        }
+        MotionEvent.ACTION_UP -> {
+          if (returnTabDragged) {
+            val screenWidth = resources.displayMetrics.widthPixels
+            val screenHeight = resources.displayMetrics.heightPixels
+            val centerX = params.x + view.width / 2
+            val side = if (centerX < screenWidth / 2) "left" else "right"
+            styleReturnButtonEdge(view, side, darkMode)
+            val yPercent = if (screenHeight <= view.height) 50 else {
+              ((params.y.toFloat() / (screenHeight - view.height)) * 100).toInt().coerceIn(5, 95)
+            }
+            prefs.edit()
+              .putString(FocusLockModule.RETURN_BUTTON_SIDE_KEY, side)
+              .putInt(FocusLockModule.RETURN_BUTTON_Y_PERCENT_KEY, yPercent)
+              .apply()
+            val targetX = if (side == "left") 0 else (screenWidth - view.width).coerceAtLeast(0)
+            params.y = (yPercent * (screenHeight - view.height) / 100).coerceAtLeast(0)
+            ValueAnimator.ofInt(params.x, targetX).apply {
+              duration = 180L
+              interpolator = DecelerateInterpolator()
+              addUpdateListener { animation ->
+                params.x = animation.animatedValue as Int
+                runCatching { windowManager.updateViewLayout(view, params) }
+              }
+              start()
+            }
+          } else {
+            view.performClick()
+          }
+          true
+        }
+        else -> true
+      }
+    }
+    try {
+      windowManager.addView(view, params)
+      returnOverlayUnavailable = false
+      cancelReturnNotification()
+    } catch (error: Exception) {
+      returnOverlayUnavailable = true
+      returnTabView = null
+      returnTabParams = null
+      returnTabWindowManager = null
+      Log.e(TAG, "Accessibility return button could not be attached.", error)
+      showReturnNotification()
+    }
+  }
+
+  private fun positionReturnButtonOverlay() {
+    val view = returnTabView ?: return
+    val params = returnTabParams ?: return
+    val prefs = getSharedPreferences(FocusLockModule.PREFS, MODE_PRIVATE)
+    val width = resources.displayMetrics.widthPixels
+    val height = resources.displayMetrics.heightPixels
+    val side = prefs.getString(FocusLockModule.RETURN_BUTTON_SIDE_KEY, "right") ?: "right"
+    val yPercent = prefs.getInt(FocusLockModule.RETURN_BUTTON_Y_PERCENT_KEY, 50).coerceIn(5, 95)
+    params.x = if (side == "left") 0 else (width - dp(92)).coerceAtLeast(0)
+    params.y = (yPercent * (height - dp(50)) / 100).coerceAtLeast(0)
+    runCatching {
+      if (view.isAttachedToWindow) returnTabWindowManager?.updateViewLayout(view, params)
+    }.onFailure { error -> Log.e(TAG, "Accessibility return button position could not be applied.", error) }
+  }
+
+  private fun styleReturnButtonEdge(view: TextView, side: String, darkMode: Boolean) {
+    val round = dp(18).toFloat()
+    view.text = if (side == "left") "▶ Back  •••" else "•••  ▶ Back"
+    view.setTextColor(if (darkMode) Color.BLACK else Color.WHITE)
+    view.background = GradientDrawable().apply {
+      setColor(if (darkMode) Color.WHITE else Color.rgb(22, 27, 38))
+      cornerRadii = if (side == "left") {
+        floatArrayOf(0f, 0f, round, round, round, round, 0f, 0f)
+      } else {
+        floatArrayOf(round, round, 0f, 0f, 0f, 0f, round, round)
+      }
+    }
+  }
+
+  private fun removeReturnButtonOverlay() {
+    returnTabView?.let { view ->
+      runCatching { returnTabWindowManager?.removeView(view) }
+        .onFailure { error -> Log.w(TAG, "Accessibility return button cleanup failed.", error) }
+    }
+    returnTabView = null
+    returnTabParams = null
+    returnTabWindowManager = null
+    cancelReturnNotification()
+  }
+
+  private fun showReturnNotification() {
+    try {
+      val manager = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        manager.createNotificationChannel(
+          NotificationChannel(RETURN_CHANNEL_ID, "Focus Timer return", NotificationManager.IMPORTANCE_LOW)
+        )
+      }
+      val intent = packageManager.getLaunchIntentForPackage(applicationContext.packageName) ?: return
+      intent.data = Uri.parse("studysakha://focus/lock").buildUpon()
+        .appendQueryParameter("showRestriction", "true")
+        .build()
+      intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+      val immutable = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0
+      val pendingIntent = PendingIntent.getActivity(
+        this,
+        RETURN_NOTIFICATION_ID,
+        intent,
+        PendingIntent.FLAG_UPDATE_CURRENT or immutable,
+      )
+      val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        Notification.Builder(this, RETURN_CHANNEL_ID)
+      } else {
+        Notification.Builder(this)
+      }
+      manager.notify(
+        RETURN_NOTIFICATION_ID,
+        builder
+          .setSmallIcon(android.R.drawable.ic_media_play)
+          .setContentTitle("Focus Timer is active")
+          .setContentText("Tap to return to Study Sakha")
+          .setContentIntent(pendingIntent)
+          .setOngoing(true)
+          .build(),
+      )
+    } catch (error: Exception) {
+      Log.e(TAG, "Focus Timer return notification fallback could not be shown.", error)
+    }
+  }
+
+  private fun cancelReturnNotification() {
+    runCatching {
+      (getSystemService(NOTIFICATION_SERVICE) as NotificationManager).cancel(RETURN_NOTIFICATION_ID)
+    }.onFailure { error -> Log.w(TAG, "Focus Timer return notification could not be removed.", error) }
+  }
+
+  private fun returnToStudySakha() {
+    val intent = packageManager.getLaunchIntentForPackage(applicationContext.packageName) ?: return
+    intent.data = Uri.parse("studysakha://focus/lock").buildUpon()
+      .appendQueryParameter("showRestriction", "true")
+      .build()
+    intent.addFlags(
+      Intent.FLAG_ACTIVITY_NEW_TASK or
+        Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or
+        Intent.FLAG_ACTIVITY_SINGLE_TOP
+    )
+    runCatching { startActivity(intent) }
+      .onFailure { error -> Log.e(TAG, "Study Sakha could not be returned to from the accessibility tab.", error) }
+  }
+
+  private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
   private fun requestBlockingActivity(intent: Intent, packageId: String, reason: String, attempt: Int) {
     runCatching { startActivity(intent) }
@@ -463,6 +761,7 @@ class FocusLockAccessibilityService : AccessibilityService() {
   }
 
   override fun onUnbind(intent: Intent?): Boolean {
+    removeReturnButtonOverlay()
     if (instance === this) {
       instance = null
       if (connectionState != "initialization_failed") connectionState = "disconnected"
@@ -473,6 +772,7 @@ class FocusLockAccessibilityService : AccessibilityService() {
   }
 
   override fun onDestroy() {
+    removeReturnButtonOverlay()
     mainHandler.removeCallbacks(limitCheckRunnable)
     usageScanExecutor.shutdownNow()
     try {
@@ -493,6 +793,8 @@ class FocusLockAccessibilityService : AccessibilityService() {
 
   companion object {
     private const val TAG = "StudySakhaFocusLock"
+    private const val RETURN_NOTIFICATION_ID = 4207
+    private const val RETURN_CHANNEL_ID = "focus_timer_return"
     const val BURST_DEBOUNCE_MS = 150L
     private const val VISIBILITY_ACK_TIMEOUT_MS = 900L
     @Volatile var instance: FocusLockAccessibilityService? = null

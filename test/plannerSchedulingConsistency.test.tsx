@@ -114,7 +114,8 @@ jest.mock('../components/FocusSessionSetupModal', () => ({
 
 const { StoreProvider, getUserScopedStorageKey } = require('../lib/store') as typeof import('../lib/store');
 const StudyPlannerScreen = require('../screens/StudyPlannerScreen').default as typeof import('../screens/StudyPlannerScreen').default;
-const GeminiPlannerSchedule = require('../components/GeminiPlannerSchedule').default;
+const scheduleModule = require('../components/GeminiPlannerSchedule') as typeof import('../components/GeminiPlannerSchedule');
+const GeminiPlannerSchedule = scheduleModule.default;
 
 const mobileMetrics = {
   frame: { x: 0, y: 0, width: 360, height: 740 },
@@ -212,8 +213,15 @@ describe('Planner UI consistency across all five categories', () => {
   });
 
   it('opens Alarm Calendar on date tap and Alarm Analog Clock on time tap individually without auto-opening clock after Calendar OK across all 5 categories', async () => {
+    const now = new Date();
     const startTarget = sameMonthOffsetDay(1);
     const endTarget = sameMonthOffsetDay(2);
+    const repeatEndTarget = scheduleModule.getNextRepeatOccurrence(
+      startTarget.date,
+      'Every week',
+      { every: 1, unit: 'week', weekdays: [now.getDay()] },
+      now,
+    );
     if (endTarget.iso < startTarget.iso) {
       throw new Error('Test helper expects endTarget >= startTarget');
     }
@@ -294,6 +302,16 @@ describe('Planner UI consistency across all five categories', () => {
       fireEvent.press(view.getByText('Every week'));
       expect(view.getByText('Repeat end')).toBeTruthy();
       expect(view.getByText('Never')).toBeTruthy();
+      fireEvent.press(view.getByText('Repeat end'));
+      expect(view.getByText('REPEAT END DATE')).toBeTruthy();
+      const repeatEndCalendarLabel = `${repeatEndTarget.getDate()} ${[
+        'January', 'February', 'March', 'April', 'May', 'June',
+        'July', 'August', 'September', 'October', 'November', 'December',
+      ][repeatEndTarget.getMonth()]} ${repeatEndTarget.getFullYear()}`;
+      fireEvent.press(view.getByLabelText(repeatEndCalendarLabel));
+      fireEvent.press(view.getByText('OK'));
+      expect(view.getByText(`${repeatEndTarget.getMonth() + 1}/${repeatEndTarget.getDate()}/${repeatEndTarget.getFullYear()}`)).toBeTruthy();
+      expect(view.getByText(endTarget.short)).toBeTruthy();
     }
 
     view.unmount();

@@ -48,6 +48,8 @@ class FocusLockModule(private val reactContext: ReactApplicationContext) : React
           val map = Arguments.createMap()
           map.putString("packageId", info.packageName)
           map.putString("name", packageManager.getApplicationLabel(info).toString())
+          map.putString("category", applicationCategory(info))
+          iconAsBase64(info)?.let { map.putString("iconBase64", it) }
           map
         }
         .sortedBy { it.getString("name")?.lowercase() ?: "" }
@@ -57,6 +59,58 @@ class FocusLockModule(private val reactContext: ReactApplicationContext) : React
       promise.resolve(result)
     } catch (error: Exception) {
       promise.reject("E_DISCOVERY_FAILED", "Installed apps could not be discovered.", error)
+    }
+  }
+
+  @ReactMethod
+  fun launchApp(packageId: String, promise: Promise) {
+    try {
+      require(packageId.matches(Regex("[A-Za-z0-9_]+(\\.[A-Za-z0-9_]+)+")) && packageId != reactContext.packageName) {
+        "Invalid application package"
+      }
+      val active = readSessionJson()?.takeIf {
+        it.optString("status") == "active" && !FocusLockSessionTiming.isExpired(reactContext, it)
+      }
+      if (active?.optString("strategy") == "allow") {
+        val allowlist = active.optJSONArray("allowedPackageIds")
+        require((0 until (allowlist?.length() ?: 0)).any { allowlist?.optString(it) == packageId }) {
+          "This application is not in the active Focus Timer allowlist"
+        }
+      }
+      val intent = packageManager.getLaunchIntentForPackage(packageId)
+        ?: throw IllegalArgumentException("This application cannot be launched")
+      reactContext.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+      promise.resolve(null)
+    } catch (error: Exception) {
+      promise.reject("E_LAUNCH_FAILED", error.message ?: "Application could not be opened.", error)
+    }
+  }
+
+  @ReactMethod
+  fun getReturnButtonSettings(promise: Promise) {
+    promise.resolve(Arguments.createMap().apply {
+      putBoolean("enabled", prefs.getBoolean(RETURN_BUTTON_ENABLED_KEY, true))
+      putString("side", prefs.getString(RETURN_BUTTON_SIDE_KEY, "right") ?: "right")
+      putInt("yPercent", prefs.getInt(RETURN_BUTTON_Y_PERCENT_KEY, 50).coerceIn(5, 95))
+    })
+  }
+
+  @ReactMethod
+  fun setReturnButtonSettings(settings: ReadableMap, promise: Promise) {
+    try {
+      val enabled = settings.getBoolean("enabled")
+      val side = settings.getString("side")?.takeIf { it == "left" || it == "right" }
+        ?: throw IllegalArgumentException("Invalid return button side")
+      val yPercent = settings.getInt("yPercent").coerceIn(5, 95)
+      prefs.edit()
+        .putBoolean(RETURN_BUTTON_ENABLED_KEY, enabled)
+        .putString(RETURN_BUTTON_SIDE_KEY, side)
+        .putInt(RETURN_BUTTON_Y_PERCENT_KEY, yPercent)
+        .apply()
+      FocusLockAccessibilityService.instance?.updateReturnButtonOverlay(forceRetry = true)
+      promise.resolve(null)
+    } catch (error: Exception) {
+      promise.reject("E_RETURN_BUTTON_SETTINGS", error.message ?: "Return button settings could not be saved.", error)
     }
   }
 
@@ -287,7 +341,7 @@ class FocusLockModule(private val reactContext: ReactApplicationContext) : React
         ?.filter { it.matches(Regex("[A-Za-z0-9_]+(\\.[A-Za-z0-9_]+)+")) && it != reactContext.packageName && !isCriticalPackage(it) }
         ?: emptyList()
       val strategy = if (config.hasKey("strategy") && config.getString("strategy") == "allow") "allow" else "block"
-      require(packages.isNotEmpty() || (strategy == "allow" && allowedPackages.isNotEmpty())) { "Select at least one supported application" }
+      require(packages.isNotEmpty() || strategy == "allow") { "Select at least one supported application" }
       require(endsAt > startedAt && endsAt - startedAt <= MAX_SESSION_MS) { "Invalid session duration" }
       require(isAccessibilityEnabled()) { "Accessibility service is disabled" }
       require(FocusLockAccessibilityService.instance != null) { "Accessibility monitoring service is disconnected" }
@@ -297,6 +351,35 @@ class FocusLockModule(private val reactContext: ReactApplicationContext) : React
         val existingStatus = existing?.optString("status")
         if (existingStatus == "paused") {
           throw IllegalArgumentException("A blocking session is currently paused")
+        }
+
+        @ReactMethod
+        fun updateActiveSessionApps(config: ReadableMap, promise: Promise) {
+          try {
+            val strategy = if (config.getString("strategy") == "allow") "allow" else "block"
+            val packages = config.getArray("packageIds")?.toArrayList()?.mapNotNull { it as? String }?.distinct()
+              ?.filter { it.matches(Regex("[A-Za-z0-9_]+(\\.[A-Za-z0-9_]+)+")) && it != reactContext.packageName && !isCriticalPackage(it) }
+              ?: emptyList()
+            val allowedPackages = config.getArray("allowedPackageIds")?.toArrayList()?.mapNotNull { it as? String }?.distinct()
+              ?.filter { it.matches(Regex("[A-Za-z0-9_]+(\\.[A-Za-z0-9_]+)+")) && it != reactContext.packageName && !isCriticalPackage(it) }
+              ?: emptyList()
+            val updated = synchronized(sessionLock) {
+              val current = readSessionJson()?.takeIf {
+                it.optString("status") == "active" && !FocusLockSessionTiming.isExpired(reactContext, it)
+              } ?: throw IllegalStateException("There is no active Focus Timer to update")
+              current.put("strategy", strategy)
+              current.put("packageIds", org.json.JSONArray().also { array -> packages.forEach(array::put) })
+              current.put("allowedPackageIds", org.json.JSONArray().also { array -> allowedPackages.forEach(array::put) })
+              check(prefs.edit().putString(SESSION_KEY, current.toString()).commit()) {
+                "Active Focus Timer settings could not be saved"
+              }
+              jsonToWritableMap(current)
+            }
+            FocusLockAccessibilityService.instance?.refreshLimitsAndRecheck()
+            promise.resolve(updated)
+          } catch (error: Exception) {
+            promise.reject("E_SESSION_APPS", error.message ?: "Active Focus Timer apps could not be updated.", error)
+          }
         }
         if (existingStatus == "active") {
           if (!FocusLockSessionTiming.isExpired(reactContext, existing)) {
@@ -745,6 +828,21 @@ class FocusLockModule(private val reactContext: ReactApplicationContext) : React
 
   private fun isCriticalPackage(packageId: String) = isCriticalPackageStatic(packageId)
 
+  private fun applicationCategory(info: ApplicationInfo): String {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return "Installed app"
+    return when (info.category) {
+      ApplicationInfo.CATEGORY_GAME -> "Games"
+      ApplicationInfo.CATEGORY_AUDIO -> "Audio"
+      ApplicationInfo.CATEGORY_VIDEO -> "Video"
+      ApplicationInfo.CATEGORY_IMAGE -> "Images"
+      ApplicationInfo.CATEGORY_SOCIAL -> "Social"
+      ApplicationInfo.CATEGORY_NEWS -> "News"
+      ApplicationInfo.CATEGORY_MAPS -> "Maps"
+      ApplicationInfo.CATEGORY_PRODUCTIVITY -> "Productivity"
+      else -> "Installed app"
+    }
+  }
+
   private fun iconAsBase64(info: ApplicationInfo): String? {
     var bitmap: Bitmap? = null
     return try {
@@ -848,6 +946,9 @@ class FocusLockModule(private val reactContext: ReactApplicationContext) : React
     const val BLOCKED_COUNT_KEY = "blocked_attempts_count"
     const val PREV_DND_FILTER_KEY = "previous_dnd_filter"
     const val RESTART_RECOVERY_KEY = "restart_recovery_enabled"
+    const val RETURN_BUTTON_ENABLED_KEY = "return_button_enabled"
+    const val RETURN_BUTTON_SIDE_KEY = "return_button_side"
+    const val RETURN_BUTTON_Y_PERCENT_KEY = "return_button_y_percent"
     const val MAX_SESSION_MS = 30L * 24 * 60 * 60 * 1000
     fun emitGlobal(name: String, payload: WritableMap) { instance?.emit(name, payload) }
     fun recordBlockedAttemptGlobal(packageId: String) { instance?.recordBlockedAttemptInternal(packageId) }
