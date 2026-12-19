@@ -353,34 +353,6 @@ class FocusLockModule(private val reactContext: ReactApplicationContext) : React
           throw IllegalArgumentException("A blocking session is currently paused")
         }
 
-        @ReactMethod
-        fun updateActiveSessionApps(config: ReadableMap, promise: Promise) {
-          try {
-            val strategy = if (config.getString("strategy") == "allow") "allow" else "block"
-            val packages = config.getArray("packageIds")?.toArrayList()?.mapNotNull { it as? String }?.distinct()
-              ?.filter { it.matches(Regex("[A-Za-z0-9_]+(\\.[A-Za-z0-9_]+)+")) && it != reactContext.packageName && !isCriticalPackage(it) }
-              ?: emptyList()
-            val allowedPackages = config.getArray("allowedPackageIds")?.toArrayList()?.mapNotNull { it as? String }?.distinct()
-              ?.filter { it.matches(Regex("[A-Za-z0-9_]+(\\.[A-Za-z0-9_]+)+")) && it != reactContext.packageName && !isCriticalPackage(it) }
-              ?: emptyList()
-            val updated = synchronized(sessionLock) {
-              val current = readSessionJson()?.takeIf {
-                it.optString("status") == "active" && !FocusLockSessionTiming.isExpired(reactContext, it)
-              } ?: throw IllegalStateException("There is no active Focus Timer to update")
-              current.put("strategy", strategy)
-              current.put("packageIds", org.json.JSONArray().also { array -> packages.forEach(array::put) })
-              current.put("allowedPackageIds", org.json.JSONArray().also { array -> allowedPackages.forEach(array::put) })
-              check(prefs.edit().putString(SESSION_KEY, current.toString()).commit()) {
-                "Active Focus Timer settings could not be saved"
-              }
-              jsonToWritableMap(current)
-            }
-            FocusLockAccessibilityService.instance?.refreshLimitsAndRecheck()
-            promise.resolve(updated)
-          } catch (error: Exception) {
-            promise.reject("E_SESSION_APPS", error.message ?: "Active Focus Timer apps could not be updated.", error)
-          }
-        }
         if (existingStatus == "active") {
           if (!FocusLockSessionTiming.isExpired(reactContext, existing)) {
             if (existing.optString("id") == sessionId && existing.optString("userId") == userId) {
@@ -413,6 +385,35 @@ class FocusLockModule(private val reactContext: ReactApplicationContext) : React
       promise.resolve(session)
     } catch (error: Exception) {
       promise.reject("E_START_FAILED", error.message ?: "Blocking session could not start.", error)
+    }
+  }
+
+  @ReactMethod
+  fun updateActiveSessionApps(config: ReadableMap, promise: Promise) {
+    try {
+      val strategy = if (config.getString("strategy") == "allow") "allow" else "block"
+      val packages = config.getArray("packageIds")?.toArrayList()?.mapNotNull { it as? String }?.distinct()
+        ?.filter { it.matches(Regex("[A-Za-z0-9_]+(\\.[A-Za-z0-9_]+)+")) && it != reactContext.packageName && !isCriticalPackage(it) }
+        ?: emptyList()
+      val allowedPackages = config.getArray("allowedPackageIds")?.toArrayList()?.mapNotNull { it as? String }?.distinct()
+        ?.filter { it.matches(Regex("[A-Za-z0-9_]+(\\.[A-Za-z0-9_]+)+")) && it != reactContext.packageName && !isCriticalPackage(it) }
+        ?: emptyList()
+      val updated = synchronized(sessionLock) {
+        val current = readSessionJson()?.takeIf {
+          it.optString("status") == "active" && !FocusLockSessionTiming.isExpired(reactContext, it)
+        } ?: throw IllegalStateException("There is no active Focus Timer to update")
+        current.put("strategy", strategy)
+        current.put("packageIds", org.json.JSONArray().also { array -> packages.forEach(array::put) })
+        current.put("allowedPackageIds", org.json.JSONArray().also { array -> allowedPackages.forEach(array::put) })
+        check(prefs.edit().putString(SESSION_KEY, current.toString()).commit()) {
+          "Active Focus Timer settings could not be saved"
+        }
+        jsonToWritableMap(current)
+      }
+      FocusLockAccessibilityService.instance?.refreshLimitsAndRecheck()
+      promise.resolve(updated)
+    } catch (error: Exception) {
+      promise.reject("E_SESSION_APPS", error.message ?: "Active Focus Timer apps could not be updated.", error)
     }
   }
 

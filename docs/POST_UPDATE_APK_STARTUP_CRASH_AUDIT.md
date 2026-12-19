@@ -160,3 +160,88 @@ The provider now logs that initialization failure, reports sync as offline, and 
 ### Updated conclusion
 
 The account-sync unhandled rejection is fixed as an app-resilience issue, not established as the APK crash cause. No confirmed upgrade-schema defect or native receiver failure was found from repository evidence. The reported crash remains unconfirmed, the focused and partial suite results do not prove Android startup, and a new APK is **not safe to distribute as a verified fix** until a release build launches over the previous signed APK with existing data preserved and startup Logcat shows no fatal exception.
+
+## 12. Focus Lock startup investigation
+
+**Scope:** Investigated whether the Focus Lock changes in the latest in-repository update could explain the reported splash-to-Dashboard crash. This is a source review only. The reported fresh-install and in-place-upgrade crashes have not been independently reproduced.
+
+### Git history and change boundary
+
+- Current HEAD is `3b1441f`; the latest Focus Lock code change is `8a9d09c` (2026-12-19), parent `84193d8`. That commit substantially changed [FocusLockScreen.tsx](../screens/FocusLockScreen.tsx), [FocusLockModule.kt](../native/focus-lock/android/java/com/anonymous/agonpreview/FocusLockModule.kt), and [FocusLockAccessibilityService.kt](../native/focus-lock/android/java/com/anonymous/agonpreview/FocusLockAccessibilityService.kt). It added return-button/overlay behavior, app discovery metadata, and active-session app updates.
+- The broader protection-source architecture and plugin changes were introduced earlier, notably in `971f283` (2026-11-28). The `8a9d09c` commit did not change `withFocusLock.js`, `MainApplication.kt`, `MainActivity.kt`, the manifest, Gradle files, or ProGuard rules.
+- `84193d8` is only the latest in-repository parent before `8a9d09c`; no production APK/build ID or Git tag maps the previously working APK to that commit. It therefore cannot be called the last known stable APK source.
+
+### Does Focus Lock execute before Dashboard?
+
+- [App.tsx](../App.tsx) statically imports the Focus Lock screen, so its module is evaluated during JS bundle startup. Its component's native calls are in hooks and event handlers and run only when the Focus Lock route is mounted. No top-level Focus Lock native operation was identified in the screen.
+- [focusLockNative.ts](../lib/focusLockNative.ts) reads `NativeModules.StudySakhaFocusLock` and creates a `NativeEventEmitter` at module evaluation. The native module implements the required `addListener` and `removeListeners` methods. No Focus Lock method is called by this wrapper during import.
+- [MainApplication.kt](../android/app/src/main/java/com/anonymous/agonpreview/MainApplication.kt) registers `FocusLockPackage` once in the lazy React host package list. `createNativeModules` constructs `FocusLockModule`; its constructor assigns the module instance and obtains the app's `SharedPreferences`. That constructor path does not parse user data, query UsageStats, start an Android service, schedule alarms, or run the new screen/overlay logic. This is the Focus Lock code on the normal native startup path, but no failing operation was found in it.
+- The AccessibilityService starts only when Android binds it after the user enables it in system Accessibility settings; the manifest does not declare it as an ordinary startup service. The new overlay runs from service operations and is not launched directly by `MainActivity` or `MainApplication`.
+- Focus Lock receivers are invoked for boot, package replacement, and time/zone change broadcasts, not ordinary activity launch. They could affect update recovery if a broadcast throws, but cannot alone explain the reported fresh-install crash. No receiver crash evidence is available.
+
+### Native/configuration and release review
+
+- [withFocusLock.js](../plugins/withFocusLock.js) copies all nine Kotlin source files listed by the plugin and the accessibility XML into the generated Android project, adds `FocusLockPackage` if absent, and uses name-based duplicate checks for the service, activity, and receivers.
+- The local generated manifest has one declaration each for the Focus Lock service, blocking activity, alarm receiver, and boot receiver. Its service uses `BIND_ACCESSIBILITY_SERVICE`; the service XML points to the app's `MainActivity`. Package/class names match the current fixed application ID `com.anonymous.agonpreview`.
+- All nine generated Kotlin sources match the plugin templates except one line in generated `FocusLockModule.kt`: the generated copy accepts an allow strategy with no allowed apps, while the template requires a non-empty allowlist. The generated `android/` tree is gitignored and is not the config-plugin source of truth; EAS prebuild is expected to copy the current template. This difference is a session-validation behavior discrepancy, not an ordinary startup operation.
+- The `8a9d09c` native changes add no Gradle dependency. Hermes and New Architecture are enabled. EAS release profiles enable minification and shrinking; React Native's consumer ProGuard rules keep classes implementing `NativeModule`. A release APK was not produced, so final R8 behavior is unverified.
+- The new `updateActiveSessionApps` declaration was nested inside the `startBlockingSession` synchronized block even though the TypeScript wrapper expects a class-level module method. It has now been moved to class scope and kept annotated with `@ReactMethod`; its parameters remain `ReadableMap` plus `Promise`, matching the JS config fields (`strategy`, `packageIds`, and optional `allowedPackageIds`). Its session validation, persistence, synchronization, and service refresh logic are unchanged.
+- Added `test/focusLockNativeBridge.test.tsx` to assert the class-level method signature, JS wrapper contract, and byte-for-byte equality of the generated module and plugin template. Ran `pnpm exec expo prebuild --platform android --no-install`; generated Android sources now match the template, including the previously stale allowlist-validation line.
+- This fixes the bridge-method placement defect. It does **not** establish or fix the splash-screen crash.
+
+### Controlled isolation and crash evidence
+
+| Diagnostic | Result |
+|---|---|
+| Current-release build versus temporary Focus Lock-isolated build | Not run. No Android SDK is configured, so neither variant could be built. No temporary production configuration was altered. |
+| Real device/emulator, fresh install and upgrade launch | Not run. `adb` and APK artifacts are unavailable. |
+| Startup Logcat (`FATAL EXCEPTION`, AndroidRuntime, Hermes, native linker) | Not available; no crash stack trace can be attributed to Focus Lock. |
+| Android debug Kotlin compilation | Blocked during Gradle configuration because Android SDK location is missing (`ANDROID_HOME`/`sdk.dir`). No Kotlin compilation occurred. |
+| Android release Gradle build | Not run after this bridge correction; no SDK is available. No manifest merge, Hermes packaging, or R8 execution occurred. |
+| Bridge contract regression | Passed: `focusLockNativeBridge.test.tsx`, 2 tests. |
+| TypeScript (`pnpm run lint`) | Still fails with 207 existing diagnostics; none reference the new bridge regression test or the native Kotlin file. |
+| ESLint on bridge regression test | Passed with no findings. |
+
+Focus Lock-specific Jest checks were also not clean in this environment: `focusLockP0Fixes.test.tsx` had 5 failures and 4 passes (including a test timeout); `focusLockRealBlocking.test.tsx` failed on an expected UI test ID; `focusLockP3Hardening.test.tsx` failed a source assertion expecting the app-icon conversion code not to exist; and `stabilityFailureScenarios.test.tsx` failed because its Supabase mock lacked `.channel()`. These are test outcomes, not Android runtime evidence, and no clean baseline for these exact runs was established.
+
+### Focus Lock conclusion
+
+- **Confirmed crash cause:** None.
+- **Suspected cause:** None can be promoted beyond hypothesis without device logs. Package registration means Focus Lock participates in React Native host initialization, but the latest commit did not alter that registration or the module constructor. The new service behavior is not executed during normal fresh-install startup.
+- **Confirmed bridge defect and correction:** `updateActiveSessionApps` was source-nested and is now a class-level `@ReactMethod`; the JS/native signature and generated source synchronization are covered by regression tests. Android compilation remains blocked, so bytecode-level registration is not yet verified.
+- **Permanent startup fix:** None made; no confirmed Focus Lock startup defect was found. The bridge correction restores the requested Focus Lock API and is not claimed to fix startup. Focus Lock enforcement was not disabled or weakened.
+- **Distribution verdict:** Still **not verified safe to distribute as a crash fix**. Required next evidence is the exact crashing APK/build provenance and Logcat from process start, followed by a production-equivalent build and fresh-install plus `adb install -r` tests on Android with Focus Lock enabled and disabled. Record successful splash-to-Dashboard launch and verify blocking, schedule, usage-limit, alarm, and notification behavior before release.
+
+## 13. Post-bridge Android release verification
+
+**Verification date:** 2026-12-19. This section records checks after moving `updateActiveSessionApps` to class scope. No APK or device startup test could be completed in this environment.
+
+### Source, prebuild, and package registration
+
+- Reviewed the corrected [FocusLockModule.kt](../native/focus-lock/android/java/com/anonymous/agonpreview/FocusLockModule.kt). `updateActiveSessionApps(config: ReadableMap, promise: Promise)` is a class-level method annotated `@ReactMethod`; it preserves the prior session validation, persistence, synchronized state update, and service refresh logic.
+- Expo prebuild had completed after the source correction (`expo prebuild --platform android --no-install`). On the current generated tree, all nine Focus Lock Kotlin files and all eight Alarm Kotlin files match their config-plugin template files byte for byte.
+- Generated [MainApplication.kt](../android/app/src/main/java/com/anonymous/agonpreview/MainApplication.kt) registers `FocusLockPackage()` and `AlarmEnginePackage()` once each. The generated manifest contains one declaration each for the Focus Lock accessibility service, blocking activity, Focus Lock alarm receiver and boot receiver, plus the Alarm Engine receiver and boot receiver.
+- The generated module packages and class files are present. Static source and registration checks passed; this does not substitute for Kotlin compilation or device-side module instantiation.
+
+### Build profile and release configuration
+
+- The selected APK profile is `production-apk` in [eas.json](../eas.json): production environment, internal APK, remote signing credentials, and `:app:assembleRelease` with minification, resource shrinking, bundle compression, and four configured CPU architectures.
+- EAS CLI authentication succeeded. A non-printing check of the EAS `production` environment confirmed `EXPO_PUBLIC_SUPABASE_URL`, `EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY`, and `EXPO_PUBLIC_API_BASE_URL` are set; the API URL passes the absolute HTTPS/no-embedded-credentials validation. Variable values were not logged.
+- Resolved Expo config reports SDK 57, package `com.anonymous.agonpreview`, `allowBackup: false`, and the Focus Lock and Alarm config plugins. `pnpm exec expo install --check` passed.
+- [android/gradle.properties](../android/gradle.properties) enables Hermes and uses `expo.useLegacyPackaging=false`. `android/app/build.gradle` conditionally includes `hermes-android`, and the EAS profile explicitly enables R8 minification and shrinking. React Native's consumer ProGuard rules include keep rules for classes implementing `NativeModule`. Effective merged R8 rules and APK native-library contents could not be inspected because no APK was produced.
+
+### Release build and device validation
+
+| Check | Result |
+|---|---|
+| Production EAS environment requirements | Passed: all three required variables are present and the API URL validates as HTTPS. |
+| Expo SDK dependency compatibility | Passed: `pnpm exec expo install --check` reports dependencies up to date. |
+| Bridge regression test | Passed: `focusLockNativeBridge.test.tsx`, 1 suite / 2 tests. |
+| Generated native templates and registrations | Passed static checks: Focus Lock 9/9 and Alarm 8/8 Kotlin files match templates; each custom package is registered once; each expected manifest component has one declaration. |
+| Production-equivalent local APK build | Attempted with the `production-apk` profile's Gradle task and minify/shrink/compression/architecture flags. Failed before compilation/configuration completed: Android SDK location is missing (`ANDROID_HOME`, `ANDROID_SDK_ROOT`, or `android/local.properties`). |
+| APK artifact/signature/native library inspection | Not possible; no APK was produced or present. |
+| Physical-device installation, fresh install, upgrade, splash-to-Dashboard, Focus Lock, Alarm, or startup Logcat | Not run: `adb` and a connected Android device are unavailable. No crash log was captured. |
+
+### Release verdict
+
+**Not release-verified and not safe to declare the crash resolved.** The source-level bridge correction and configuration checks pass, and the production EAS environment variables are available. Android compilation was blocked before Kotlin compilation by the missing SDK, and neither a fresh APK nor physical-device fresh-install/upgrade evidence exists. No production startup crash root cause is confirmed. Complete the production-equivalent build, inspect its signing/package metadata, then test fresh install and `adb install -r` on a physical device while capturing Logcat from before launch; verify Dashboard, Focus Lock protections, Alarm, and notifications before distribution.
