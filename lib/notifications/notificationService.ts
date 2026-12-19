@@ -281,18 +281,18 @@ export async function registerDevicePushToken(userId: string): Promise<{
   if (Platform.OS === 'web' || isExpoGoNotificationRuntime()) {
     return { ok: false, reason: 'Push token registration requires a standalone or development build.' };
   }
-  const granted = await requestNotificationPermission();
-  if (!granted) {
-    return { ok: false, reason: 'Notification permission not granted.' };
-  }
-  const projectId =
-    (Constants.expoConfig?.extra as { eas?: { projectId?: string } } | undefined)?.eas?.projectId ??
-    Constants.easConfig?.projectId;
-  if (!projectId) {
-    return { ok: false, reason: 'EAS projectId is missing.' };
-  }
-
   try {
+    const granted = await requestNotificationPermission();
+    if (!granted) {
+      return { ok: false, reason: 'Notification permission not granted.' };
+    }
+    const projectId =
+      (Constants.expoConfig?.extra as { eas?: { projectId?: string } } | undefined)?.eas?.projectId ??
+      Constants.easConfig?.projectId;
+    if (!projectId) {
+      return { ok: false, reason: 'EAS projectId is missing.' };
+    }
+
     const getTokenFn = Notifications.getExpoPushTokenAsync;
     if (typeof getTokenFn !== 'function') {
       return { ok: false, reason: 'Expo push token API unavailable.' };

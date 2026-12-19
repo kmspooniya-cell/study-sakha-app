@@ -6,6 +6,7 @@ import { beforeEach, describe, expect, it, jest } from '@jest/globals';
 const mockStorage = new Map<string, string>();
 const mockAuthListeners = new Set<(event: string, session: MockSession | null) => void>();
 let mockCurrentSession: MockSession | null = null;
+let mockStorageReadFailureKey: string | null = null;
 
 type MockSession = { access_token: string };
 type MockUser = {
@@ -60,7 +61,10 @@ const mockSupabase = {
 };
 
 jest.mock('@react-native-async-storage/async-storage', () => ({
-  getItem: jest.fn(async (key: string) => mockStorage.get(key) ?? null),
+  getItem: jest.fn(async (key: string) => {
+    if (key === mockStorageReadFailureKey) throw new Error('Simulated storage read failure');
+    return mockStorage.get(key) ?? null;
+  }),
   setItem: jest.fn(async (key: string, value: string) => { mockStorage.set(key, value); }),
   removeItem: jest.fn(async (key: string) => { mockStorage.delete(key); }),
   getAllKeys: jest.fn(async () => [...mockStorage.keys()]),
@@ -95,7 +99,7 @@ const legacyTask = { ...userATask, id: 'legacy-task', label: 'Legacy task' };
 const legacyResult = { ...userAResult, id: 'legacy-result', title: 'Legacy result' };
 
 function Harness() {
-  const { state, hydrationError, plannerRecoveryCount, plannerRecoveryIssues, retryPlannerRecovery, dispatch, importLegacyData, legacyMigrationAvailable, signOut } = useStore();
+  const { state, hydrationError, plannerRecoveryCount, plannerRecoveryIssues, retryPlannerRecovery, dispatch, importLegacyData, legacyMigrationAvailable, signOut, syncStatus } = useStore();
   const snapshot = JSON.stringify({
     userId: state.user?.id ?? null,
     themeMode: state.settings.themeMode,
@@ -113,6 +117,7 @@ function Harness() {
 
   return <>
     <Text testID="snapshot">{snapshot}</Text>
+    <Text testID="sync-status">{syncStatus}</Text>
     <Pressable testID="seed-user-a" onPress={() => {
       dispatch({ type: 'saveNote', note: userANote });
       dispatch({ type: 'savePlannerTasks', tasks: [userATask] });
@@ -155,6 +160,7 @@ describe('StoreProvider account-scoped persistence', () => {
     mockStorage.clear();
     mockAuthListeners.clear();
     mockCurrentSession = { access_token: 'A' };
+    mockStorageReadFailureKey = null;
     jest.clearAllMocks();
   });
 
@@ -227,6 +233,31 @@ describe('StoreProvider account-scoped persistence', () => {
       expect(readSnapshot(restarted.getByTestId).hydrated).toBe(true);
       expect(readSnapshot(restarted.getByTestId).themeMode).toBe('light');
     });
+  });
+
+  it('keeps restored user data available when optional account-sync storage fails', async () => {
+    const storageKey = getUserScopedStorageKey('sakha-store-v1', 'user-a');
+    mockStorage.set(storageKey, JSON.stringify({ notes: [userANote] }));
+    mockStorageReadFailureKey = 'study-sakha-sync-device-id-v1';
+    const errorSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
+
+    try {
+      const view = render(<StoreProvider><Harness /></StoreProvider>);
+      await waitFor(() => {
+        const snapshot = readSnapshot(view.getByTestId);
+        expect(snapshot.userId).toBe('user-a');
+        expect(snapshot.hydrated).toBe(true);
+        expect(snapshot.noteIds).toContain(userANote.id);
+      });
+      await waitFor(() => expect(view.getByTestId('sync-status').props.children).toBe('offline'));
+      expect(errorSpy).toHaveBeenCalledWith(
+        'Account synchronization could not be initialized:',
+        expect.any(Error),
+      );
+      expect(mockStorage.get(storageKey)).toContain(userANote.id);
+    } finally {
+      errorSpy.mockRestore();
+    }
   });
 
   it('recovers valid schedule siblings and quarantines malformed records idempotently', async () => {

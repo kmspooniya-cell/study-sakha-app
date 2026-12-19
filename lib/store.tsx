@@ -2150,7 +2150,13 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       accountSyncDocumentFromState(state),
       applyRemoteDocument,
       (status) => { if (active) setSyncStatus(status); },
-    );
+    ).catch((error: unknown) => {
+      console.error('Account synchronization could not be initialized:', error);
+      if (active) setSyncStatus('offline');
+      void engine.stop().catch((stopError: unknown) => {
+        console.error('Account synchronization cleanup failed:', stopError);
+      });
+    });
     return () => {
       active = false;
       if (syncEngineRef.current === engine) syncEngineRef.current = null;

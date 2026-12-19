@@ -269,12 +269,16 @@ function Navigation() {
     const inviteKey = `${pending.inviteToken ?? ''}:${pending.inviteGroupId ?? ''}`;
     if (!inviteKey || lastDispatchedInviteKeyRef.current === inviteKey) {
       pendingInviteRef.current = null;
-      void clearPendingGroupInvite();
+      void clearPendingGroupInvite().catch((error: unknown) => {
+        console.error('Pending group invite could not be cleared:', error);
+      });
       return;
     }
     lastDispatchedInviteKeyRef.current = inviteKey;
     pendingInviteRef.current = null;
-    void clearPendingGroupInvite();
+    void clearPendingGroupInvite().catch((error: unknown) => {
+      console.error('Pending group invite could not be cleared:', error);
+    });
     navigationRef.navigate('Dashboard', {
       screen: 'Groups',
       params: {
@@ -333,8 +337,14 @@ function Navigation() {
 
   useEffect(() => {
     if (!state.user?.id || Platform.OS === 'web') return;
-    void ensureAndroidNotificationChannels();
-    void registerDevicePushToken(state.user.id);
+    void ensureAndroidNotificationChannels().catch((error: unknown) => {
+      console.error('Android notification channels could not be initialized:', error);
+    });
+    void registerDevicePushToken(state.user.id).then((result) => {
+      if (!result.ok) console.warn('Device push token was not registered:', result.reason);
+    }).catch((error: unknown) => {
+      console.error('Device push token registration failed:', error);
+    });
   }, [state.user?.id]);
 
   useEffect(() => {
@@ -358,17 +368,24 @@ function Navigation() {
       if (navigationRef.getCurrentRoute()?.name === 'Alarm') return;
       navigationRef.navigate('Dashboard', { screen: 'Alarm' });
     };
-    const unsubscribe = subscribeToNativeAlarm(() => {
-      openAlarmIfRinging();
-    });
-    void peekPendingNativeAlarm().then((pending) => {
-      if (pending?.alarmId) openAlarmIfRinging();
-    });
-    const appStateSub = AppState.addEventListener('change', (nextState) => {
-      if (nextState !== 'active') return;
+    let unsubscribe = () => {};
+    try {
+      unsubscribe = subscribeToNativeAlarm(() => {
+        openAlarmIfRinging();
+      });
+    } catch (error) {
+      console.error('Native alarm listener could not be registered:', error);
+    }
+    const checkPendingAlarm = () => {
       void peekPendingNativeAlarm().then((pending) => {
         if (pending?.alarmId) openAlarmIfRinging();
+      }).catch((error: unknown) => {
+        console.error('Pending native alarm could not be read:', error);
       });
+    };
+    checkPendingAlarm();
+    const appStateSub = AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'active') checkPendingAlarm();
     });
     return () => {
       unsubscribe();
@@ -384,7 +401,9 @@ function Navigation() {
       const inviteKey = `${parsed.inviteToken ?? ''}:${parsed.inviteGroupId ?? ''}`;
       if (lastDispatchedInviteKeyRef.current === inviteKey) return;
       pendingInviteRef.current = parsed;
-      void savePendingGroupInvite(parsed);
+      void savePendingGroupInvite(parsed).catch((error: unknown) => {
+        console.error('Pending group invite could not be saved:', error);
+      });
       openPendingInviteRoute();
     };
 

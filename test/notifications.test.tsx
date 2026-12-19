@@ -60,6 +60,15 @@ describe('planner local reminders', () => {
     expect(mockCancelScheduledNotificationAsync).toHaveBeenCalled();
   });
 
+  it('returns a registration failure when the native permission API rejects', async () => {
+    mockGetPermissionsAsync.mockRejectedValueOnce(new Error('Permission API unavailable'));
+
+    await expect(notifications.registerDevicePushToken('user-1')).resolves.toMatchObject({
+      ok: false,
+      reason: 'Permission API unavailable',
+    });
+  });
+
   it('does not call channel APIs in Expo Go and still schedules a local reminder', async () => {
     jest.resetModules();
     jest.doMock('expo-constants', () => ({
