@@ -16,6 +16,7 @@ import android.os.PowerManager
 import android.os.SystemClock
 import android.provider.Settings
 import android.util.Base64
+import android.util.Log
 import com.facebook.react.bridge.Arguments
 import com.facebook.react.bridge.Promise
 import com.facebook.react.bridge.ReactApplicationContext
@@ -371,7 +372,7 @@ class FocusLockModule(private val reactContext: ReactApplicationContext) : React
           put("status", "active")
           put("strategy", strategy)
           put("packageIds", org.json.JSONArray().also { array -> packages.forEach(array::put) })
-          if (allowedPackages.isNotEmpty()) {
+          if (allowedPackages.isNotEmpty() || strategy == "allow") {
             put("allowedPackageIds", org.json.JSONArray().also { array -> allowedPackages.forEach(array::put) })
           }
         }
@@ -439,12 +440,21 @@ class FocusLockModule(private val reactContext: ReactApplicationContext) : React
       if (result == null) { promise.resolve(null); return }
       val (session, newlyStopped) = result
       FocusLockAlarm.cancel(reactContext)
-      if (prefs.contains(PREV_DND_FILTER_KEY) && !applyDndState(false)) {
-        throw IllegalStateException("Android Do Not Disturb could not be restored.")
+      if (prefs.contains(PREV_DND_FILTER_KEY)) {
+        runCatching { applyDndState(false) }
+          .onSuccess { restored ->
+            if (!restored) {
+              Log.w("StudySakhaFocusLock", "Android Do Not Disturb could not be restored after stopping Focus Lock.")
+            }
+          }
+          .onFailure { error ->
+            Log.w("StudySakhaFocusLock", "Android Do Not Disturb restore failed after stopping Focus Lock.", error)
+          }
       }
       FocusLockAccessibilityService.instance?.refreshLimitsAndRecheck()
-      if (newlyStopped) emit("onBlockingStopped", jsonToWritableMap(session))
-      promise.resolve(session)
+      val payload = jsonToWritableMap(session)
+      if (newlyStopped) emit("onBlockingStopped", copyMap(payload))
+      promise.resolve(payload)
     } catch (error: Exception) { promise.reject("E_STOP_FAILED", "Blocking session could not stop.", error) }
   }
 
@@ -964,6 +974,8 @@ class FocusLockModule(private val reactContext: ReactApplicationContext) : React
     fun isCriticalPackageStatic(packageId: String): Boolean =
       packageId == "com.android.systemui" ||
         packageId == "com.android.settings" ||
+        packageId == "com.android.permissioncontroller" ||
+        packageId == "com.google.android.permissioncontroller" ||
         packageId == "com.android.phone" ||
         packageId == "com.google.android.dialer" ||
         packageId.startsWith("com.android.launcher") ||

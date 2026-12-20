@@ -909,7 +909,13 @@ export function FocusSessionSetupModal({
                         <Txt color={colors.blue} size={12} weight="800">Change</Txt>
                       </Pressable>
                       <Pressable
-                        onPress={() => update({ selection: null, task: null, scheduleOccurrenceId: undefined })}
+                        onPress={() => update({
+                          selection: null,
+                          tag: '',
+                          tagType: undefined,
+                          task: null,
+                          scheduleOccurrenceId: undefined,
+                        })}
                         accessibilityRole="button"
                         accessibilityLabel="Remove scheduled plan"
                         style={{ marginLeft: 10 }}
@@ -1426,7 +1432,7 @@ const styles = StyleSheet.create({
   },
   sheetHandleBar: { width: 40, height: 4, borderRadius: 2, backgroundColor: '#CBD5E1', alignSelf: 'center', marginBottom: 14 },
   sheetHeaderRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 },
-  setupScroll: { flexShrink: 1 },
+  setupScroll: { flexGrow: 0, flexShrink: 1 },
   setupScrollContent: { paddingBottom: 8 },
   setupFooter: { paddingTop: 12 },
   scheduleTabs: { flexDirection: 'row', borderRadius: 12, padding: 4, marginBottom: 10 },

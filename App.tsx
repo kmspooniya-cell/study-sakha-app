@@ -18,6 +18,7 @@ import { ActiveSessionBar } from './components/ActiveSessionBar';
 import { Logo, LogoMark } from './components/Logo';
 import { FocusSessionProvider, useOptionalFocusSession } from './lib/focusSession';
 import type { FocusCompletionPayload } from './lib/focusSession';
+import { subscribeFocusLockEvent } from './lib/focusLockNative';
 import { StoreProvider, useStore } from './lib/store';
 import { SSDSThemeProvider } from './lib/ssdsThemeBridge';
 import { ThemeProvider, useTheme } from './lib/theme';
@@ -242,7 +243,9 @@ function Navigation() {
   const [activeRouteName, setActiveRouteName] = useState<string | undefined>(undefined);
   const pendingNotificationRoute = useRef<'Notifications' | null>(null);
   const pendingInviteRef = useRef<{ inviteToken?: string; inviteGroupId?: string } | null>(null);
+  const pendingRestrictionRef = useRef<{ blockedPackageId?: string; blockedAppName?: string } | null>(null);
   const lastDispatchedInviteKeyRef = useRef<string | null>(null);
+  const lastRestrictionNavRef = useRef<{ key: string; at: number } | null>(null);
   const finishBrandIntro = useCallback(() => setShowBrandIntro(false), []);
 
   const setFocusRouteName = focus?.setCurrentRouteName;
@@ -318,6 +321,36 @@ function Navigation() {
     });
   }, [showBrandIntro, state.authReady, state.hydrated, state.plannerScheduleItems, state.results, state.user]);
 
+  const openPendingRestrictionRoute = useCallback(() => {
+    const pending = pendingRestrictionRef.current;
+    if (
+      !pending ||
+      !navigationRef.isReady() ||
+      !state.hydrated ||
+      !state.authReady ||
+      showBrandIntro ||
+      !state.user
+    ) {
+      return;
+    }
+    const key = `${pending.blockedPackageId ?? ''}:${pending.blockedAppName ?? ''}`;
+    const now = Date.now();
+    const last = lastRestrictionNavRef.current;
+    pendingRestrictionRef.current = null;
+    if (last && last.key === key && now - last.at < 750) {
+      return;
+    }
+    lastRestrictionNavRef.current = { key, at: now };
+    navigationRef.navigate('Dashboard', {
+      screen: 'FocusLock',
+      params: {
+        showRestriction: true,
+        ...(pending.blockedPackageId ? { blockedPackageId: pending.blockedPackageId } : {}),
+        ...(pending.blockedAppName ? { blockedAppName: pending.blockedAppName } : {}),
+      },
+    });
+  }, [showBrandIntro, state.authReady, state.hydrated, state.user]);
+
   const handleBackToFocus = useCallback(() => {
     if (!navigationRef.isReady() || !state.user) return;
     navigationRef.navigate('Dashboard', { screen: 'FocusCenter' });
@@ -360,6 +393,25 @@ function Navigation() {
   useEffect(() => {
     openPendingInviteRoute();
   }, [openPendingInviteRoute]);
+
+  useEffect(() => {
+    openPendingRestrictionRoute();
+  }, [openPendingRestrictionRoute]);
+
+  useEffect(() => {
+    if (Platform.OS !== 'android' || !state.user) return undefined;
+    return subscribeFocusLockEvent('onAppRedirected', (payload) => {
+      const record = payload && typeof payload === 'object' ? (payload as Record<string, unknown>) : null;
+      const blockedPackageId = typeof record?.packageId === 'string' && record.packageId
+        ? record.packageId
+        : undefined;
+      const blockedAppName = typeof record?.appName === 'string' && record.appName
+        ? record.appName
+        : undefined;
+      pendingRestrictionRef.current = { blockedPackageId, blockedAppName };
+      openPendingRestrictionRoute();
+    });
+  }, [openPendingRestrictionRoute, state.user]);
 
   useEffect(() => {
     if (Platform.OS !== 'android' || !state.user) return undefined;
@@ -495,6 +547,7 @@ function Navigation() {
           syncCurrentRoute();
           openNotificationRoute();
           openPendingInviteRoute();
+          openPendingRestrictionRoute();
         }}
         onStateChange={syncCurrentRoute}
         theme={navTheme}

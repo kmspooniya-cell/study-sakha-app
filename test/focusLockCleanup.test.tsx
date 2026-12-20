@@ -178,8 +178,12 @@ describe('FocusLockScreen UI cleanup & feature removal', () => {
 
     fireEvent.press(view.getByText('Select Allowed Apps'));
     expect(view.getByText('App Management')).toBeTruthy();
-    expect(view.getByRole('tab', { name: 'Allowed' })).toBeTruthy();
-    expect(view.getAllByRole('tab')).toHaveLength(3);
+    expect(view.getByRole('tab', { name: 'Normal Mode' })).toBeTruthy();
+    expect(view.getByRole('tab', { name: 'Focus Mode' }).props.accessibilityState).toEqual({ selected: true });
+    expect(view.getAllByRole('tab')).toHaveLength(2);
+    expect(view.queryByRole('tab', { name: 'All' })).toBeNull();
+    expect(view.queryByRole('tab', { name: 'Blocked / Not Allowed' })).toBeNull();
+    expect(view.queryByRole('tab', { name: 'Allowed' })).toBeNull();
     expect(view.queryByText(/^Blocklist \(/)).toBeNull();
     expect(view.queryByText('Select All')).toBeNull();
     expect(view.queryByText('Clear')).toBeNull();

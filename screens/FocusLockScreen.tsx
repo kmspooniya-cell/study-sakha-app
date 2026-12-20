@@ -107,7 +107,7 @@ import {
   type FocusLockProfile,
 } from '../lib/focusLockP2Helpers';
 import { clearExitPin, isValidExitPin, loadExitPin, saveExitPin, verifyExitPin } from '../lib/focusLockPin';
-import { FOCUS_LOCK_STORAGE_KEY } from '../lib/focusLockSnapshot';
+import { FOCUS_LOCK_STORAGE_KEY, resolveMigratedFocusLockPermissions } from '../lib/focusLockSnapshot';
 import { useTheme, type Palette } from '../lib/theme';
 import { formatFocusClock, useOptionalFocusSession } from '../lib/focusSession';
 import {
@@ -633,10 +633,15 @@ export function AppSelectionList({
                 <View style={styles.rowGap6}>
                   <SSDSBadge variant={isBlockedEffectively ? 'danger' : 'success'} size="sm">{statusText}</SSDSBadge>
                   <View
+                    testID={`app-checkbox-${app.id}`}
+                    accessibilityState={{ checked: isSelected }}
                     style={[
                       styles.checkbox,
                       isSelected
-                        ? { backgroundColor: strategy === 'block' ? '#4F46E5' : '#059669', borderColor: strategy === 'block' ? '#4F46E5' : '#059669' }
+                        ? {
+                            backgroundColor: strategy === 'block' ? '#DC2626' : '#059669',
+                            borderColor: strategy === 'block' ? '#DC2626' : '#059669',
+                          }
                         : { borderColor: theme.isDark ? 'rgba(255,255,255,0.22)' : '#CBD5E1' },
                     ]}
                   >
@@ -1389,14 +1394,16 @@ export default function FocusLockScreen() {
   const [reminderSuspensions, setReminderSuspensions] = useState<Record<string, ReminderSuspensionInfo>>({});
   const [emergencyState, setEmergencyState] = useState<EmergencyAccessState | null>(null);
   const [suspendTargetApp, setSuspendTargetApp] = useState<InstalledApp | null>(null);
-  const [appStrategy, setAppStrategy] = useState<AppStrategy>(() => route.params?.openAllowedApps ? 'allow' : 'block');
+  const [appProfileMode, setAppProfileMode] = useState<'normal' | 'focus'>(() => (
+    route.params?.openAllowedApps ? 'focus' : 'normal'
+  ));
+  const [normalBlockedApps, setNormalBlockedApps] = useState<string[]>([]);
+  const [focusAllowedApps, setFocusAllowedApps] = useState<string[]>([]);
   const nextScheduleText = useMemo(
     () => getNextFocusScheduleLabel(state.plannerScheduleItems ?? []),
     [state.plannerScheduleItems],
   );
-  const [selectedAppIds, setSelectedAppIds] = useState<string[]>([]);
   const [appSearch, setAppSearch] = useState<string>('');
-  const [appQuickFilter, setAppQuickFilter] = useState<'all' | 'blocked' | 'allowed'>('all');
 
   // Strict Mode State
   const [strictLevel, setStrictLevel] = useState<number>(2);
@@ -1484,7 +1491,7 @@ export default function FocusLockScreen() {
       return;
     }
     if (route.params?.openAllowedApps) {
-      setAppStrategy('allow');
+      setAppProfileMode('focus');
       setScreen('apps');
       navigation.setParams({ openAllowedApps: undefined });
     }
@@ -1517,6 +1524,7 @@ export default function FocusLockScreen() {
       if (!raw) return;
       try {
         const saved = JSON.parse(raw) as Partial<{
+          normalBlockedApps: string[]; focusAllowedApps: string[];
           selectedAppIds: string[]; appStrategy: AppStrategy; selectedModeId: string;
           activeProfileId: string; customProfiles: FocusLockProfile[];
           appLimits: Record<string, number>;
@@ -1525,8 +1533,9 @@ export default function FocusLockScreen() {
           scheduledProtectionEnabled: boolean;
           contentRules: ContentRules; notifSettings: NotifSettings; blockedAttemptsToday: number;
         }>;
-        if (Array.isArray(saved.selectedAppIds)) setSelectedAppIds(saved.selectedAppIds);
-        if (saved.appStrategy === 'allow' || saved.appStrategy === 'block') setAppStrategy(saved.appStrategy);
+        const migrated = resolveMigratedFocusLockPermissions(saved);
+        setNormalBlockedApps(migrated.normalBlockedApps);
+        setFocusAllowedApps(migrated.focusAllowedApps);
         if (typeof saved.selectedModeId === 'string') setSelectedModeId(saved.selectedModeId);
         if (typeof saved.activeProfileId === 'string') setActiveProfileId(saved.activeProfileId);
         if (Array.isArray(saved.customProfiles)) {
@@ -1572,8 +1581,10 @@ export default function FocusLockScreen() {
   }, [state.user?.id, storageKey]);
 
   const persistedSettings = useMemo(() => ({
-    selectedAppIds,
-    appStrategy,
+    normalBlockedApps,
+    focusAllowedApps,
+    selectedAppIds: normalBlockedApps,
+    appStrategy: 'block' as AppStrategy,
     selectedModeId,
     activeProfileId,
     customProfiles,
@@ -1588,8 +1599,8 @@ export default function FocusLockScreen() {
     notifSettings,
     syncPomodoro: strictConfig.syncPomodoro,
   }), [
-    selectedAppIds,
-    appStrategy,
+    normalBlockedApps,
+    focusAllowedApps,
     selectedModeId,
     activeProfileId,
     customProfiles,
@@ -1806,8 +1817,12 @@ export default function FocusLockScreen() {
   }, []);
 
   const configuredBlockedPackages = useMemo(
-    () => resolveEffectiveBlockedPackages(allApps, selectedAppIds, appStrategy, contentRules.websiteBlocking),
-    [allApps, appStrategy, contentRules.websiteBlocking, selectedAppIds],
+    () => resolveEffectiveBlockedPackages(allApps, normalBlockedApps, 'block', contentRules.websiteBlocking),
+    [allApps, contentRules.websiteBlocking, normalBlockedApps],
+  );
+  const configuredFocusBlockedPackages = useMemo(
+    () => resolveEffectiveBlockedPackages(allApps, focusAllowedApps, 'allow', false),
+    [allApps, focusAllowedApps],
   );
   const hasActiveFocusSession = Boolean(
     nativeStatus?.activeSession &&
@@ -1827,9 +1842,7 @@ export default function FocusLockScreen() {
       : 0;
   const allowedPackageIds = nativeStatus?.activeSession?.strategy === 'allow'
     ? nativeStatus.activeSession.allowedPackageIds ?? []
-    : appStrategy === 'allow'
-      ? selectedAppIds
-      : [];
+    : focusAllowedApps;
   const allowedTimerApps = allApps.filter((app) => allowedPackageIds.includes(app.pkg));
   const activeNativeTimerProtection = Boolean(
     nativeStatus?.activeSession?.status === 'active' &&
@@ -1882,9 +1895,9 @@ export default function FocusLockScreen() {
       await focusLockNative.setManualProtection({
         userId: focusLockUserId ?? 'local-user',
         enabled,
-        strategy: appStrategy,
-        packageIds: appStrategy === 'allow' ? selectedAppIds : configuredBlockedPackages,
-        allowedPackageIds: appStrategy === 'allow' ? selectedAppIds : undefined,
+        strategy: 'block',
+        packageIds: configuredBlockedPackages,
+        allowedPackageIds: undefined,
       });
       const status = await refreshNativeState();
       if (status?.manualProtectionEnabled !== enabled) {
@@ -1912,7 +1925,7 @@ export default function FocusLockScreen() {
       await setScheduledProtection({
         userId: focusLockUserId,
         enabled: scheduledProtectionEnabled,
-        schedules: buildFocusLockSchedules(state.plannerScheduleItems ?? [], selectedAppIds, appStrategy),
+        schedules: buildFocusLockSchedules(state.plannerScheduleItems ?? [], normalBlockedApps, 'block'),
       });
       const status = await refreshNativeState();
       if (status?.scheduledProtectionEnabled !== scheduledProtectionEnabled) {
@@ -1922,7 +1935,7 @@ export default function FocusLockScreen() {
       console.error('[FocusLock] Scheduled protection could not be synchronized.', error);
       showToast('Scheduled protection could not be synchronized.');
     });
-  }, [appStrategy, focusLockUserId, hydrated, hydratedUserId, refreshNativeState, scheduledProtectionEnabled, selectedAppIds, showToast, state.plannerScheduleItems]);
+  }, [focusLockUserId, hydrated, hydratedUserId, normalBlockedApps, refreshNativeState, scheduledProtectionEnabled, showToast, state.plannerScheduleItems]);
 
   useEffect(() => {
     const nativeFocusLock = focusLockNative;
@@ -1940,7 +1953,7 @@ export default function FocusLockScreen() {
       void nativeFocusLock.setManualProtection({
         userId: focusLockUserId,
         enabled: false,
-        strategy: appStrategy,
+        strategy: 'block',
         packageIds: [],
       }).then(refreshNativeState).catch((error) => {
         console.error('[FocusLock] Manual protection could not be disabled after its app set became empty.', error);
@@ -1950,14 +1963,13 @@ export default function FocusLockScreen() {
     void nativeFocusLock.setManualProtection({
       userId: focusLockUserId,
       enabled: true,
-      strategy: appStrategy,
-      packageIds: appStrategy === 'allow' ? selectedAppIds : configuredBlockedPackages,
-      allowedPackageIds: appStrategy === 'allow' ? selectedAppIds : undefined,
+      strategy: 'block',
+      packageIds: configuredBlockedPackages,
+      allowedPackageIds: undefined,
     }).catch((error) => {
       console.error('[FocusLock] Updated manual app selection could not be synchronized.', error);
     });
   }, [
-    appStrategy,
     configuredBlockedPackages,
     focusLockUserId,
     hydratedUserId,
@@ -1965,7 +1977,6 @@ export default function FocusLockScreen() {
     nativeStatus?.manualProtectionEnabled,
     nativeStatus?.serviceRunning,
     refreshNativeState,
-    selectedAppIds,
   ]);
 
   const handleApplyProfile = (profile: FocusLockProfile) => {
@@ -1983,8 +1994,13 @@ export default function FocusLockScreen() {
       return;
     }
     setActiveProfileId(profile.id);
-    setSelectedAppIds(validAppIds);
-    setAppStrategy(profile.strategy);
+    if (profile.strategy === 'allow') {
+      setFocusAllowedApps(validAppIds);
+      setAppProfileMode('focus');
+    } else {
+      setNormalBlockedApps(validAppIds);
+      setAppProfileMode('normal');
+    }
     if (profile.modeId) setSelectedModeId(profile.modeId);
     setHasUnsavedChanges(true);
     showToast(`Profile "${profile.name}" activated`);
@@ -1996,19 +2012,22 @@ export default function FocusLockScreen() {
       return;
     }
 
-    const effective = resolveEffectiveBlockedPackages(allApps, selectedAppIds, appStrategy, contentRules.websiteBlocking);
+    const effectiveNormalBlocked = resolveEffectiveBlockedPackages(allApps, normalBlockedApps, 'block', contentRules.websiteBlocking);
+    const effectiveFocusBlocked = configuredFocusBlockedPackages;
+    const activeProfileSelection = appProfileMode === 'focus' ? focusAllowedApps : normalBlockedApps;
+    const activeProfileStrategy: AppStrategy = appProfileMode === 'focus' ? 'allow' : 'block';
     const existingProfile = customProfiles.find((profile) => profile.id === activeProfileId);
-    const nextProfileId = selectedAppIds.length > 0
+    const nextProfileId = activeProfileSelection.length > 0
       ? existingProfile?.id ?? `custom-${Date.now()}`
       : activeProfileId;
-    const nextProfiles = selectedAppIds.length > 0
+    const nextProfiles = activeProfileSelection.length > 0
       ? [
           {
             id: nextProfileId,
-            name: `${activeMode.name} (${selectedAppIds.length})`,
-            desc: `${appStrategy === 'allow' ? 'Allowlist' : 'Blocklist'} • ${activeMode.name}`,
-            appIds: [...selectedAppIds],
-            strategy: appStrategy,
+            name: `${activeMode.name} (${activeProfileSelection.length})`,
+            desc: `${activeProfileStrategy === 'allow' ? 'Focus Allowlist' : 'Normal Blocklist'} • ${activeMode.name}`,
+            appIds: [...activeProfileSelection],
+            strategy: activeProfileStrategy,
             modeId: selectedModeId,
           },
           ...customProfiles.filter((profile) => profile.id !== nextProfileId),
@@ -2035,8 +2054,12 @@ export default function FocusLockScreen() {
       return;
     }
 
-    const enabled = selectedAppIds.length > 0 && effective.length > 0;
-    if (enabled && (!nativeStatus?.accessibilityEnabled || !nativeStatus.serviceRunning)) {
+    const normalEnabled = normalBlockedApps.length > 0 && effectiveNormalBlocked.length > 0;
+    const activeSessionForUser = Boolean(
+      nativeStatus?.activeSession?.status === 'active' &&
+      nativeStatus.activeSession.userId === (focusLockUserId ?? 'local-user'),
+    );
+    if ((normalEnabled || activeSessionForUser) && (!nativeStatus?.accessibilityEnabled || !nativeStatus.serviceRunning)) {
       showToast(nativeStatus?.accessibilityEnabled
         ? 'Settings saved. Reconnect Accessibility monitoring to enable blocking.'
         : 'Settings saved. Enable the Focus Lock Accessibility service to enable blocking.');
@@ -2047,32 +2070,29 @@ export default function FocusLockScreen() {
     try {
       await focusLockNative.setManualProtection({
         userId: focusLockUserId ?? 'local-user',
-        enabled,
-        strategy: appStrategy,
-        packageIds: appStrategy === 'allow' ? selectedAppIds : effective,
-        allowedPackageIds: appStrategy === 'allow' ? selectedAppIds : undefined,
+        enabled: normalEnabled,
+        strategy: 'block',
+        packageIds: effectiveNormalBlocked,
+        allowedPackageIds: undefined,
       });
-      if (
-        nativeStatus?.activeSession?.status === 'active' &&
-        nativeStatus.activeSession.userId === (focusLockUserId ?? 'local-user')
-      ) {
+      if (activeSessionForUser) {
         if (!focusLockNative.updateActiveSessionApps) {
           throw new Error('This Android build cannot update the active Focus Timer allowlist.');
         }
         await focusLockNative.updateActiveSessionApps({
-          strategy: appStrategy,
-          packageIds: appStrategy === 'allow' ? selectedAppIds : effective,
-          allowedPackageIds: appStrategy === 'allow' ? selectedAppIds : [],
+          strategy: 'allow',
+          packageIds: effectiveFocusBlocked,
+          allowedPackageIds: focusAllowedApps,
         });
       }
       const status = await refreshNativeState();
-      if (status?.manualProtectionEnabled !== enabled) {
+      if (status?.manualProtectionEnabled !== normalEnabled) {
         throw new Error('Android did not confirm the saved protection setting.');
       }
       setHasUnsavedChanges(false);
-      showToast(enabled
-        ? 'Settings saved and protection enabled'
-        : 'Settings saved; no apps are selected to block');
+      showToast(normalEnabled || activeSessionForUser
+        ? 'Settings saved and protection updated'
+        : 'Settings saved; all apps allowed in Normal Mode');
     } catch (error) {
       console.error('[FocusLock] Native protection settings could not be saved.', error);
       showToast(error instanceof Error ? error.message : 'Android protection could not be enabled.');
@@ -2119,7 +2139,11 @@ export default function FocusLockScreen() {
 
   const handleToggleApp = (appId: string) => {
     setHasUnsavedChanges(true);
-    setSelectedAppIds((prev) => (prev.includes(appId) ? prev.filter((id) => id !== appId) : [...prev, appId]));
+    if (appProfileMode === 'normal') {
+      setNormalBlockedApps((prev) => (prev.includes(appId) ? prev.filter((id) => id !== appId) : [...prev, appId]));
+      return;
+    }
+    setFocusAllowedApps((prev) => (prev.includes(appId) ? prev.filter((id) => id !== appId) : [...prev, appId]));
   };
 
   const handleSetAppLimit = (app: InstalledApp, limitMins: number) => {
@@ -2271,16 +2295,10 @@ export default function FocusLockScreen() {
   }, [pendingExtremeConfirm, screen, showEmergencyModal, showPinSetupModal]);
 
   const filteredApps = useMemo(() => {
-    return allApps.filter((a) => {
-      const isSelected = selectedAppIds.includes(a.id);
-      const isBlocked = appStrategy === 'block' ? isSelected : !isSelected;
-      if (appQuickFilter === 'blocked' && !isBlocked) return false;
-      if (appQuickFilter === 'allowed' && isBlocked) return false;
-      const query = appSearch.trim().toLowerCase();
-      if (query && !`${a.name} ${a.pkg}`.toLowerCase().includes(query)) return false;
-      return true;
-    });
-  }, [allApps, appQuickFilter, appSearch, appStrategy, selectedAppIds]);
+    const query = appSearch.trim().toLowerCase();
+    if (!query) return allApps;
+    return allApps.filter((a) => `${a.name} ${a.pkg}`.toLowerCase().includes(query));
+  }, [allApps, appSearch]);
 
   const renderSubHeader = (title: string, subtitle?: string) => (
     <SSDSScreenHeader
@@ -2435,9 +2453,7 @@ export default function FocusLockScreen() {
                 >
                   {([
                     { id: 'strict', title: 'Lock Mode & Strictness', sub: `Level ${strictLevel} • ${strictLevel === 3 ? 'Extreme' : strictLevel === 2 ? 'Strong' : 'Normal'}`, icon: Lock, color: strictLevel === 3 ? '#F43F5E' : '#F59E0B', bg: strictLevel === 3 ? 'rgba(244,63,94,0.12)' : 'rgba(245,158,11,0.12)' },
-                    { id: 'apps', title: 'App Selection', sub: appStrategy === 'allow'
-                      ? `${selectedAppIds.length} allowed • ${Math.max(0, allApps.length - selectedAppIds.length)} blocked`
-                      : `${selectedAppIds.length} blocked • ${Math.max(0, allApps.length - selectedAppIds.length)} allowed`, icon: Smartphone, color: '#8B5CF6', bg: 'rgba(139,92,246,0.12)' },
+                    { id: 'apps', title: 'App Selection', sub: `${normalBlockedApps.length} blocked • ${focusAllowedApps.length} focus allowed`, icon: Smartphone, color: '#8B5CF6', bg: 'rgba(139,92,246,0.12)' },
                     { id: 'analytics', title: 'Focus Analytics', sub: `Score ${analyticsData.summary.focusScore}/100`, icon: BarChart3, color: '#6366F1', bg: 'rgba(99,102,241,0.12)' },
                     { id: 'content', title: 'Web & Shorts', sub: 'Reels & URL guard', icon: Globe, color: '#F43F5E', bg: 'rgba(244,63,94,0.12)' },
                   ] as const).map((item) => {
@@ -2503,16 +2519,62 @@ export default function FocusLockScreen() {
           <View style={styles.flex1}>
             {renderSubHeader('App Management', 'Choose access one application at a time')}
             <ScrollView contentContainerStyle={styles.scrollBody}>
-              <SSDSSegmentedControl
-                fullWidth
-                value={appQuickFilter}
-                onChange={setAppQuickFilter}
-                options={[
-                  { label: 'All', value: 'all' },
-                  { label: 'Blocked / Not Allowed', value: 'blocked' },
-                  { label: 'Allowed', value: 'allowed' },
-                ]}
-              />
+              <View style={styles.profileModeRow}>
+                <Pressable
+                  testID="app-mode-normal"
+                  accessibilityRole="tab"
+                  accessibilityState={{ selected: appProfileMode === 'normal' }}
+                  onPress={() => setAppProfileMode('normal')}
+                  style={({ pressed }) => [
+                    styles.profileModeBtn,
+                    {
+                      backgroundColor: appProfileMode === 'normal'
+                        ? (theme.isDark ? 'rgba(220,38,38,0.2)' : 'rgba(220,38,38,0.12)')
+                        : theme.cardBg,
+                      borderColor: appProfileMode === 'normal' ? '#DC2626' : theme.border,
+                      opacity: pressed ? 0.85 : 1,
+                    },
+                  ]}
+                >
+                  <Text
+                    numberOfLines={1}
+                    adjustsFontSizeToFit
+                    style={[
+                      styles.profileModeBtnText,
+                      { color: appProfileMode === 'normal' ? '#DC2626' : theme.textSecondary },
+                    ]}
+                  >
+                    Normal Mode
+                  </Text>
+                </Pressable>
+                <Pressable
+                  testID="app-mode-focus"
+                  accessibilityRole="tab"
+                  accessibilityState={{ selected: appProfileMode === 'focus' }}
+                  onPress={() => setAppProfileMode('focus')}
+                  style={({ pressed }) => [
+                    styles.profileModeBtn,
+                    {
+                      backgroundColor: appProfileMode === 'focus'
+                        ? (theme.isDark ? 'rgba(5,150,105,0.2)' : 'rgba(5,150,105,0.12)')
+                        : theme.cardBg,
+                      borderColor: appProfileMode === 'focus' ? '#059669' : theme.border,
+                      opacity: pressed ? 0.85 : 1,
+                    },
+                  ]}
+                >
+                  <Text
+                    numberOfLines={1}
+                    adjustsFontSizeToFit
+                    style={[
+                      styles.profileModeBtnText,
+                      { color: appProfileMode === 'focus' ? '#059669' : theme.textSecondary },
+                    ]}
+                  >
+                    Focus Mode
+                  </Text>
+                </Pressable>
+              </View>
               <SSDSSearchInput
                 value={appSearch}
                 onChangeText={setAppSearch}
@@ -2522,8 +2584,8 @@ export default function FocusLockScreen() {
 
               <AppSelectionList
                 apps={filteredApps}
-                selectedAppIds={selectedAppIds}
-                strategy={appStrategy}
+                selectedAppIds={appProfileMode === 'normal' ? normalBlockedApps : focusAllowedApps}
+                strategy={appProfileMode === 'normal' ? 'block' : 'allow'}
                 onToggleApp={handleToggleApp}
                 appLimits={appLimits}
                 reminderSuspensions={reminderSuspensions}
@@ -2903,7 +2965,7 @@ export default function FocusLockScreen() {
                       variant="text"
                       size="small"
                       onPress={() => {
-                        setAppStrategy('allow');
+                        setAppProfileMode('focus');
                         setRestrictionEditMode(true);
                         setScreen('apps');
                       }}
@@ -2921,7 +2983,7 @@ export default function FocusLockScreen() {
                     <SSDSButton
                       variant="secondary"
                       onPress={() => {
-                        setAppStrategy('allow');
+                        setAppProfileMode('focus');
                         setHasUnsavedChanges(true);
                         setRestrictionEditMode(true);
                         setScreen('apps');
@@ -3774,6 +3836,27 @@ const styles = StyleSheet.create({
   returnStudyBtn: { paddingVertical: 14, borderRadius: 16, alignItems: 'center' },
   continueFocusBtn: { flex: 1, paddingVertical: 11, borderRadius: 12, backgroundColor: 'rgba(255,255,255,0.08)', alignItems: 'center' },
   emergencyReqBtn: { flex: 1, paddingVertical: 11, borderRadius: 12, backgroundColor: 'rgba(244,63,94,0.15)', borderWidth: 1, borderColor: 'rgba(244,63,94,0.3)', alignItems: 'center' },
+
+  // Profile Selector (App Management)
+  profileModeRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  profileModeBtn: {
+    flex: 1,
+    minHeight: 44,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderRadius: 12,
+    borderWidth: 1.5,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  profileModeBtnText: {
+    fontSize: 13,
+    fontWeight: '700',
+  },
 
   // Toast
   toastPill: {

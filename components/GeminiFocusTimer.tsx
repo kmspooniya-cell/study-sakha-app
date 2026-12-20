@@ -53,8 +53,6 @@ type Props = {
   onReset: () => void;
   onGroupPress: () => void;
   onMusicPress: () => void;
-  blockedAppsCount: number;
-  onManageBlockedApps: () => void;
   onNavigateApp?: (route?: AppStackRouteName) => void;
   groupOverlayOpen?: boolean;
   hasActiveGroupPartners?: boolean;
@@ -188,8 +186,6 @@ export default function GeminiFocusTimer({
   onReset,
   onGroupPress,
   onMusicPress,
-  blockedAppsCount,
-  onManageBlockedApps,
   onNavigateApp,
   groupOverlayOpen = false,
   hasActiveGroupPartners = false,
@@ -482,8 +478,6 @@ export default function GeminiFocusTimer({
         }}
         focusDurationMinutes={focusSettings.focusDurationMinutes}
         onResetTimer={resetTimer}
-        blockedAppsCount={blockedAppsCount}
-        onManageBlockedApps={onManageBlockedApps}
       />
     </View>
   );

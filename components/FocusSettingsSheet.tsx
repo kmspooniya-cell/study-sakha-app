@@ -17,7 +17,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { themeById } from '../themes';
 import type { ThemeId } from '../types';
 
-export type FocusSettingsTab = 'theme' | 'audio' | 'visual' | 'timer' | 'apps';
+export type FocusSettingsTab = 'theme' | 'audio' | 'visual' | 'timer';
 
 export const FOCUS_SETTINGS_TABS: readonly {
   id: FocusSettingsTab;
@@ -28,7 +28,6 @@ export const FOCUS_SETTINGS_TABS: readonly {
   { id: 'audio', label: 'Audio', icon: 'musical-notes-outline' },
   { id: 'visual', label: 'Visual', icon: 'sparkles-outline' },
   { id: 'timer', label: 'Timer', icon: 'timer-outline' },
-  { id: 'apps', label: 'Apps', icon: 'shield-outline' },
 ];
 
 export type FocusSettingsSheetProps = {
@@ -41,8 +40,6 @@ export type FocusSettingsSheetProps = {
   onToggleMotion: (enabled: boolean) => void;
   focusDurationMinutes: number;
   onResetTimer: () => void;
-  blockedAppsCount: number | null;
-  onManageBlockedApps: () => void;
 };
 
 export function FocusSettingsSheet({
@@ -55,8 +52,6 @@ export function FocusSettingsSheet({
   onToggleMotion,
   focusDurationMinutes,
   onResetTimer,
-  blockedAppsCount,
-  onManageBlockedApps,
 }: FocusSettingsSheetProps) {
   const { width, height } = useWindowDimensions();
   const insets = useSafeAreaInsets();
@@ -351,30 +346,6 @@ export function FocusSettingsSheet({
               </View>
             ) : null}
 
-            {activeTab === 'apps' ? (
-              <View testID="focus-settings-panel-apps">
-                <Pressable
-                  onPress={onManageBlockedApps}
-                  accessibilityRole="button"
-                  style={({ pressed }) => [
-                    styles.menuRow,
-                    pressed ? styles.rowPressed : null,
-                  ]}
-                >
-                  <View style={styles.rowCopy}>
-                    <Text style={styles.settingTitle}>
-                      Apps configured to block ({blockedAppsCount ?? 'Unavailable'})
-                    </Text>
-                    <Text style={styles.settingDescription}>
-                      Manage distracting apps blocked during Focus Mode
-                    </Text>
-                  </View>
-                  <Text style={[styles.actionLabel, { color: activeTheme.accent }]}>
-                    Manage
-                  </Text>
-                </Pressable>
-              </View>
-            ) : null}
           </ScrollView>
         </Animated.View>
       </View>

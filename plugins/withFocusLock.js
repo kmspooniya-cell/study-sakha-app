@@ -102,20 +102,27 @@ module.exports = function withFocusLock(config) {
     }
     manifest.manifest['uses-permission'] = permissions;
     manifest.manifest.queries = manifest.manifest.queries ?? [];
-    const hasLauncherQuery = manifest.manifest.queries.some((query) =>
-      query.intent?.some((intent) => intent.action?.some((action) => action.$?.['android:name'] === 'android.intent.action.MAIN')),
-    );
-    if (!hasLauncherQuery) {
-      const launcherIntent = {
-        action: [{ $: { 'android:name': 'android.intent.action.MAIN' } }],
-        category: [{ $: { 'android:name': 'android.intent.category.LAUNCHER' } }],
-      };
-      if (manifest.manifest.queries.length > 0 && Array.isArray(manifest.manifest.queries[0].intent)) {
-        manifest.manifest.queries[0].intent.push(launcherIntent);
-      } else {
-        manifest.manifest.queries.push({ intent: [launcherIntent] });
+    const addQueryIntent = (categoryName) => {
+      const hasIntent = manifest.manifest.queries.some((query) =>
+        query.intent?.some((intent) =>
+          intent.action?.some((action) => action.$?.['android:name'] === 'android.intent.action.MAIN') &&
+          intent.category?.some((category) => category.$?.['android:name'] === categoryName),
+        ),
+      );
+      if (!hasIntent) {
+        const queryIntent = {
+          action: [{ $: { 'android:name': 'android.intent.action.MAIN' } }],
+          category: [{ $: { 'android:name': categoryName } }],
+        };
+        if (manifest.manifest.queries.length > 0 && Array.isArray(manifest.manifest.queries[0].intent)) {
+          manifest.manifest.queries[0].intent.push(queryIntent);
+        } else {
+          manifest.manifest.queries.push({ intent: [queryIntent] });
+        }
       }
-    }
+    };
+    addQueryIntent('android.intent.category.LAUNCHER');
+    addQueryIntent('android.intent.category.HOME');
     const application = manifest.manifest.application?.[0];
     if (!application) return mod;
     application.service = application.service ?? [];

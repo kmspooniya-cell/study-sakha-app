@@ -38,6 +38,7 @@ jest.mock('react-native-gesture-handler', () => {
 
 const mockStorage = new Map<string, string>();
 const mockStopBlockingSession = jest.fn(async (_sessionId: string, _emergencyExit?: boolean) => null);
+const mockGetActiveBlockingSession = jest.fn(async () => null);
 const mockSubmitStudyMemberActivityToGroups = jest.fn(async () => ({ groupIds: ['grp-1'], failures: [] as { groupId: string; message: string }[] }));
 
 jest.mock('@react-native-async-storage/async-storage', () => ({
@@ -56,6 +57,7 @@ jest.mock('../lib/groupRooms', () => ({
 
 jest.mock('../lib/focusLockNative', () => ({
   focusLockNative: {
+    getActiveSession: () => mockGetActiveBlockingSession(),
     stopBlockingSession: (sessionId: string, emergencyExit?: boolean) =>
       mockStopBlockingSession(sessionId, emergencyExit),
   },

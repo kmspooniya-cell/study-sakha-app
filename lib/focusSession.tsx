@@ -20,12 +20,28 @@ import type { ActiveStudyGroup, GroupRoomId } from './groupRooms';
 import { classifySyncError, logStructuredSyncEvent } from './groupSyncErrors';
 import { getSchedulePlanDurationSeconds } from './planner';
 import { focusLockNative } from './focusLockNative';
+import { readFocusLockSnapshot } from './focusLockSnapshot';
+import { resolveEffectiveBlockedPackages } from './focusLockP2Helpers';
 import { dayKey, getUserScopedStorageKey, PlannerScheduleItem, PlannerTask, useStore } from './store';
 
 export const FOCUS_STUDY_HISTORY_KEY = 'study-sakha-focus-history-v1';
 export const FOCUS_ACTIVE_SESSION_KEY = 'study-sakha-focus-active-session-v1';
+export const FOCUS_LOCK_STOP_PENDING_KEY = 'study-sakha-focus-lock-stop-pending-v1';
+
+const NATIVE_FOCUS_LOCK_TIMEOUT_MS = 2000;
+const NATIVE_FOCUS_LOCK_START_TIMEOUT_MS = 5000;
 
 const EMPTY_PARTNER_COUNTS: Record<string, number> = {};
+
+function withTimeout<T>(promise: Promise<T>, timeoutMs: number, message: string): Promise<T> {
+  let timeout: ReturnType<typeof setTimeout> | undefined;
+  return Promise.race([
+    promise,
+    new Promise<T>((_, reject) => {
+      timeout = setTimeout(() => reject(new Error(message)), timeoutMs);
+    }),
+  ]).finally(() => clearTimeout(timeout));
+}
 
 export type SessionStatus = 'completed' | 'saved_early';
 export type SessionPhase = 'focus' | 'break' | 'paused';
@@ -299,8 +315,11 @@ export type FocusSessionContextValue = {
   currentRouteName: string | undefined;
   setCurrentRouteName: (name: string | undefined) => void;
   startSession: (setup: FocusSessionSetup, roomFocus?: GroupRoomFocusContext | null) => ActiveFocusSession | null;
+  startProtectedSession: (setup: FocusSessionSetup, roomFocus?: GroupRoomFocusContext | null) => Promise<ActiveFocusSession | null>;
   togglePause: () => void;
   toggleBreak: () => void;
+  toggleProtectedPause: () => Promise<void>;
+  toggleProtectedBreak: () => Promise<void>;
   resetSession: () => void;
   updateSessionSubject: (subject: string) => void;
   requestEndSession: (now?: number, callbacks?: CompleteCallbacks) => void;
@@ -346,6 +365,10 @@ export function FocusSessionProvider({
     () => getUserScopedStorageKey(FOCUS_ACTIVE_SESSION_KEY, userId),
     [userId],
   );
+  const pendingNativeStopStorageKey = useMemo(
+    () => getUserScopedStorageKey(FOCUS_LOCK_STOP_PENDING_KEY, userId),
+    [userId],
+  );
 
   const [session, setSession] = useState<ActiveFocusSession | null>(null);
   const sessionRef = useRef<ActiveFocusSession | null>(null);
@@ -386,6 +409,7 @@ export function FocusSessionProvider({
   }, []);
 
   const finalizing = useRef(false);
+  const nativeStopRequests = useRef(new Map<string, Promise<void>>());
   const mountedRef = useRef(true);
   const persistenceQueue = useRef<Promise<void>>(Promise.resolve());
   const completionHandlerRef = useRef<((payload: FocusCompletionPayload) => void) | null>(null);
@@ -468,27 +492,68 @@ export function FocusSessionProvider({
     return write;
   }, [activeStorageKey]);
 
-  const stopNativeFocusLock = useCallback(async (value: ActiveFocusSession, emergencyExit = false) => {
-    if (!value.focusLock?.enabled || Platform.OS !== 'android') return;
-    if (!focusLockNative) throw new Error('Android Focus Lock is unavailable.');
-    await focusLockNative.stopBlockingSession(value.id, emergencyExit);
-  }, []);
+  const stopNativeFocusLock = useCallback((sessionId: string, emergencyExit = false): Promise<void> => {
+    if (Platform.OS !== 'android') return Promise.resolve();
+    const existing = nativeStopRequests.current.get(sessionId);
+    if (existing) return existing;
+    const stopTask = (async () => {
+      if (!focusLockNative) throw new Error('Android Focus Lock is unavailable.');
+      await AsyncStorage.setItem(pendingNativeStopStorageKey, JSON.stringify({ sessionId, emergencyExit }));
+      const stopped = await withTimeout(
+        focusLockNative.stopBlockingSession(sessionId, emergencyExit),
+        NATIVE_FOCUS_LOCK_TIMEOUT_MS,
+        'Android Focus Lock stop timed out.',
+      );
+      if (stopped?.id !== sessionId || stopped.status !== 'stopped') {
+        const active = await withTimeout(
+          focusLockNative.getActiveSession(),
+          NATIVE_FOCUS_LOCK_TIMEOUT_MS,
+          'Android Focus Lock status check timed out.',
+        );
+        if (active?.id === sessionId) {
+          throw new Error('Android Focus Lock still reports the session as active.');
+        }
+      }
+      await AsyncStorage.removeItem(pendingNativeStopStorageKey);
+    })();
+    nativeStopRequests.current.set(sessionId, stopTask);
+    void stopTask.then(
+      () => {
+        if (nativeStopRequests.current.get(sessionId) === stopTask) nativeStopRequests.current.delete(sessionId);
+      },
+      () => {
+        if (nativeStopRequests.current.get(sessionId) === stopTask) nativeStopRequests.current.delete(sessionId);
+      },
+    );
+    return stopTask;
+  }, [pendingNativeStopStorageKey]);
 
-  const persistPendingSessionAndStopLock = useCallback(async (
-    pending: ActiveFocusSession,
-    current: ActiveFocusSession,
-    emergencyExit = false,
-  ) => {
-    const [persistResult, stopResult] = await Promise.allSettled([
-      persistSession(pending),
-      stopNativeFocusLock(current, emergencyExit),
-    ]);
-    if (persistResult.status === 'rejected') {
-      console.error('Pending focus session could not be persisted before Focus Lock stopped:', persistResult.reason);
+  const reconcilePendingNativeStop = useCallback(async () => {
+    if (Platform.OS !== 'android' || !focusLockNative) return;
+    const raw = await AsyncStorage.getItem(pendingNativeStopStorageKey);
+    if (!raw) return;
+    const pending: unknown = JSON.parse(raw);
+    if (
+      typeof pending !== 'object' ||
+      pending === null ||
+      !('sessionId' in pending) ||
+      typeof pending.sessionId !== 'string' ||
+      !pending.sessionId
+    ) {
+      throw new Error('Saved Focus Lock cleanup state has an invalid format.');
     }
-    if (stopResult.status === 'rejected') throw stopResult.reason;
-    if (persistResult.status === 'rejected') throw persistResult.reason;
-  }, [persistSession, stopNativeFocusLock]);
+    if (sessionRef.current?.id === pending.sessionId) return;
+    const active = await withTimeout(
+      focusLockNative.getActiveSession(),
+      NATIVE_FOCUS_LOCK_TIMEOUT_MS,
+      'Android Focus Lock status check timed out.',
+    );
+    if (active?.id !== pending.sessionId) {
+      await AsyncStorage.removeItem(pendingNativeStopStorageKey);
+      return;
+    }
+    await stopNativeFocusLock(pending.sessionId, 'emergencyExit' in pending && pending.emergencyExit === true);
+  }, [pendingNativeStopStorageKey, stopNativeFocusLock]);
 
   const publishRoomUpdate = useCallback((
     next: ActiveFocusSession,
@@ -702,7 +767,12 @@ export function FocusSessionProvider({
       existingOccurrenceSeconds + focusedSeconds >= value.schedulePlannedSeconds
     );
     try {
-      await persistPendingSessionAndStopLock(pendingRuntime, value);
+      await persistSession(pendingRuntime);
+      const stopPromise = value.focusLock?.enabled && Platform.OS === 'android'
+        ? stopNativeFocusLock(value.id).catch((error: unknown) => {
+            console.error('Focus Lock cleanup after focus completion could not be confirmed:', error);
+          })
+        : null;
       await appendFocusHistory(
         getUserScopedStorageKey(FOCUS_STUDY_HISTORY_KEY, value.userId),
         record,
@@ -787,11 +857,14 @@ export function FocusSessionProvider({
         });
       }
 
+      if (stopPromise) await stopPromise;
       await persistSession(null);
       if (!mountedRef.current) return;
       commitSession(null);
       setEndConfirmationVisible(false);
       setEarlyExitConfirmationVisible(false);
+      setResumeAfterEarlyExit(false);
+      setResumeAfterEndConfirmation(false);
       endRoomFocus();
 
       const payload: FocusCompletionPayload = {
@@ -822,7 +895,8 @@ export function FocusSessionProvider({
     dispatch,
     endRoomFocus,
     joinedGroups,
-    persistPendingSessionAndStopLock,
+    persistSession,
+    stopNativeFocusLock,
     storeState.plannerScheduleCompletions,
     storeState.plannerTaskStudySeconds,
   ]);
@@ -854,13 +928,20 @@ export function FocusSessionProvider({
         endRequested: true,
       };
       commitSession(frozen);
-      await persistPendingSessionAndStopLock(frozen, value, true);
+      await persistSession(frozen);
+      const stopPromise = value.focusLock?.enabled && Platform.OS === 'android'
+        ? stopNativeFocusLock(value.id, true).catch((error: unknown) => {
+            console.error('Focus Lock cleanup after focus discard could not be confirmed:', error);
+          })
+        : null;
+      if (stopPromise) await stopPromise;
       await persistSession(null);
       if (!mountedRef.current) return;
       commitSession(null);
       setEndConfirmationVisible(false);
       setEarlyExitConfirmationVisible(false);
       setResumeAfterEarlyExit(false);
+      setResumeAfterEndConfirmation(false);
       endRoomFocus();
       onDiscarded?.();
     } catch (error) {
@@ -872,7 +953,7 @@ export function FocusSessionProvider({
       finalizing.current = false;
       if (mountedRef.current) setIsFinalizing(false);
     }
-  }, [commitSession, endRoomFocus, persistPendingSessionAndStopLock, persistSession]);
+  }, [commitSession, endRoomFocus, persistSession, stopNativeFocusLock]);
 
   const requestEndSession = useCallback((now = Date.now(), callbacks?: CompleteCallbacks) => {
     const current = sessionRef.current;
@@ -985,6 +1066,97 @@ export function FocusSessionProvider({
     );
     return next;
   }, [commitSession, createRuntime, persistSession, publishRoomUpdate]);
+
+  const startProtectedSession = useCallback(async (
+    requestedSetup: FocusSessionSetup,
+    roomFocus?: GroupRoomFocusContext | null,
+  ) => {
+    if (Platform.OS !== 'android') return startSession(requestedSetup, roomFocus);
+    if (!isValidFocusSessionSetup(requestedSetup)) return startSession(requestedSetup, roomFocus);
+    const active = sessionRef.current;
+    if (active) return requestedSetup.sessionId === active.id ? active : null;
+    if (!focusLockNative) throw new Error('Android Focus Lock is unavailable.');
+
+    const sessionId = requestedSetup.sessionId ?? createFocusSessionId();
+    const setup: FocusSessionSetup = {
+      ...requestedSetup,
+      sessionId,
+      focusLock: { ...(requestedSetup.focusLock ?? { enabled: true }), enabled: true, strategy: 'allow' },
+    };
+    let startAttempted = false;
+    try {
+      const [status, snapshot, apps] = await Promise.all([
+        withTimeout(
+          focusLockNative.getBlockingStatus(),
+          NATIVE_FOCUS_LOCK_TIMEOUT_MS,
+          'Android Focus Lock status check timed out.',
+        ),
+        readFocusLockSnapshot(userId),
+        withTimeout(
+          focusLockNative.getInstalledApps(),
+          NATIVE_FOCUS_LOCK_START_TIMEOUT_MS,
+          'Android installed apps check timed out.',
+        ),
+      ]);
+      if (!status.accessibilityEnabled || !status.serviceRunning) {
+        throw new Error('Android Focus Lock monitoring is unavailable.');
+      }
+      const selectedAppIds = requestedSetup.focusLock?.strategy === 'allow' && Array.isArray(requestedSetup.focusLock?.selectedAppIds)
+        ? requestedSetup.focusLock.selectedAppIds
+        : Array.isArray(snapshot?.focusAllowedApps)
+          ? snapshot.focusAllowedApps
+          : snapshot?.appStrategy === 'allow'
+            ? snapshot.selectedAppIds ?? []
+            : [];
+      const strategy = 'allow';
+      setup.focusLock = {
+        ...setup.focusLock,
+        enabled: true,
+        strategy,
+        selectedAppIds,
+        syncPomodoro: requestedSetup.focusLock?.syncPomodoro ?? snapshot?.syncPomodoro ?? true,
+      };
+      const packageIds = resolveEffectiveBlockedPackages(
+        apps.map((app) => ({ id: app.packageId, pkg: app.packageId })),
+        selectedAppIds,
+        strategy,
+        false,
+      );
+      const startedAt = Date.now();
+      const endsAt = startedAt + (
+        setup.mode === 'stopwatch'
+          ? 30 * 24 * 60 * 60 * 1000
+          : Math.max(1, setup.durationMinutes) * 60_000
+      );
+      startAttempted = true;
+      const native = await withTimeout(
+        focusLockNative.startBlockingSession({
+          sessionId,
+          userId: userId ?? 'local-user',
+          startedAt,
+          endsAt,
+          packageIds,
+          allowedPackageIds: selectedAppIds,
+          strategy,
+        }),
+        NATIVE_FOCUS_LOCK_START_TIMEOUT_MS,
+        'Android Focus Lock start timed out.',
+      );
+      if (native.id !== sessionId || native.status !== 'active') {
+        throw new Error('Android did not confirm active blocking.');
+      }
+      const started = startSession(setup, roomFocus);
+      if (!started) throw new Error('Focus Timer could not be started.');
+      return started;
+    } catch (error) {
+      if (startAttempted) {
+        void stopNativeFocusLock(sessionId, true).catch((cleanupError) => {
+          console.error('Focus Lock cleanup after a failed timer start could not be confirmed:', cleanupError);
+        });
+      }
+      throw error;
+    }
+  }, [startSession, stopNativeFocusLock, userId]);
 
   const togglePause = useCallback(() => {
     const current = sessionRef.current;
@@ -1139,6 +1311,50 @@ export function FocusSessionProvider({
     });
   }, [commitSession, persistSession, publishRoomUpdate, storeState.settings?.longBreakMinutes, storeState.settings?.shortBreakMinutes]);
 
+  const toggleProtectedPause = useCallback(async () => {
+    const current = sessionRef.current;
+    if (!current || finalizing.current) return;
+    if (current.focusLock?.enabled && Platform.OS === 'android') {
+      if (!focusLockNative) throw new Error('Android Focus Lock is unavailable.');
+      const operation = current.phase === 'paused'
+        ? focusLockNative.resumeBlockingSession?.(current.id)
+        : focusLockNative.pauseBlockingSession?.(current.id);
+      if (!operation) throw new Error('Android Focus Lock pause control is unavailable.');
+      const next = await withTimeout(
+        operation,
+        NATIVE_FOCUS_LOCK_TIMEOUT_MS,
+        'Android Focus Lock pause change timed out.',
+      );
+      if (!next || (next.status !== 'active' && next.status !== 'paused')) {
+        throw new Error('Android did not confirm the blocking change.');
+      }
+    }
+    if (sessionRef.current?.id === current.id) togglePause();
+  }, [togglePause]);
+
+  const toggleProtectedBreak = useCallback(async () => {
+    const current = sessionRef.current;
+    if (!current || finalizing.current) return;
+    if (current.focusLock?.enabled && Platform.OS === 'android') {
+      if (!focusLockNative) throw new Error('Android Focus Lock is unavailable.');
+      const leavingBreak = current.phase === 'break' ||
+        (current.phase === 'paused' && current.resumePhase === 'break');
+      const operation = leavingBreak
+        ? focusLockNative.resumeBlockingSession?.(current.id)
+        : focusLockNative.pauseBlockingSession?.(current.id);
+      if (!operation) throw new Error('Android Focus Lock break control is unavailable.');
+      const next = await withTimeout(
+        operation,
+        NATIVE_FOCUS_LOCK_TIMEOUT_MS,
+        'Android Focus Lock break change timed out.',
+      );
+      if (!next || (next.status !== 'active' && next.status !== 'paused')) {
+        throw new Error('Android did not confirm the break change.');
+      }
+    }
+    if (sessionRef.current?.id === current.id) toggleBreak();
+  }, [toggleBreak]);
+
   const resetSession = useCallback(() => {
     const current = sessionRef.current;
     if (!current || finalizing.current) return;
@@ -1271,6 +1487,88 @@ export function FocusSessionProvider({
       active = false;
     };
   }, [activeStorageKey, commitSession, storeState.storageReady]);
+
+  useEffect(() => {
+    if (!sessionStorageReady || Platform.OS !== 'android') return undefined;
+    let active = true;
+    const reconcile = () => {
+      void reconcilePendingNativeStop().catch((error: unknown) => {
+        if (active) console.error('Pending Focus Lock cleanup could not be reconciled:', error);
+      });
+    };
+    reconcile();
+    const subscription = AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'active') reconcile();
+    });
+    return () => {
+      active = false;
+      subscription.remove();
+    };
+  }, [reconcilePendingNativeStop, session?.id, sessionStorageReady]);
+
+  useEffect(() => {
+    const native = focusLockNative;
+    if (
+      !sessionStorageReady ||
+      Platform.OS !== 'android' ||
+      !session?.focusLock?.enabled ||
+      session.pendingRecord ||
+      session.endRequested ||
+      !native
+    ) return undefined;
+    let active = true;
+    let syncing = false;
+    const syncNativePhase = async () => {
+      if (syncing || finalizing.current) return;
+      syncing = true;
+      try {
+        const nativeSession = await withTimeout(
+          native.getActiveSession(),
+          NATIVE_FOCUS_LOCK_TIMEOUT_MS,
+          'Android Focus Lock status check timed out.',
+        );
+        if (!active || nativeSession?.id !== session.id) return;
+        const shouldPause = session.phase === 'paused' ||
+          (session.phase === 'break' && session.mode === 'pomodoro' && session.focusLock?.syncPomodoro !== false);
+        if (shouldPause && nativeSession.status === 'active') {
+          if (!native.pauseBlockingSession) throw new Error('Android cannot pause Focus Lock with the current bridge.');
+          await withTimeout(
+            native.pauseBlockingSession(session.id),
+            NATIVE_FOCUS_LOCK_TIMEOUT_MS,
+            'Android Focus Lock pause timed out.',
+          );
+        } else if (!shouldPause && nativeSession.status === 'paused') {
+          if (!native.resumeBlockingSession) throw new Error('Android cannot resume Focus Lock with the current bridge.');
+          await withTimeout(
+            native.resumeBlockingSession(session.id),
+            NATIVE_FOCUS_LOCK_TIMEOUT_MS,
+            'Android Focus Lock resume timed out.',
+          );
+        }
+      } catch (error) {
+        if (active) console.error('Focus Lock phase could not be synchronized with the active focus session:', error);
+      } finally {
+        syncing = false;
+      }
+    };
+    void syncNativePhase();
+    const subscription = AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'active') void syncNativePhase();
+    });
+    return () => {
+      active = false;
+      subscription.remove();
+    };
+  }, [
+    session?.endRequested,
+    session?.focusLock?.enabled,
+    session?.focusLock?.syncPomodoro,
+    session?.id,
+    session?.mode,
+    session?.pendingRecord,
+    session?.phase,
+    sessionStorageReady,
+  ]);
 
   // Global 1-second timer ticker (persists across navigation!)
   useEffect(() => {
@@ -1470,8 +1768,11 @@ export function FocusSessionProvider({
     currentRouteName,
     setCurrentRouteName,
     startSession,
+    startProtectedSession,
     togglePause,
     toggleBreak,
+    toggleProtectedPause,
+    toggleProtectedBreak,
     resetSession,
     updateSessionSubject,
     requestEndSession,
@@ -1507,8 +1808,11 @@ export function FocusSessionProvider({
     openActiveHall,
     currentRouteName,
     startSession,
+    startProtectedSession,
     togglePause,
     toggleBreak,
+    toggleProtectedPause,
+    toggleProtectedBreak,
     resetSession,
     updateSessionSubject,
     requestEndSession,

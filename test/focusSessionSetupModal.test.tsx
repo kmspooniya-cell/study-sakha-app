@@ -1,9 +1,9 @@
 import React from 'react';
 import { act, fireEvent, render } from '@testing-library/react-native';
 import { beforeEach, describe, expect, it, jest } from '@jest/globals';
-import { Animated, Dimensions, Modal, StyleSheet } from 'react-native';
+import { Animated, Dimensions, Modal, ScrollView, StyleSheet } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
-import { FocusSessionSetupModal } from '../components/FocusSessionSetupModal';
+import { FocusSessionSetupModal, type FocusSessionSetup } from '../components/FocusSessionSetupModal';
 import type { State } from '../lib/store';
 
 let mockState: Partial<State>;
@@ -70,6 +70,31 @@ function setupModal(onClose = jest.fn(), onChange = jest.fn()) {
         onContinue={jest.fn()}
       />
     </SafeAreaProvider>,
+  );
+}
+
+function InteractiveSetupHarness({
+  onContinue,
+}: {
+  onContinue: (value: FocusSessionSetup) => void;
+}) {
+  const [value, setValue] = React.useState<FocusSessionSetup>({
+    mode: 'timer' as const,
+    durationMinutes: 25,
+    selection: null,
+    tag: '',
+    task: null,
+  });
+  return (
+    <SafeAreaProvider initialMetrics={{ frame: { x: 0, y: 0, width: 390, height: 844 }, insets: { top: 24, right: 0, bottom: 20, left: 0 } }}>
+      <FocusSessionSetupModal
+        visible
+        value={value}
+        onChange={setValue}
+        onClose={jest.fn()}
+        onContinue={onContinue}
+      />
+    </SafeAreaProvider>
   );
 }
 
@@ -168,6 +193,44 @@ describe('Focus Session Setup schedule picker', () => {
       durationMinutes: 45,
     }));
     expect(mockState.plannerScheduleItems?.find((item) => item.id === 'upcoming')?.durationMinutes).toBeUndefined();
+  });
+
+  it('keeps the empty task area content-sized through repeated schedule selection and clearing', () => {
+    const onContinue = jest.fn();
+    const view = render(<InteractiveSetupHarness onContinue={onContinue} />);
+    const expectSetupScrollNotToGrow = () => {
+      const setupScroll = view.UNSAFE_getAllByType(ScrollView).find((node) => {
+        const style = StyleSheet.flatten(node.props.style);
+        return style?.flexShrink === 1;
+      });
+      expect(StyleSheet.flatten(setupScroll?.props.style)).toMatchObject({
+        flexGrow: 0,
+        flexShrink: 1,
+      });
+    };
+
+    expect(view.queryByLabelText('Remove scheduled plan')).toBeNull();
+    expectSetupScrollNotToGrow();
+
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      fireEvent.press(view.getByText('From Schedule'));
+      fireEvent.press(view.getByText('Upcoming Plan'));
+      expect(view.getByLabelText('Remove scheduled plan')).toBeTruthy();
+      expect(view.getByText('Upcoming Plan')).toBeTruthy();
+      expectSetupScrollNotToGrow();
+
+      fireEvent.press(view.getByLabelText('Remove scheduled plan'));
+      expect(view.queryByLabelText('Remove scheduled plan')).toBeNull();
+      expectSetupScrollNotToGrow();
+      fireEvent.press(view.getByText('Continue to Full Focus'));
+      expect(onContinue).toHaveBeenLastCalledWith(expect.objectContaining({
+        selection: null,
+        tag: '',
+        tagType: undefined,
+        task: null,
+        scheduleOccurrenceId: undefined,
+      }));
+    }
   });
 
   it('shows completed plans, dismisses only the active subview, and resets its filters when reopened', () => {

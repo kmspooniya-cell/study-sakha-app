@@ -209,8 +209,6 @@ describe('Unified Study Data Flow', () => {
         onReset={jest.fn()}
         onGroupPress={jest.fn()}
         onMusicPress={jest.fn()}
-        blockedAppsCount={0}
-        onManageBlockedApps={jest.fn()}
       />,
     );
 

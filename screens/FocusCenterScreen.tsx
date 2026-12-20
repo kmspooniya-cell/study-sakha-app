@@ -5,12 +5,10 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   BackHandler,
   Alert,
-  AppState,
   Modal,
   Pressable,
   ScrollView,
   StyleSheet,
-  Platform,
   View,
   useWindowDimensions,
 } from 'react-native';
@@ -32,9 +30,6 @@ import {
 import type { FocusCompletionPayload, FocusSessionContextValue } from '../lib/focusSession';
 import { getFocusedMilliseconds } from '../lib/focusTimerAccounting';
 import { useStore } from '../lib/store';
-import { focusLockNative, subscribeFocusLockEvent } from '../lib/focusLockNative';
-import { readFocusLockSnapshot } from '../lib/focusLockSnapshot';
-import { resolveEffectiveBlockedPackages } from '../lib/focusLockP2Helpers';
 import { useTheme } from '../lib/theme';
 
 function FocusCenterContent({ focus }: { focus: FocusSessionContextValue }) {
@@ -44,46 +39,10 @@ function FocusCenterContent({ focus }: { focus: FocusSessionContextValue }) {
   const navigation = useNavigation<AppNavigation>();
   const route = useRoute<AppRoute<'FocusCenter'>>();
   const { state: storeState, dispatch } = useStore();
-  const focusLockUserId = storeState.user?.id;
   const breakSeconds = Math.max(0, (storeState.settings?.shortBreakMinutes ?? 5) * 60);
   const selectedMusicId = storeState.settings?.focusMusicId ?? 'pure_cosmic_waves';
-  const [blockedAppsCount, setBlockedAppsCount] = useState<number | null>(null);
-  const [blockingStatus, setBlockingStatus] = useState<'inactive' | 'starting' | 'active' | 'unavailable' | 'timer_only'>('inactive');
-  const [blockingError, setBlockingError] = useState('');
   const startInFlightRef = useRef(false);
   const nativeActionRef = useRef(false);
-
-  const refreshFocusLockSummary = useCallback(async () => {
-    if (!focusLockNative) {
-      setBlockedAppsCount(null);
-      return;
-    }
-    try {
-      const [snapshot, status, installedApps] = await Promise.all([
-        readFocusLockSnapshot(focusLockUserId),
-        focusLockNative.getBlockingStatus(),
-        focusLockNative.getInstalledApps(),
-      ]);
-      const activeSessionPackages = status.serviceRunning && status.activeSession?.status === 'active'
-        ? status.activeSession.packageIds
-        : undefined;
-      const blockedPackages = activeSessionPackages
-        ? activeSessionPackages
-        : installedApps.length > 0
-          ? resolveEffectiveBlockedPackages(
-              installedApps.map((app) => ({ id: app.packageId, pkg: app.packageId })),
-              snapshot?.selectedAppIds ?? [],
-              snapshot?.appStrategy ?? 'block',
-              false,
-            )
-          : null;
-      setBlockedAppsCount(blockedPackages ? new Set(blockedPackages).size : null);
-      setBlockingStatus(status.serviceRunning && status.activeSession?.status === 'active' ? 'active' : 'inactive');
-    } catch (error) {
-      setBlockedAppsCount(null);
-      if (__DEV__) console.warn('[FocusCenter] Focus Lock summary is unavailable.', error);
-    }
-  }, [focusLockUserId]);
 
   const [musicSelectionVisible, setMusicSelectionVisible] = useState(false);
   const [showDiagnosticPanel, setShowDiagnosticPanel] = useState(false);
@@ -109,9 +68,9 @@ function FocusCenterContent({ focus }: { focus: FocusSessionContextValue }) {
     setActiveOverlayGroupId,
     diagnosticState,
     setActiveRoomContext,
-    startSession,
-    togglePause,
-    toggleBreak,
+    startProtectedSession,
+    toggleProtectedPause,
+    toggleProtectedBreak,
     resetSession,
     requestEndSession,
     completeSession,
@@ -167,11 +126,20 @@ function FocusCenterContent({ focus }: { focus: FocusSessionContextValue }) {
     clearSelectedMember,
   } = groupOverlay;
 
-  const navigatingToCompletionRef = useRef(false);
+  const navigatingAwayRef = useRef(false);
+  const leaveInFlightRef = useRef(false);
+
+  const navigateToSessionOrigin = useCallback((value: { groupId?: string | null }) => {
+    if (navigatingAwayRef.current) return;
+    navigatingAwayRef.current = true;
+    returningToOrigin.current = true;
+    if (route.params?.roomFocus) navigation.setParams({ roomFocus: undefined });
+    navigation.popTo(value.groupId ? 'Groups' : sessionOrigin.current);
+  }, [navigation, route.params?.roomFocus]);
 
   const navigateToCompletion = useCallback((payload: FocusCompletionPayload) => {
-    if (navigatingToCompletionRef.current) return;
-    navigatingToCompletionRef.current = true;
+    if (navigatingAwayRef.current) return;
+    navigatingAwayRef.current = true;
     returningToOrigin.current = true;
     if (route.params?.roomFocus) {
       navigation.setParams({ roomFocus: undefined });
@@ -188,27 +156,8 @@ function FocusCenterContent({ focus }: { focus: FocusSessionContextValue }) {
 
   useFocusEffect(useCallback(() => {
     refreshJoinedGroups();
-    void refreshFocusLockSummary();
     return undefined;
-  }, [refreshFocusLockSummary, refreshJoinedGroups]));
-
-  useEffect(() => {
-    const subscription = AppState.addEventListener('change', (next) => {
-      if (next === 'active') void refreshFocusLockSummary();
-    });
-    return () => subscription.remove();
-  }, [refreshFocusLockSummary]);
-
-  useEffect(() => subscribeFocusLockEvent('onServiceStateChanged', () => { void refreshFocusLockSummary(); }), [refreshFocusLockSummary]);
-  useEffect(() => {
-    const removeStopped = subscribeFocusLockEvent('onBlockingStopped', () => { void refreshFocusLockSummary(); });
-    const removeExpired = subscribeFocusLockEvent('onSessionExpired', () => { void refreshFocusLockSummary(); });
-    return () => { removeStopped(); removeExpired(); };
-  }, [refreshFocusLockSummary]);
-  useEffect(() => subscribeFocusLockEvent('onBlockingError', (payload) => {
-    setBlockingStatus('unavailable');
-    setBlockingError(typeof payload === 'string' ? payload : 'Android blocking service disconnected.');
-  }), []);
+  }, [refreshJoinedGroups]));
 
   useEffect(() => {
     if (route.params?.roomFocus) {
@@ -246,84 +195,24 @@ function FocusCenterContent({ focus }: { focus: FocusSessionContextValue }) {
     const startUnifiedSession = async () => {
       if (startInFlightRef.current) return;
       startInFlightRef.current = true;
-      const unifiedId = incoming.sessionId ?? createFocusSessionId();
-      let nativeSessionStarted = false;
       const setup = {
         ...incoming,
-        sessionId: unifiedId,
-        focusLock: Platform.OS === 'android'
-          ? { ...(incoming.focusLock ?? { enabled: true }), enabled: true, strategy: 'allow' as const }
-          : incoming.focusLock,
+        sessionId: incoming.sessionId ?? createFocusSessionId(),
       };
       try {
-        if (Platform.OS === 'android') {
-          setBlockingStatus('starting');
-          const [status, snapshot, apps] = await Promise.all([
-            focusLockNative?.getBlockingStatus(),
-            readFocusLockSnapshot(focusLockUserId),
-            focusLockNative?.getInstalledApps() ?? Promise.resolve([]),
-          ]);
-          if (!focusLockNative || !status?.accessibilityEnabled || !status.serviceRunning) {
-            throw new Error(status?.accessibilityEnabled ? 'Accessibility monitoring is disconnected.' : 'Enable the Focus Lock Accessibility service first.');
-          }
-          const configuredStrategy = incoming.focusLock?.strategy ?? snapshot?.appStrategy ?? 'block';
-          const selected = configuredStrategy === 'allow'
-            ? incoming.focusLock?.selectedAppIds ?? snapshot?.selectedAppIds ?? []
-            : [];
-          const strategy = 'allow';
-          setup.focusLock = {
-            ...setup.focusLock,
-            enabled: true,
-            strategy,
-            selectedAppIds: selected,
-            syncPomodoro: incoming.focusLock?.syncPomodoro ?? snapshot?.syncPomodoro ?? true,
-          };
-          const packages = resolveEffectiveBlockedPackages(apps.map((app) => ({ id: app.packageId, pkg: app.packageId })), selected, strategy, false);
-          const startedAt = Date.now();
-          const protectionDurationMs = setup.mode === 'stopwatch'
-            ? 30 * 24 * 60 * 60 * 1000
-            : Math.max(1, setup.durationMinutes) * 60_000;
-          const endsAt = startedAt + protectionDurationMs;
-          const native = await focusLockNative.startBlockingSession({
-            sessionId: unifiedId,
-            userId: focusLockUserId ?? 'local-user',
-            startedAt,
-            endsAt,
-            packageIds: packages,
-            allowedPackageIds: strategy === 'allow' ? selected : undefined,
-            strategy,
-          });
-          if (native.id !== unifiedId || native.status !== 'active') throw new Error('Android did not confirm active blocking.');
-          nativeSessionStarted = true;
-          setBlockedAppsCount(new Set(native.packageIds).size);
-          setBlockingStatus('active');
-        } else {
-          setBlockingStatus(Platform.OS === 'web' ? 'timer_only' : 'inactive');
-        }
+        const started = await startProtectedSession(setup, route.params?.roomFocus ?? null);
+        if (!started) throw new Error('Focus Timer could not be started.');
         returningToOrigin.current = false;
-        if (!startSession(setup, route.params?.roomFocus ?? null)) {
-          throw new Error('Focus Timer could not be started.');
-        }
         navigation.setParams({ focusSession: undefined });
       } catch (error) {
-        if (nativeSessionStarted) {
-          void focusLockNative?.stopBlockingSession(unifiedId, true).catch((cleanupError) => {
-            console.error('[FocusCenter] Failed to clean up Focus Lock after timer startup failed.', cleanupError);
-          });
-        }
-        const message = error instanceof Error ? error.message : 'Focus Timer protection could not start.';
-        setBlockingStatus('unavailable');
-        setBlockingError(message);
-        Alert.alert('Focus Timer unavailable', `${message}\n\nEnable Android Focus Lock protection before starting a timer.`, [
-          { text: 'Open Focus Lock', onPress: () => navigation.navigate('FocusLock') },
-          { text: 'Cancel', style: 'cancel' },
-        ]);
+        console.error('Focus session could not be started:', error);
+        Alert.alert('Focus session unavailable', 'This focus session could not be started. Please try again.');
       } finally {
         startInFlightRef.current = false;
       }
     };
     void startUnifiedSession();
-  }, [focusLockUserId, navigation, route.params?.focusSession, route.params?.roomFocus, sessionRef, sessionStorageReady, startSession]);
+  }, [navigation, route.params?.focusSession, route.params?.roomFocus, sessionStorageReady, startProtectedSession, sessionRef]);
 
   useEffect(() => {
     if (
@@ -366,10 +255,31 @@ function FocusCenterContent({ focus }: { focus: FocusSessionContextValue }) {
         closeGroupOverlay();
         return true;
       }
+      if (sessionRef.current) {
+        requestEndSession(Date.now(), { onCompleted: navigateToCompletion });
+        return true;
+      }
       leaveFocusCenterTo();
       return true;
     });
-    return () => subscription.remove();
+    const removeBeforeRemove = navigation.addListener('beforeRemove', (event) => {
+      if (returningToOrigin.current) return;
+      const actionType = event.data.action.type;
+      if (!['POP', 'GO_BACK', 'POP_TO', 'POP_TO_TOP'].includes(actionType)) return;
+      if (!sessionRef.current) return;
+      event.preventDefault();
+      if (earlyExitConfirmationVisible) {
+        stayInSession();
+      } else if (endConfirmationVisible) {
+        cancelEndSession();
+      } else {
+        requestEndSession(Date.now(), { onCompleted: navigateToCompletion });
+      }
+    });
+    return () => {
+      subscription.remove();
+      removeBeforeRemove();
+    };
   }, [
     cancelEndSession,
     closeGroupOverlay,
@@ -378,38 +288,14 @@ function FocusCenterContent({ focus }: { focus: FocusSessionContextValue }) {
     isGroupOverlayOpen,
     leaveFocusCenterTo,
     musicSelectionVisible,
+    navigateToCompletion,
+    navigation,
+    requestEndSession,
+    sessionRef,
     stayInSession,
   ]));
 
   const currentSession = session;
-  useEffect(() => {
-    if (
-      !session?.focusLock?.enabled ||
-      session.mode !== 'pomodoro' ||
-      session.focusLock.syncPomodoro === false ||
-      (session.phase !== 'focus' && session.phase !== 'break') ||
-      Platform.OS !== 'android' ||
-      !focusLockNative
-    ) return undefined;
-    const nativeModule = focusLockNative;
-    let active = true;
-    const syncBlockingPhase = async () => {
-      const blocking = await nativeModule.getActiveSession();
-      if (!active || !blocking || blocking.id !== session.id) return;
-      if (session.phase === 'break' && blocking.status === 'active') {
-        if (!nativeModule.pauseBlockingSession) throw new Error('Android cannot pause Focus Lock for a Pomodoro break.');
-        await nativeModule.pauseBlockingSession(session.id);
-      } else if (session.phase === 'focus' && blocking.status === 'paused') {
-        if (!nativeModule.resumeBlockingSession) throw new Error('Android cannot resume Focus Lock after a Pomodoro break.');
-        await nativeModule.resumeBlockingSession(session.id);
-      }
-    };
-    void syncBlockingPhase().catch((error) => {
-      console.error('[FocusCenter] Focus Lock could not sync with the Pomodoro phase.', error);
-      setBlockingError('Focus Lock could not sync with the Pomodoro phase.');
-    });
-    return () => { active = false; };
-  }, [session?.focusLock?.enabled, session?.focusLock?.syncPomodoro, session?.id, session?.mode, session?.phase]);
 
   const focusTimerController: FocusTimerController | null = currentSession ? {
     totalSeconds: isOnBreak
@@ -490,49 +376,30 @@ function FocusCenterContent({ focus }: { focus: FocusSessionContextValue }) {
   ]);
 
   const toggleUnifiedPause = useCallback(async () => {
-    const current = sessionRef.current;
-    if (!current || nativeActionRef.current) return;
+    if (!sessionRef.current || nativeActionRef.current) return;
     nativeActionRef.current = true;
     try {
-      if (current.focusLock?.enabled && Platform.OS === 'android') {
-        if (!focusLockNative) throw new Error('Android Focus Lock is unavailable.');
-        const next = current.phase === 'paused'
-          ? await focusLockNative.resumeBlockingSession?.(current.id)
-          : await focusLockNative.pauseBlockingSession?.(current.id);
-        if (!next || (next.status !== 'active' && next.status !== 'paused')) throw new Error('Android did not confirm the blocking change.');
-        setBlockingStatus(next.status === 'active' ? 'active' : 'inactive');
-      }
-      togglePause();
+      await toggleProtectedPause();
     } catch (error) {
-      setBlockingError(error instanceof Error ? error.message : 'Could not update Android blocking.');
-      setBlockingStatus('unavailable');
+      console.error('Focus session pause state could not be updated:', error);
+      Alert.alert('Focus session error', 'The focus session could not be updated. Please try again.');
     } finally {
       nativeActionRef.current = false;
     }
-  }, [sessionRef, togglePause]);
+  }, [sessionRef, toggleProtectedPause]);
 
   const toggleUnifiedBreak = useCallback(async () => {
-    const current = sessionRef.current;
-    if (!current || nativeActionRef.current) return;
+    if (!sessionRef.current || nativeActionRef.current) return;
     nativeActionRef.current = true;
     try {
-      if (current.focusLock?.enabled && Platform.OS === 'android') {
-        if (!focusLockNative) throw new Error('Android Focus Lock is unavailable.');
-        const leavingBreak = current.phase === 'break' || (current.phase === 'paused' && current.resumePhase === 'break');
-        const next = leavingBreak
-          ? await focusLockNative.resumeBlockingSession?.(current.id)
-          : await focusLockNative.pauseBlockingSession?.(current.id);
-        if (!next || (next.status !== 'active' && next.status !== 'paused')) throw new Error('Android did not confirm the break change.');
-        setBlockingStatus(next.status === 'active' ? 'active' : 'inactive');
-      }
-      toggleBreak();
+      await toggleProtectedBreak();
     } catch (error) {
-      setBlockingError(error instanceof Error ? error.message : 'Could not update Android blocking.');
-      setBlockingStatus('unavailable');
+      console.error('Focus session break state could not be updated:', error);
+      Alert.alert('Focus session error', 'The focus session could not be updated. Please try again.');
     } finally {
       nativeActionRef.current = false;
     }
-  }, [sessionRef, toggleBreak]);
+  }, [sessionRef, toggleProtectedBreak]);
 
   if (currentSession && focusTimerController) {
     const _keepUnusedImport = getFocusedMilliseconds;
@@ -572,21 +439,8 @@ function FocusCenterContent({ focus }: { focus: FocusSessionContextValue }) {
           hideBottomControls={hideBottomControls}
           renderGroupOverlay={renderGroupOverlay}
           onMusicPress={() => setMusicSelectionVisible(true)}
-          blockedAppsCount={blockedAppsCount ?? 0}
-          onManageBlockedApps={() => navigation.navigate('FocusLock')}
           onNavigateApp={leaveFocusCenterTo}
         />
-        {currentSession.focusLock?.enabled ? (
-          <View pointerEvents="none" style={[styles.blockingStatus, { backgroundColor: colors.surface, borderColor: blockingStatus === 'active' ? colors.success ?? colors.blue : colors.danger }]}>
-            <Txt size={11} weight="700" color={blockingStatus === 'active' ? colors.success ?? colors.blue : colors.danger}>
-              {blockingStatus === 'active'
-                ? `Focus Lock active · ${blockedAppsCount ?? 0} app${blockedAppsCount === 1 ? '' : 's'} blocked`
-                : blockingStatus === 'timer_only'
-                  ? 'Timer-only session'
-                  : `Focus Lock unavailable${blockingError ? `: ${blockingError}` : ''}`}
-            </Txt>
-          </View>
-        ) : null}
         <FocusMusicSelection
           visible={musicSelectionVisible}
           selectedId={selectedMusicId}
@@ -624,7 +478,9 @@ function FocusCenterContent({ focus }: { focus: FocusSessionContextValue }) {
                 </Pressable>
               </View>
               <Txt size={13} color={colors.textMuted} style={{ marginTop: 6 }}>
-                This session has not been saved.
+                {actualFocusedSeconds > 0
+                  ? 'Your focused time will be saved before you leave.'
+                  : 'No focused time has been recorded yet.'}
               </Txt>
               <View style={{ flexDirection: 'row', gap: 10, marginTop: 18 }}>
                 <Pressable
@@ -648,12 +504,30 @@ function FocusCenterContent({ focus }: { focus: FocusSessionContextValue }) {
                   accessibilityRole="button"
                   disabled={isFinalizing}
                   onPress={() => {
+                    if (leaveInFlightRef.current || navigatingAwayRef.current) return;
                     const current = sessionRef.current;
-                    if (!current) return;
-                    returningToOrigin.current = true;
-                    void discardSession(current, () => {
-                      if (route.params?.roomFocus) navigation.setParams({ roomFocus: undefined });
-                      navigation.popTo(current.groupId ? 'Groups' : sessionOrigin.current);
+                    if (!current) {
+                      stayInSession();
+                      navigateToSessionOrigin({});
+                      return;
+                    }
+                    leaveInFlightRef.current = true;
+                    const focusedSeconds = Math.floor(getFocusedMilliseconds({
+                      accumulatedMilliseconds: current.focusedMilliseconds,
+                      startedAtMilliseconds: current.focusSegmentStartedAt,
+                      plannedSeconds: current.plannedSeconds,
+                      mode: current.mode,
+                      phase: current.phase,
+                    }, Date.now()) / 1000);
+                    const finalize = focusedSeconds > 0
+                      ? completeSession(current, 'saved_early', current.pendingRecord, {
+                          onCompleted: () => navigateToSessionOrigin(current),
+                        })
+                      : discardSession(current, () => navigateToSessionOrigin(current));
+                    void finalize.finally(() => {
+                      if (!navigatingAwayRef.current) {
+                        leaveInFlightRef.current = false;
+                      }
                     });
                   }}
                   style={({ pressed }) => ({
@@ -759,12 +633,17 @@ function FocusCenterContent({ focus }: { focus: FocusSessionContextValue }) {
                   full
                   disabled={isFinalizing}
                   onPress={() => {
+                    if (leaveInFlightRef.current || navigatingAwayRef.current) return;
                     const current = sessionRef.current;
-                    if (current) {
-                      void completeSession(current, 'saved_early', current.pendingRecord, {
-                        onCompleted: navigateToCompletion,
-                      });
-                    }
+                    if (!current) return;
+                    leaveInFlightRef.current = true;
+                    void completeSession(current, 'saved_early', current.pendingRecord, {
+                      onCompleted: navigateToCompletion,
+                    }).finally(() => {
+                      if (!navigatingAwayRef.current) {
+                        leaveInFlightRef.current = false;
+                      }
+                    });
                   }}
                 />
                 <View style={{ flexDirection: 'row', gap: 10 }}>
@@ -790,12 +669,14 @@ function FocusCenterContent({ focus }: { focus: FocusSessionContextValue }) {
                     accessibilityRole="button"
                     disabled={isFinalizing}
                     onPress={() => {
+                      if (leaveInFlightRef.current || navigatingAwayRef.current) return;
                       const current = sessionRef.current;
                       if (!current) return;
-                      returningToOrigin.current = true;
-                      void discardSession(current, () => {
-                        if (route.params?.roomFocus) navigation.setParams({ roomFocus: undefined });
-                        navigation.popTo(current.groupId ? 'Groups' : sessionOrigin.current);
+                      leaveInFlightRef.current = true;
+                      void discardSession(current, () => navigateToSessionOrigin(current)).finally(() => {
+                        if (!navigatingAwayRef.current) {
+                          leaveInFlightRef.current = false;
+                        }
                       });
                     }}
                     style={({ pressed }) => ({
@@ -869,5 +750,4 @@ const styles = StyleSheet.create({
   sessionSummary: { padding: 14, borderRadius: 16, gap: 12 },
   summaryRow: { minHeight: 24, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
   errorBanner: { position: 'absolute', top: 24, left: 16, right: 16, padding: 12, borderWidth: 1, borderRadius: 12 },
-  blockingStatus: { position: 'absolute', top: 68, alignSelf: 'center', maxWidth: '86%', paddingHorizontal: 12, paddingVertical: 7, borderWidth: 1, borderRadius: 12 },
 });

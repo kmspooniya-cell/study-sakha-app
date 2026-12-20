@@ -303,11 +303,11 @@ describe('Focus Lock Real Blocking, Usage Limits & Profiles Cleanup', () => {
     ));
     expect(view.queryByText('Save Focus Profile')).toBeNull();
     expect(view.queryByText('Duplicate')).toBeNull();
-    expect(view.getByText(/1 blocked • \d+ allowed/)).toBeTruthy();
+    expect(view.getByText(/1 blocked • \d+ focus allowed/)).toBeTruthy();
 
     view.unmount();
     const restoredView = renderWithSSDS(<FocusLockScreen />);
-    await waitFor(() => expect(restoredView.getByText(/1 blocked • \d+ allowed/)).toBeTruthy());
+    await waitFor(() => expect(restoredView.getByText(/1 blocked • \d+ focus allowed/)).toBeTruthy());
     await waitFor(() => expect(restoredView.getByText('Shield Active')).toBeTruthy());
 
     fireEvent.press(restoredView.getByRole('switch', { name: 'Manual protection' }));
@@ -376,6 +376,6 @@ describe('Focus Lock Real Blocking, Usage Limits & Profiles Cleanup', () => {
 
     await waitFor(() => expect(view.getByTestId('focus-lock-save-settings').props.disabled).not.toBe(true));
     fireEvent.press(view.getByTestId('focus-lock-save-settings'));
-    await waitFor(() => expect(view.getByText(/2 blocked • \d+ allowed/)).toBeTruthy());
+    await waitFor(() => expect(view.getByText(/2 blocked • \d+ focus allowed/)).toBeTruthy());
   });
 });

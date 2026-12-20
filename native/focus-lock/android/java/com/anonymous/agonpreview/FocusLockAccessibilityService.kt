@@ -40,6 +40,7 @@ class FocusLockAccessibilityService : AccessibilityService() {
   private var pickerTransitionPackage: String? = null
   private var pickerOriginPackage: String? = null
   private var pickerGraceUntilElapsed = 0L
+  private var pendingDeparturePackage: String? = null
   @Volatile private var pendingBlockingPackage: String? = null
   @Volatile private var visibleBlockingPackage: String? = null
   @Volatile private var failedPresentationPackage: String? = null
@@ -78,11 +79,23 @@ class FocusLockAccessibilityService : AccessibilityService() {
     val pkg = currentForegroundPackage ?: return@Runnable
     evaluatePackage(pkg, isTimerTick = true, forceUsageRefresh = false)
   }
+  private val departureRedirectRunnable = Runnable {
+    val packageId = pendingDeparturePackage ?: return@Runnable
+    pendingDeparturePackage = null
+    if (
+      currentForegroundPackage == packageId &&
+      isAllowlistSessionActive() &&
+      packageId != applicationContext.packageName
+    ) {
+      evaluatePackage(packageId, isTimerTick = false, forceUsageRefresh = false)
+    }
+  }
 
   private val prefsListener = SharedPreferences.OnSharedPreferenceChangeListener { prefs, key ->
     when (key) {
       FocusLockModule.SESSION_KEY -> {
         reloadSessionCache(prefs.getString(FocusLockModule.SESSION_KEY, null))
+        if (!isAllowlistSessionActive()) cancelPendingDepartureRedirect()
         updateReturnButtonOverlay()
       }
       FocusLockUsageLimits.LIMITS_KEY,
@@ -198,12 +211,23 @@ class FocusLockAccessibilityService : AccessibilityService() {
   }
 
   private fun isHomeLauncherPackage(packageId: String): Boolean {
-    if (packageId.startsWith("com.android.launcher") || packageId.startsWith("com.google.android.apps.nexuslauncher")) {
+    if (
+      packageId.startsWith("com.android.launcher") ||
+      packageId.startsWith("com.google.android.apps.nexuslauncher")
+    ) {
       return true
     }
     val homeIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
-    val resolvedHome = packageManager.resolveActivity(homeIntent, 0)?.activityInfo?.packageName
-    return packageId == resolvedHome
+    val resolvedHome = runCatching {
+      packageManager.resolveActivity(homeIntent, 0)?.activityInfo?.packageName
+    }.getOrNull()
+    if (resolvedHome != null && resolvedHome != "android" && packageId == resolvedHome) {
+      return true
+    }
+    return runCatching {
+      packageManager.queryIntentActivities(homeIntent, 0)
+        .any { it.activityInfo?.packageName == packageId }
+    }.getOrDefault(false)
   }
 
   private fun isSystemOrIgnoredPackage(packageId: String): Boolean {
@@ -233,6 +257,33 @@ class FocusLockAccessibilityService : AccessibilityService() {
     pickerTransitionPackage = null
     pickerOriginPackage = null
     pickerGraceUntilElapsed = 0L
+  }
+
+  private fun isRecentsActivity(packageId: String, className: String?): Boolean {
+    if (packageId != "com.android.systemui") return false
+    val activity = className?.trim().orEmpty()
+    return activity.contains("Recents", ignoreCase = true) ||
+      activity.contains("Overview", ignoreCase = true) ||
+      activity.contains("Quickstep", ignoreCase = true)
+  }
+
+  private fun cancelPendingDepartureRedirect() {
+    pendingDeparturePackage = null
+    mainHandler.removeCallbacks(departureRedirectRunnable)
+  }
+
+  private fun scheduleDepartureRedirect(packageId: String) {
+    if (pendingDeparturePackage == packageId) return
+    cancelPendingDepartureRedirect()
+    pendingDeparturePackage = packageId
+    currentForegroundPackage = packageId
+    currentForegroundSinceElapsed = 0L
+    currentForegroundBaseUsedMs = 0L
+    currentForegroundDateKey = null
+    foregroundGeneration += 1
+    mainHandler.removeCallbacks(limitCheckRunnable)
+    removeReturnButtonOverlay()
+    mainHandler.postDelayed(departureRedirectRunnable, DEPARTURE_GRACE_MS)
   }
 
   private fun shouldPreservePickerTransition(packageId: String, className: String?): Boolean {
@@ -287,6 +338,7 @@ class FocusLockAccessibilityService : AccessibilityService() {
     }
     if (packageId == applicationContext.packageName) {
       if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+        cancelPendingDepartureRedirect()
         removeReturnButtonOverlay()
         lastBlockedPackage = null
         currentForegroundPackage = null
@@ -295,6 +347,23 @@ class FocusLockAccessibilityService : AccessibilityService() {
         foregroundGeneration += 1
         mainHandler.removeCallbacks(limitCheckRunnable)
       }
+      return
+    }
+    if (
+      pendingDeparturePackage != null &&
+      event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
+      FocusLockModule.isCriticalPackageStatic(packageId) &&
+      packageId != "com.android.systemui" &&
+      !isHomeLauncherPackage(packageId)
+    ) {
+      cancelPendingDepartureRedirect()
+    }
+    if (
+      event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
+      isAllowlistSessionActive() &&
+      (isHomeLauncherPackage(packageId) || isRecentsActivity(packageId, event.className?.toString()))
+    ) {
+      scheduleDepartureRedirect(packageId)
       return
     }
     if (isInputMethodPackage(packageId)) return
@@ -311,6 +380,7 @@ class FocusLockAccessibilityService : AccessibilityService() {
       return
     }
 
+    cancelPendingDepartureRedirect()
     val packageChanged = currentForegroundPackage != packageId
     if (packageChanged) {
       currentForegroundPackage = packageId
@@ -331,10 +401,14 @@ class FocusLockAccessibilityService : AccessibilityService() {
     if (packageChanged) refreshUsageInBackground(packageId, foregroundGeneration, isTimerTick = false)
   }
 
-  private fun isAllowlistSessionActive(): Boolean =
-    cachedStrategy == "allow" &&
-      cachedSession?.optString("status") == "active" &&
-      cachedSession?.let { !FocusLockSessionTiming.isExpired(this, it) } == true
+  private fun isAllowlistSessionActive(): Boolean {
+    val session = cachedSession ?: return false
+    val activeUserId = FocusLockProtectionSources.activeUserId(this)
+    return cachedStrategy == "allow" &&
+      session.optString("status") == "active" &&
+      session.optString("userId") == activeUserId &&
+      !FocusLockSessionTiming.isExpired(this, session)
+  }
 
   private fun refreshUsageInBackground(packageId: String, generation: Long, isTimerTick: Boolean) {
     usageScanExecutor.queue.clear()
@@ -417,6 +491,12 @@ class FocusLockAccessibilityService : AccessibilityService() {
             usedMs = usedMs,
             isTimerTick = isTimerTick,
           )
+          return
+        }
+        if (cachedStrategy == "allow" && !blockedBySession) {
+          // Focus Allowlist is the primary permission gate while a Focus Session is active:
+          // explicitly allowed apps stay accessible even if blocked in Normal Mode.
+          usageLimitBlockingActive = false
           return
         }
       }
@@ -532,33 +612,57 @@ class FocusLockAccessibilityService : AccessibilityService() {
     requestBlockingActivity(intent, packageId, reason, attempt = 0)
   }
 
+  private fun buildRestrictionIntent(blockedPackageId: String? = null, blockedAppName: String? = null): Intent? {
+    val uriBuilder = Uri.parse("studysakha://focus/lock").buildUpon()
+      .appendQueryParameter("showRestriction", "true")
+    if (!blockedPackageId.isNullOrBlank()) {
+      uriBuilder.appendQueryParameter("blockedPackageId", blockedPackageId)
+    }
+    if (!blockedAppName.isNullOrBlank()) {
+      uriBuilder.appendQueryParameter("blockedAppName", blockedAppName)
+    }
+    val uri = uriBuilder.build()
+    val viewIntent = Intent(Intent.ACTION_VIEW, uri).apply {
+      setPackage(applicationContext.packageName)
+      addFlags(
+        Intent.FLAG_ACTIVITY_NEW_TASK or
+          Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or
+          Intent.FLAG_ACTIVITY_SINGLE_TOP
+      )
+    }
+    if (viewIntent.resolveActivity(packageManager) != null) return viewIntent
+    val fallback = packageManager.getLaunchIntentForPackage(applicationContext.packageName) ?: return null
+    fallback.action = Intent.ACTION_VIEW
+    fallback.data = uri
+    fallback.addFlags(
+      Intent.FLAG_ACTIVITY_NEW_TASK or
+        Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or
+        Intent.FLAG_ACTIVITY_SINGLE_TOP
+    )
+    return fallback
+  }
+
   private fun redirectToStudySakha(packageId: String, elapsedNow: Long) {
     if (lastBlockedPackage == packageId && elapsedNow - lastBlockedElapsedMs < BURST_DEBOUNCE_MS) return
     lastBlockedPackage = packageId
     lastBlockedElapsedMs = elapsedNow
-    val appName = runCatching {
-      packageManager.getApplicationLabel(packageManager.getApplicationInfo(packageId, 0)).toString()
-    }.getOrDefault(packageId)
+    val appName = when {
+      packageId == "com.android.systemui" -> "Recent apps"
+      isHomeLauncherPackage(packageId) -> "Home screen"
+      else -> runCatching {
+        packageManager.getApplicationLabel(packageManager.getApplicationInfo(packageId, 0)).toString()
+      }.getOrDefault(packageId)
+    }
     FocusLockModule.recordBlockedAttemptGlobal(packageId)
     FocusLockModule.emitGlobal("onAppRedirected", com.facebook.react.bridge.Arguments.createMap().apply {
       putString("packageId", packageId)
       putString("appName", appName)
     })
-    val intent = packageManager.getLaunchIntentForPackage(applicationContext.packageName)
+    val intent = buildRestrictionIntent(packageId, appName)
     if (intent == null) {
       Log.e(TAG, "Study Sakha launch intent is unavailable during Focus Timer redirect.")
       return
     }
-    intent.data = Uri.parse("studysakha://focus/lock").buildUpon()
-      .appendQueryParameter("showRestriction", "true")
-      .appendQueryParameter("blockedPackageId", packageId)
-      .appendQueryParameter("blockedAppName", appName)
-      .build()
-    intent.addFlags(
-      Intent.FLAG_ACTIVITY_NEW_TASK or
-        Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or
-        Intent.FLAG_ACTIVITY_SINGLE_TOP
-    )
     runCatching { startActivity(intent) }
       .onFailure { error -> Log.e(TAG, "Study Sakha could not be brought forward after a Focus Timer redirect.", error) }
   }
@@ -740,11 +844,7 @@ class FocusLockAccessibilityService : AccessibilityService() {
           NotificationChannel(RETURN_CHANNEL_ID, "Focus Timer return", NotificationManager.IMPORTANCE_LOW)
         )
       }
-      val intent = packageManager.getLaunchIntentForPackage(applicationContext.packageName) ?: return
-      intent.data = Uri.parse("studysakha://focus/lock").buildUpon()
-        .appendQueryParameter("showRestriction", "true")
-        .build()
-      intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+      val intent = buildRestrictionIntent() ?: return
       val immutable = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0
       val pendingIntent = PendingIntent.getActivity(
         this,
@@ -779,15 +879,7 @@ class FocusLockAccessibilityService : AccessibilityService() {
   }
 
   private fun returnToStudySakha() {
-    val intent = packageManager.getLaunchIntentForPackage(applicationContext.packageName) ?: return
-    intent.data = Uri.parse("studysakha://focus/lock").buildUpon()
-      .appendQueryParameter("showRestriction", "true")
-      .build()
-    intent.addFlags(
-      Intent.FLAG_ACTIVITY_NEW_TASK or
-        Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or
-        Intent.FLAG_ACTIVITY_SINGLE_TOP
-    )
+    val intent = buildRestrictionIntent() ?: return
     runCatching { startActivity(intent) }
       .onFailure { error -> Log.e(TAG, "Study Sakha could not be returned to from the accessibility tab.", error) }
   }
@@ -829,11 +921,13 @@ class FocusLockAccessibilityService : AccessibilityService() {
 
   override fun onInterrupt() {
     clearPickerTransition()
+    cancelPendingDepartureRedirect()
     Log.w(TAG, "Accessibility lifecycle=interrupted")
   }
 
   override fun onUnbind(intent: Intent?): Boolean {
     clearPickerTransition()
+    cancelPendingDepartureRedirect()
     removeReturnButtonOverlay()
     if (instance === this) {
       instance = null
@@ -846,6 +940,7 @@ class FocusLockAccessibilityService : AccessibilityService() {
 
   override fun onDestroy() {
     clearPickerTransition()
+    cancelPendingDepartureRedirect()
     removeReturnButtonOverlay()
     mainHandler.removeCallbacks(limitCheckRunnable)
     usageScanExecutor.shutdownNow()
@@ -872,6 +967,7 @@ class FocusLockAccessibilityService : AccessibilityService() {
     const val BURST_DEBOUNCE_MS = 150L
     private const val VISIBILITY_ACK_TIMEOUT_MS = 900L
     private const val PICKER_TRANSITION_GRACE_MS = 30_000L
+    private const val DEPARTURE_GRACE_MS = 1_500L
     @Volatile var instance: FocusLockAccessibilityService? = null
     @Volatile var connectionState: String = "disconnected"
       private set

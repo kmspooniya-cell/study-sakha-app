@@ -301,29 +301,33 @@ describe('Focus Lock P0 Critical Fixes', () => {
     await waitFor(() => expect(view.getByText('Instagram')).toBeTruthy());
 
     expect(view.getByText('Blocked', { exact: true })).toBeTruthy();
-    expect(view.getAllByRole('tab')).toHaveLength(3);
+    expect(view.getAllByRole('tab')).toHaveLength(2);
+    expect(view.getByRole('tab', { name: 'Normal Mode' })).toBeTruthy();
+    expect(view.getByRole('tab', { name: 'Focus Mode' })).toBeTruthy();
+    expect(view.queryByRole('tab', { name: 'All' })).toBeNull();
+    expect(view.queryByRole('tab', { name: 'Blocked / Not Allowed' })).toBeNull();
+    expect(view.queryByRole('tab', { name: 'Allowed' })).toBeNull();
     expect(view.queryByText('Select All')).toBeNull();
     expect(view.queryByText('Clear')).toBeNull();
     expect(view.queryByText(/^Blocklist \(/)).toBeNull();
     expect(view.queryByText(/^Allowed Apps \(/)).toBeNull();
 
-    fireEvent.press(view.getByRole('tab', { name: 'Blocked / Not Allowed' }));
-    expect(view.getByText('Instagram')).toBeTruthy();
-    expect(view.queryByText('YouTube')).toBeNull();
-    fireEvent.press(view.getByRole('tab', { name: 'Allowed' }));
-    expect(view.getByText('YouTube')).toBeTruthy();
-    expect(view.queryByText('Instagram')).toBeNull();
-    fireEvent.press(view.getByRole('tab', { name: 'All' }));
-
+    // Toggling YouTube in Normal Mode updates only normalBlockedApps
     fireEvent.press(view.getByText('YouTube'));
     expect(view.getAllByText('Blocked', { exact: true })).toHaveLength(2);
-    expect(view.getAllByText('Allowed', { exact: true })).toHaveLength(2);
+    expect(view.getAllByText('Allowed', { exact: true })).toHaveLength(1);
 
+    // Focus Mode remains completely independent (empty allowlist -> all 3 Blocked)
+    fireEvent.press(view.getByRole('tab', { name: 'Focus Mode' }));
+    expect(view.getAllByText('Blocked', { exact: true })).toHaveLength(3);
+    expect(view.queryByText('Allowed', { exact: true })).toBeNull();
+
+    fireEvent.press(view.getByRole('tab', { name: 'Normal Mode' }));
     const saveButton = view.getByLabelText('Save');
     await waitFor(() => expect(saveButton.props.disabled).not.toBe(true));
     fireEvent.press(saveButton);
     await waitFor(() => expect(mockAsyncStorage.get(`${FOCUS_LOCK_STORAGE_KEY}:user:u1`))
-      .toContain('"selectedAppIds":["com.instagram.android","com.google.android.youtube"]'));
+      .toContain('"normalBlockedApps":["com.instagram.android","com.google.android.youtube"]'));
   });
 
   it('enables manual native protection without starting a Focus Session', async () => {
@@ -333,7 +337,7 @@ describe('Focus Lock P0 Critical Fixes', () => {
     }));
     const view = renderWithSSDS(<FocusLockScreen />);
 
-    await waitFor(() => expect(view.getByText(/1 blocked • \d+ allowed/)).toBeTruthy());
+    await waitFor(() => expect(view.getByText(/1 blocked • \d+ focus allowed/)).toBeTruthy());
     fireEvent.press(await view.findByRole('switch', { name: 'Manual protection' }));
 
     await waitFor(() => expect(mockSetManualProtection).toHaveBeenCalledWith({

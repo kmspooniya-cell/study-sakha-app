@@ -70,8 +70,6 @@ function renderTimer(
     onReset: jest.fn(),
     onGroupPress: jest.fn(),
     onMusicPress: jest.fn(),
-    blockedAppsCount: 5,
-    onManageBlockedApps: jest.fn(),
     ...overrides,
   };
 
@@ -294,7 +292,7 @@ describe('Focus & Visual Settings tabbed bottom sheet', () => {
     }
   });
 
-  it('switches across all 5 tabs without closing the sheet and keeps vertical scroll isolated', async () => {
+  it('switches across all 4 tabs without closing the sheet and keeps vertical scroll isolated', async () => {
     const { view } = renderTimer();
     await act(async () => {});
 
@@ -325,13 +323,10 @@ describe('Focus & Visual Settings tabbed bottom sheet', () => {
     expect(view.getByText('Reset Timer to 25:00')).toBeTruthy();
     expect(view.queryByTestId('focus-settings-panel-visual')).toBeNull();
 
-    // Apps tab
-    fireEvent.press(view.getByTestId('focus-settings-tab-apps'));
-    expect(view.getByTestId('focus-settings-tab-apps').props.accessibilityState).toEqual({ selected: true });
-    expect(view.getByTestId('focus-settings-panel-apps')).toBeTruthy();
-    expect(view.getByText('Blocked Apps (5)')).toBeTruthy();
-    expect(view.getByText('Manage')).toBeTruthy();
-    expect(view.queryByTestId('focus-settings-panel-timer')).toBeNull();
+    // Focus Lock Apps tab is intentionally excluded from Focus Centre
+    expect(view.queryByTestId('focus-settings-tab-apps')).toBeNull();
+    expect(view.queryByTestId('focus-settings-panel-apps')).toBeNull();
+    expect(view.queryByText(/Blocked Apps/i)).toBeNull();
   });
 
   it('persists theme selection and Living Atmosphere toggle after closing and reopening', async () => {
@@ -370,12 +365,11 @@ describe('Focus & Visual Settings tabbed bottom sheet', () => {
     expect(view.getByLabelText('Living Atmosphere').props.value).toBe(false);
   });
 
-  it('wires Audio, Timer reset, Blocked Apps Manage, and Android Back dismissal correctly', async () => {
+  it('wires Audio, Timer reset, and Android Back dismissal without Focus Lock controls', async () => {
     const onMusicPress = jest.fn();
     const onReset = jest.fn();
-    const onManageBlockedApps = jest.fn();
 
-    const { view } = renderTimer({ onMusicPress, onReset, onManageBlockedApps });
+    const { view } = renderTimer({ onMusicPress, onReset });
     await act(async () => {});
 
     fireEvent.press(view.getByLabelText('Options'));
@@ -385,10 +379,8 @@ describe('Focus & Visual Settings tabbed bottom sheet', () => {
     fireEvent.press(view.getByText('Music'));
     expect(onMusicPress).toHaveBeenCalledTimes(1);
 
-    // Apps -> Blocked Apps Manage
-    fireEvent.press(view.getByTestId('focus-settings-tab-apps'));
-    fireEvent.press(view.getByText('Blocked Apps (5)'));
-    expect(onManageBlockedApps).toHaveBeenCalledTimes(1);
+    expect(view.queryByTestId('focus-settings-tab-apps')).toBeNull();
+    expect(view.queryByText(/Apps configured to block/)).toBeNull();
 
     // Timer -> Reset Timer to 25:00 (closes sheet & calls onReset)
     fireEvent.press(view.getByTestId('focus-settings-tab-timer'));
@@ -406,7 +398,7 @@ describe('Focus & Visual Settings tabbed bottom sheet', () => {
     expect(view.queryByText('Focus & Visual Settings')).toBeNull();
   });
 
-  it('keeps popup height and bottom position fixed across all 5 categories', async () => {
+  it('keeps popup height and bottom position fixed across all 4 categories', async () => {
     const { view } = renderTimer();
     await act(async () => {});
 
@@ -424,7 +416,7 @@ describe('Focus & Visual Settings tabbed bottom sheet', () => {
     const scrollStyle = flattenStyle(view.getByTestId('focus-settings-content-scroll').props.style);
     expect(scrollStyle.flex).toBe(1);
 
-    for (const tabId of ['audio', 'visual', 'timer', 'apps', 'theme'] as const) {
+    for (const tabId of ['audio', 'visual', 'timer', 'theme'] as const) {
       fireEvent.press(view.getByTestId(`focus-settings-tab-${tabId}`));
       const nextSheetStyle = flattenStyle(view.getByTestId('focus-settings-sheet').props.style);
       expect(nextSheetStyle.height).toBe(initialSheetStyle.height);

@@ -535,8 +535,6 @@ describe('Focus Centre Translucent Group Silent Focus Hall Overlay', () => {
             onReset={jest.fn()}
             onGroupPress={jest.fn()}
             onMusicPress={jest.fn()}
-            blockedAppsCount={0}
-            onManageBlockedApps={jest.fn()}
             groupOverlayOpen
             hideBottomControls={false}
             zenMode

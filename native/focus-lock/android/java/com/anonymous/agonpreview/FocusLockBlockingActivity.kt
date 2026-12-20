@@ -139,10 +139,10 @@ class FocusLockBlockingActivity : Activity() {
     val strategy = if (session.optString("strategy") == "allow") "allow" else "block"
     return if (strategy == "allow") {
       val allowedArray = session.optJSONArray("allowedPackageIds")
-      if (allowedArray != null && allowedArray.length() > 0) {
+      if (allowedArray != null) {
         !containsPackage(allowedArray, targetPackageId)
       } else {
-        containsPackage(session.optJSONArray("packageIds"), targetPackageId)
+        true
       }
     } else {
       containsPackage(session.optJSONArray("packageIds"), targetPackageId)
@@ -168,7 +168,16 @@ class FocusLockBlockingActivity : Activity() {
     val raw = prefs.getString(FocusLockModule.SESSION_KEY, null)
     val session = raw?.let { runCatching { org.json.JSONObject(it) }.getOrNull() }
     val userId = FocusLockProtectionSources.activeUserId(this)
-    if (session?.optString("userId") == userId && isPackageBlockedBySession(session)) return false
+    val activeSession = session?.takeIf {
+      it.optString("userId") == userId &&
+        it.optString("status") == "active" &&
+        !FocusLockSessionTiming.isExpired(this, it)
+    }
+    if (activeSession != null && activeSession.optString("strategy") == "allow") {
+      // Focus Allowlist is the primary permission gate during an active Focus Session.
+      return !isPackageBlockedBySession(activeSession)
+    }
+    if (activeSession != null && isPackageBlockedBySession(activeSession)) return false
     if (FocusLockProtectionSources.isPackageBlockedByManual(this, targetPackageId, userId)) return false
     if (FocusLockProtectionSources.isPackageBlockedBySchedule(this, targetPackageId, userId, nowMs)) return false
     if (isPackageBlockedByUsageLimit(nowMs)) return false
