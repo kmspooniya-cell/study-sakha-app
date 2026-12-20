@@ -189,30 +189,18 @@ describe('Focus Lock P2 Feature Completion', () => {
     expect(label).not.toContain('7:00');
   });
 
-  it('activates predefined profiles and supports saving a custom profile', async () => {
+  it('keeps Focus Lock profile changes automatic', async () => {
     const view = renderWithSSDS(<FocusLockScreen />);
-    await waitFor(() => expect(view.getByText('Social Media Shield')).toBeTruthy());
-
-    fireEvent.press(view.getByText('Social Media Shield'));
-    await waitFor(() => expect(view.getByText('1 blocked')).toBeTruthy());
-
-    await act(async () => {
-      fireEvent.press(view.getByTestId('focus-lock-save-settings'));
-    });
-
-    await waitFor(() => expect(view.getByText('Quick Lock (1)')).toBeTruthy());
+    await waitFor(() => expect(view.getByText('App Selection')).toBeTruthy());
+    expect(view.queryByTestId('focus-lock-save-settings')).toBeNull();
   });
 
-  it('shows honest unsupported status for Custom Blocking and enables DND on Deep Focus', async () => {
+  it('keeps Lock Mode & Strictness available without a manual save action', async () => {
     const view = renderWithSSDS(<FocusLockScreen />);
-    await waitFor(() => expect(view.getByText('Blocking Modes')).toBeTruthy());
-
-    fireEvent.press(view.getByText('Blocking Modes'));
-    fireEvent.press(view.getByText('Custom Blocking'));
-    expect(view.getByText('Advanced launch rules are not supported in this build.')).toBeTruthy();
-
-    fireEvent.press(view.getByText('Deep Focus'));
-    expect(view.getByText('Activate Extreme Mode?')).toBeTruthy();
+    await waitFor(() => expect(view.getByText('Lock Mode & Strictness')).toBeTruthy());
+    fireEvent.press(view.getByText('Lock Mode & Strictness'));
+    expect(view.getByText('Safeguards & Friction')).toBeTruthy();
+    expect(view.queryByTestId('focus-lock-save-settings')).toBeNull();
   });
 
   it('verifies native DND, notification policy permission, and SettingsScreen integration', () => {

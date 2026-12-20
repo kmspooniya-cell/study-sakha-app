@@ -148,6 +148,81 @@ describe('Focus Session Setup schedule picker', () => {
     expect(view.queryByText('Upcoming Plan')).toBeNull();
   });
 
+  it('includes persisted planner tasks that have not yet been migrated to calendar entries', () => {
+    mockState = {
+      storageReady: true,
+      plannerScheduleItems: [],
+      plannerTasks: [{
+        id: 'planner-task-1',
+        label: 'Rajasthan Geography',
+        minutes: 385,
+        category: 'Geography',
+        completed: false,
+        completedOn: null,
+        targetDate: dateOffset(1),
+        taskType: 'Study',
+        priority: 'High',
+        scope: 'daily',
+        periodKey: dateOffset(1),
+      }],
+      plannerScheduleCompletions: {},
+      plannerTaskStudySeconds: {},
+    } as Partial<State>;
+
+    const view = setupModal();
+    fireEvent.press(view.getByText('From Schedule'));
+
+    expect(view.getByText('Rajasthan Geography')).toBeTruthy();
+    expect(view.getByText('Upcoming')).toBeTruthy();
+  });
+
+  it('shows the exact rendered Study Planner records for an active timed task and a future all-day task', () => {
+    jest.useFakeTimers();
+    jest.setSystemTime(new Date('2026-12-20T09:18:00'));
+    try {
+      mockState = {
+        storageReady: true,
+        plannerScheduleItems: [
+          {
+            id: 'ras',
+            category: 'Tasks',
+            title: 'ras',
+            subject: 'history',
+            date: '2026-12-20',
+            startTime: '09:00',
+            endTime: '12:00',
+            durationMinutes: 180,
+            durationLabel: '180 min',
+            recurrence: 'none',
+            allDay: false,
+          },
+          {
+            id: 'all',
+            category: 'Tasks',
+            title: 'all',
+            subject: 'history',
+            date: '2026-12-21',
+            recurrence: 'none',
+            allDay: true,
+          },
+        ],
+        plannerTasks: [],
+        plannerScheduleCompletions: {},
+        plannerTaskStudySeconds: {},
+      } as Partial<State>;
+
+      const view = render(<InteractiveSetupHarness onContinue={jest.fn()} />);
+      fireEvent.press(view.getByText('From Schedule'));
+
+      expect(view.getByText('ras')).toBeTruthy();
+      expect(view.getByText('all')).toBeTruthy();
+      fireEvent.press(view.getByText('ras'));
+      expect(view.getByText('ras')).toBeTruthy();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   it('shows an explicit empty state for a tab with no matching plans', () => {
     mockState = {
       storageReady: true,

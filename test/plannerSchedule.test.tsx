@@ -2,6 +2,7 @@ import { describe, expect, it } from '@jest/globals';
 import type { PlannerScheduleItem, State } from '../lib/store';
 import { createDateWheelOptions, getNextRepeatOccurrence } from '../components/GeminiPlannerSchedule';
 import {
+  getFocusScheduleItems,
   getPlannerScheduleOccurrence,
   getPlannerScheduleOccurrences,
   getScheduleOccurrenceId,
@@ -27,6 +28,35 @@ function makeState(overrides: Partial<State> = {}) {
 }
 
 describe('schedule plan occurrences', () => {
+  it('keeps the Study Planner timed and all-day records visible to Focus Schedule', () => {
+    const ras: PlannerScheduleItem = {
+      id: 'ras', category: 'Tasks', title: 'ras', subject: 'history',
+      date: '2026-12-20', startTime: '09:00', endTime: '12:00',
+      durationMinutes: 180, recurrence: 'none', allDay: false,
+    };
+    const allDay: PlannerScheduleItem = {
+      id: 'all', category: 'Tasks', title: 'all', subject: 'history',
+      date: '2026-12-21', recurrence: 'none', allDay: true,
+    };
+    const state = makeState({ plannerScheduleItems: [ras, allDay] });
+
+    const focusItems = getFocusScheduleItems(state);
+    const occurrences = getPlannerScheduleOccurrences(
+      { ...state, plannerScheduleItems: focusItems },
+      '2026-12-20',
+      '2026-12-21',
+      '2026-12-20',
+    );
+
+    expect(focusItems.map((item) => item.id)).toEqual(['ras', 'all']);
+    expect(occurrences.map(({ item, date, status, plannedSeconds }) => ({
+      id: item.id, date, status, plannedSeconds,
+    }))).toEqual([
+      { id: 'ras', date: '2026-12-20', status: 'upcoming', plannedSeconds: 10_800 },
+      { id: 'all', date: '2026-12-21', status: 'upcoming', plannedSeconds: null },
+    ]);
+  });
+
   it('defaults Repeat End to the next daily occurrence on or after today', () => {
     const next = getNextRepeatOccurrence(
       new Date(2026, 11, 14),

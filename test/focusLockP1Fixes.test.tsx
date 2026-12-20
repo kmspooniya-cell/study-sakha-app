@@ -191,7 +191,7 @@ describe('Focus Lock P1 High-Priority Fixes', () => {
 
   it('keeps session pause and resume controls in Focus Centre, not Focus Lock', async () => {
     const view = renderWithSSDS(<FocusLockScreen />);
-    await waitFor(() => expect(view.getByTestId('focus-lock-save-settings')).toBeTruthy());
+    await waitFor(() => expect(view.getByText('Focus Lock')).toBeTruthy());
     expect(view.queryByText('Open Focus Centre')).toBeNull();
     expect(view.queryByText('Pause')).toBeNull();
     expect(view.queryByText('Resume')).toBeNull();
@@ -226,14 +226,14 @@ describe('Focus Lock P1 High-Priority Fixes', () => {
 
   it('handles nested Hardware Back navigation without taking ownership of a session', async () => {
     const view = renderWithSSDS(<FocusLockScreen />);
-    await waitFor(() => expect(view.getByText('Blocking Modes')).toBeTruthy());
+    await waitFor(() => expect(view.getByText('Focus Lock')).toBeTruthy());
 
     // Idle on home -> returns false to allow exiting FocusLock route
     expect(capturedOnAndroidBack?.()).toBe(false);
 
     // Nested sub-screen -> returns true and navigates back to home
-    fireEvent.press(view.getByText('Blocking Modes'));
-    expect(view.getByText('Choose how Study Sakha enforces protection')).toBeTruthy();
+    fireEvent.press(view.getByText('App Selection'));
+    expect(view.getByText('App Management')).toBeTruthy();
     await act(async () => {
       expect(capturedOnAndroidBack?.()).toBe(true);
     });

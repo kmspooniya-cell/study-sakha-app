@@ -188,7 +188,7 @@ export const ProfileSettingsScreen: React.FC<GroupSettingsScreenProps> = ({ navi
                   active && { borderColor: c.primary, backgroundColor: c.primarySoft },
                 ]}
               >
-                <Ionicons name={item.iconName} size={26} color={item.color} />
+                <Ionicons name={item.iconName} size={26} color={c.ink} />
                 <Text
                   style={[
                     styles.studiconLabel,

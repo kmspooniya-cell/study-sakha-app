@@ -243,11 +243,17 @@ describe('Part 1: Inline Custom Duration Input', () => {
     fireEvent.press(view.getByText('Continue to Full Focus'));
     expect(onContinue).not.toHaveBeenCalled();
 
-    // Invalid value (361) disables Continue
+    // Durations above the former cap remain valid
     fireEvent.changeText(input, '361');
-    expect(view.getByText('Duration cannot exceed 360 minutes.')).toBeTruthy();
+    expect(view.queryByText('Duration cannot exceed 360 minutes.')).toBeNull();
+    expect(view.getByText('361 min')).toBeTruthy();
     fireEvent.press(view.getByText('Continue to Full Focus'));
-    expect(onContinue).not.toHaveBeenCalled();
+    expect(onContinue).toHaveBeenCalledWith(expect.objectContaining({ durationMinutes: 361 }));
+
+    fireEvent.changeText(input, '385');
+    expect(view.queryByText('Duration cannot exceed 360 minutes.')).toBeNull();
+    fireEvent.press(view.getByText('Continue to Full Focus'));
+    expect(onContinue).toHaveBeenCalledWith(expect.objectContaining({ durationMinutes: 385 }));
 
     // Valid value (60) starts session directly
     fireEvent.changeText(input, '60');

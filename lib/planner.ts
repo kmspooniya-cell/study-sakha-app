@@ -1,5 +1,5 @@
 import { TODAY_PLAN } from './data';
-import type { PlannerTask, State } from './store';
+import type { PlannerScheduleItem, PlannerTask, State } from './store';
 
 export type PlannerTaskView = {
   id: string;
@@ -16,6 +16,33 @@ export type PlannerTaskView = {
   kind: string;
   refId: string;
 };
+
+/**
+ * Returns the persisted planner records that can be attached to a focus
+ * session. Calendar entries are canonical; legacy/daily planner tasks fill
+ * the gap for records that have not been migrated to calendar entries.
+ */
+export function getFocusScheduleItems(state: State): PlannerScheduleItem[] {
+  const scheduleItems = Array.isArray(state.plannerScheduleItems)
+    ? state.plannerScheduleItems
+    : [];
+  const scheduleIds = new Set(scheduleItems.map((item) => item.id));
+  const plannerTasks = Array.isArray(state.plannerTasks) ? state.plannerTasks : [];
+  const legacyItems = plannerTasks
+    .filter((task) => !scheduleIds.has(task.id) && Boolean(task.targetDate))
+    .map<PlannerScheduleItem>((task) => ({
+      id: task.id,
+      category: 'Tasks',
+      title: task.label,
+      subject: task.category,
+      taskType: task.taskType,
+      date: task.targetDate,
+      durationMinutes: task.minutes,
+      completed: task.completed && task.completedOn === task.targetDate,
+    }));
+
+  return [...scheduleItems, ...legacyItems];
+}
 
 export type PlannerTaskEdit = Pick<
   PlannerTask,

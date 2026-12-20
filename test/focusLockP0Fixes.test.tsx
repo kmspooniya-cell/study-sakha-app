@@ -230,7 +230,7 @@ describe('Focus Lock P0 Critical Fixes', () => {
     });
     const view = renderWithSSDS(<FocusLockScreen />);
     await waitFor(() => expect(mockGetBlockingStatus).toHaveBeenCalled());
-    await waitFor(() => expect(view.getByText('Android protection is not connected.')).toBeTruthy());
+    await waitFor(() => expect(view.getByText('Android Protection Readiness')).toBeTruthy());
     expect(view.queryByTestId('focus-lock-start-button')).toBeNull();
     expect(mockStartBlockingSession).not.toHaveBeenCalled();
   });
@@ -267,15 +267,15 @@ describe('Focus Lock P0 Critical Fixes', () => {
       },
     });
     const view = renderWithSSDS(<FocusLockScreen />);
-    await waitFor(() => expect(view.getByText('Android protection is not connected.')).toBeTruthy());
-    expect(view.getByText('Idle')).toBeTruthy();
+    await waitFor(() => expect(view.getByText('Android Protection Readiness')).toBeTruthy());
+    expect(view.queryByText('Shield Active')).toBeNull();
   });
 
   it('keeps Focus Lock focused on protection management instead of session controls', async () => {
     const view = renderWithSSDS(<FocusLockScreen />);
     await waitFor(() => expect(mockGetInstalledApps).toHaveBeenCalled());
-    expect(view.getByText('Manual protection')).toBeTruthy();
-    expect(view.getByText('Scheduled protection')).toBeTruthy();
+    expect(view.queryByText('Manual protection')).toBeNull();
+    expect(view.queryByText('Scheduled protection')).toBeNull();
     expect(view.getByText('Lock Mode & Strictness')).toBeTruthy();
     expect(view.getByText('App Selection')).toBeTruthy();
     expect(view.queryByText('Open Focus Centre')).toBeNull();
@@ -322,10 +322,6 @@ describe('Focus Lock P0 Critical Fixes', () => {
     expect(view.getAllByText('Blocked', { exact: true })).toHaveLength(3);
     expect(view.queryByText('Allowed', { exact: true })).toBeNull();
 
-    fireEvent.press(view.getByRole('tab', { name: 'Normal Mode' }));
-    const saveButton = view.getByLabelText('Save');
-    await waitFor(() => expect(saveButton.props.disabled).not.toBe(true));
-    fireEvent.press(saveButton);
     await waitFor(() => expect(mockAsyncStorage.get(`${FOCUS_LOCK_STORAGE_KEY}:user:u1`))
       .toContain('"normalBlockedApps":["com.instagram.android","com.google.android.youtube"]'));
   });
@@ -338,7 +334,8 @@ describe('Focus Lock P0 Critical Fixes', () => {
     const view = renderWithSSDS(<FocusLockScreen />);
 
     await waitFor(() => expect(view.getByText(/1 blocked • \d+ focus allowed/)).toBeTruthy());
-    fireEvent.press(await view.findByRole('switch', { name: 'Manual protection' }));
+    fireEvent.press(view.getByText('App Selection'));
+    fireEvent.press(view.getByText('Instagram'));
 
     await waitFor(() => expect(mockSetManualProtection).toHaveBeenCalledWith({
       userId: 'u1',
@@ -348,7 +345,7 @@ describe('Focus Lock P0 Critical Fixes', () => {
       allowedPackageIds: undefined,
     }));
     expect(mockStartBlockingSession).not.toHaveBeenCalled();
-    await waitFor(() => expect(view.getByText('Shield Active')).toBeTruthy());
+    expect(view.queryByRole('switch', { name: 'Manual protection' })).toBeNull();
   });
 
   it('handles Exit PIN setup, validation, empty PIN rejection, and recovery reset', async () => {

@@ -1,4 +1,5 @@
 import { useTheme } from '../../../lib/theme';
+import { useSSDSTheme } from '../../../lib/ssds';
 import { SkinId, StudiconId } from './types';
 
 export const COLORS = {
@@ -52,8 +53,37 @@ export const DARK_COLORS: typeof COLORS = {
 };
 
 export function useGroupColors(): typeof COLORS {
-  const { scheme } = useTheme();
-  return scheme === 'dark' ? DARK_COLORS : COLORS;
+  const legacyTheme = useTheme();
+  let ssds = legacyTheme.colors;
+  try {
+    ssds = useSSDSTheme().tokens.colors;
+  } catch {
+    // Settings screens are also rendered in isolated tests without the SSDS provider.
+  }
+  return {
+    bg: ssds.background,
+    surface: ssds.surface,
+    surfaceMuted: ssds.surfaceSecondary,
+    primary: ssds.primary,
+    primarySoft: ssds.primaryLight,
+    primaryBorder: ssds.borderSelected,
+    ink: ssds.textPrimary,
+    inkSecondary: ssds.textSecondary,
+    muted: ssds.textTertiary,
+    border: ssds.border,
+    divider: ssds.divider,
+    success: ssds.success,
+    successSoft: ssds.successBackground,
+    warning: ssds.warning,
+    warningSoft: ssds.warningBackground,
+    danger: ssds.danger,
+    dangerSoft: ssds.dangerBackground,
+    dangerBorder: ssds.danger,
+    purple: ssds.accent,
+    purpleSoft: ssds.accentSoft,
+    teal: ssds.secondary,
+    tealSoft: ssds.secondaryLight,
+  };
 }
 
 export interface SkinConfig {
@@ -80,11 +110,11 @@ export interface StudiconConfig {
 }
 
 export const STUDICONS: StudiconConfig[] = [
-  { id: 'desk', label: 'Desk & Lamp', color: '#E11D48', iconName: 'desktop-outline' },
-  { id: 'owl', label: 'Owl Scholar', color: '#2563EB', iconName: 'glasses-outline' },
-  { id: 'reader', label: 'Focused Reader', color: '#059669', iconName: 'book-outline' },
-  { id: 'timer', label: 'Timer Pro', color: '#D97706', iconName: 'timer-outline' },
-  { id: 'books', label: 'Night Books', color: '#7C3AED', iconName: 'library-outline' },
+  { id: 'desk', label: 'Desk & Lamp', color: '#111827', iconName: 'desktop-outline' },
+  { id: 'owl', label: 'Owl Scholar', color: '#111827', iconName: 'glasses-outline' },
+  { id: 'reader', label: 'Focused Reader', color: '#111827', iconName: 'book-outline' },
+  { id: 'timer', label: 'Timer Pro', color: '#111827', iconName: 'timer-outline' },
+  { id: 'books', label: 'Night Books', color: '#111827', iconName: 'library-outline' },
 ];
 
 export const EXAM_CATEGORIES = [

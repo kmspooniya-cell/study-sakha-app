@@ -2,7 +2,6 @@ import type { PlannerScheduleOccurrence } from './planner';
 
 export const FOCUS_DURATION_PRESETS = [15, 25, 40] as const;
 export const MIN_FOCUS_DURATION_MINUTES = 1;
-export const MAX_FOCUS_DURATION_MINUTES = 360;
 
 export const PREDEFINED_FOCUS_ACTIVITIES = [
   'Meditation',
@@ -29,8 +28,8 @@ export type CustomDurationValidation =
 
 /**
  * Validates user-entered custom focus duration in minutes.
- * Only positive integers within [MIN_FOCUS_DURATION_MINUTES, MAX_FOCUS_DURATION_MINUTES]
- * are accepted; empty, zero, negative, decimal, or non-numeric inputs are rejected.
+ * Only positive integers are accepted; empty, zero, negative, decimal, or
+ * non-numeric inputs are rejected.
  */
 export function validateCustomFocusDuration(rawInput: string): CustomDurationValidation {
   const trimmed = rawInput.trim();
@@ -38,7 +37,7 @@ export function validateCustomFocusDuration(rawInput: string): CustomDurationVal
     return {
       valid: false,
       minutes: null,
-      error: `Enter a duration between ${MIN_FOCUS_DURATION_MINUTES} and ${MAX_FOCUS_DURATION_MINUTES} minutes.`,
+      error: `Enter a duration of at least ${MIN_FOCUS_DURATION_MINUTES} minute.`,
     };
   }
   if (!/^\d+$/.test(trimmed)) {
@@ -54,13 +53,6 @@ export function validateCustomFocusDuration(rawInput: string): CustomDurationVal
       valid: false,
       minutes: null,
       error: `Duration must be at least ${MIN_FOCUS_DURATION_MINUTES} minute.`,
-    };
-  }
-  if (minutes > MAX_FOCUS_DURATION_MINUTES) {
-    return {
-      valid: false,
-      minutes: null,
-      error: `Duration cannot exceed ${MAX_FOCUS_DURATION_MINUTES} minutes.`,
     };
   }
   return { valid: true, minutes, error: null };

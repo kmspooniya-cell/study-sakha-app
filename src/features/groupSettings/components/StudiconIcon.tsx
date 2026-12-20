@@ -30,7 +30,7 @@ export const StudiconIcon: React.FC<StudiconIconProps> = ({
         },
       ]}
     >
-      <Ionicons name={cfg.iconName} size={size} color={cfg.color} />
+      <Ionicons name={cfg.iconName} size={size} color={c.ink} />
     </View>
   );
 };

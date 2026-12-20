@@ -1013,7 +1013,7 @@ const EmptyState = ({
     ]}
   >
     <View style={[styles.emptyIconWrap, { backgroundColor: theme.primarySoft }]}>
-      <Icon size={24} strokeWidth={1.9} color={theme.primary} />
+      <Icon size={24} strokeWidth={1.9} color={theme.textPrimary} />
     </View>
     <Text style={[styles.emptyTitle, { color: theme.textPrimary }]}>{title}</Text>
     <Text style={[styles.emptyDesc, { color: theme.textSecondary }]}>{description}</Text>
@@ -1162,7 +1162,7 @@ const SelectionSheet = ({
                 <Text style={{ flex: 1, fontSize: 14, fontWeight: selected ? '700' : '500', color: selected ? theme.primaryText : theme.textPrimary }}>
                   {option.label}
                 </Text>
-                {selected && <Check size={17} color={theme.primary} />}
+                {selected && <Check size={17} color={theme.textPrimary} />}
               </Pressable>
             );
           })}
@@ -1210,7 +1210,7 @@ const CategoryMenuButton = ({
     })}
   >
     <Text numberOfLines={1} style={{ flex: 1, fontSize: 13, fontWeight: '700', color: theme.primaryText }}>{label}</Text>
-    <ChevronDown size={16} color={theme.primary} />
+    <ChevronDown size={16} color={theme.textPrimary} />
   </Pressable>
 );
 
@@ -4025,9 +4025,9 @@ export default function StudySakhaGroupsRN() {
                 </View>
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 3 }}>
                   {g.type === 'Cam Study' ? (
-                    <Video size={12} color={theme.teal} />
+                    <Video size={12} color={theme.textPrimary} />
                   ) : (
-                    <BookOpen size={12} color={theme.primary} />
+                    <BookOpen size={12} color={theme.textPrimary} />
                   )}
                   <Text style={{ fontSize: 11, color: theme.textSecondary }}>{g.type}</Text>
                 </View>
@@ -4068,7 +4068,7 @@ export default function StudySakhaGroupsRN() {
           ]}
         >
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, flex: 1 }}>
-            <Zap size={13} color={theme.teal} />
+            <Zap size={13} color={theme.textPrimary} />
             <Text numberOfLines={1} style={{ fontSize: 12, color: theme.textSecondary, flex: 1 }}>
               {g.activeRoomLabel}
             </Text>
@@ -5169,7 +5169,7 @@ export default function StudySakhaGroupsRN() {
         <View style={[styles.card, { backgroundColor: theme.surface, borderColor: theme.border, gap: 8 }]}>
           <View style={[styles.spaceBetweenRowTight, { marginBottom: 4 }]}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-            <CheckSquare size={16} color={theme.teal} />
+            <CheckSquare size={16} color={theme.textPrimary} />
             <Text style={[styles.cardTitle, { color: theme.textPrimary }]}>My Daily Commitment</Text>
             </View>
             <Text style={{ fontSize: 11, color: theme.textSecondary }}>{completedPledges}/{dailyPledge.length} completed</Text>
@@ -5502,7 +5502,7 @@ export default function StudySakhaGroupsRN() {
           {resources.map((r) => (
             <View key={r.id} style={[styles.card, { backgroundColor: theme.surface, borderColor: theme.border, flexDirection: 'row', alignItems: 'center', gap: 12 }]}>
               <View style={{ width: 40, height: 40, borderRadius: 10, backgroundColor: theme.primarySoft, alignItems: 'center', justifyContent: 'center' }}>
-                <FileText size={18} color={theme.primary} />
+                <FileText size={18} color={theme.textPrimary} />
               </View>
               <View style={{ flex: 1 }}>
                 <Text style={{ fontSize: 10, fontWeight: '700', color: theme.tealText }}>{r.type} · {r.subject}</Text>
@@ -5964,7 +5964,7 @@ export default function StudySakhaGroupsRN() {
       {membersSubTab === 'partner' && (
         <View style={[styles.card, { backgroundColor: theme.surface, borderColor: theme.border, gap: 12 }]}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-            <HeartHandshake size={18} color={theme.primary} />
+                <HeartHandshake size={18} color={theme.textPrimary} />
             <Text style={[styles.cardTitle, { color: theme.textPrimary }]}>Partner: Priya Mathur</Text>
           </View>
           <View style={{ flexDirection: 'row', gap: 10 }}>
@@ -6003,7 +6003,7 @@ export default function StudySakhaGroupsRN() {
           <View style={[styles.card, { backgroundColor: theme.surface, borderColor: theme.border, gap: 10 }]}>
             <View style={[styles.spaceBetweenRowTight, { borderBottomWidth: 1, borderBottomColor: theme.borderSubtle, paddingBottom: 9 }]}>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                <View style={[styles.iconBadge, { backgroundColor: theme.primarySoft }]}><Sparkles size={15} color={theme.primary} /></View>
+                <View style={[styles.iconBadge, { backgroundColor: theme.surfaceElevated }]}><Sparkles size={15} color={theme.textPrimary} /></View>
                 <View>
                   <Text style={{ fontSize: 13, fontWeight: '700', color: theme.textPrimary }}>Study Sakha AI Assistant</Text>
                   <Text style={{ fontSize: 10, color: theme.textSecondary }}>Group-aware quiz & revision generator</Text>
@@ -6940,7 +6940,7 @@ export default function StudySakhaGroupsRN() {
                         <Text style={{ fontSize: 12, color: theme.textSecondary }}>RAS Mains structure · bring your selected paper or group prompt</Text>
                         {['Part A · 15 words', 'Part B · 50 words', 'Part C · 100 words'].map((part) => (
                           <View key={part} style={{ minHeight: 42, borderTopWidth: 1, borderTopColor: theme.borderSubtle, flexDirection: 'row', alignItems: 'center' }}>
-                            <FileText size={15} color={theme.primary} />
+                            <FileText size={15} color={theme.textPrimary} />
                             <Text style={{ marginLeft: 8, fontSize: 12, fontWeight: '700', color: theme.textPrimary }}>{part}</Text>
                           </View>
                         ))}
@@ -7543,7 +7543,7 @@ export default function StudySakhaGroupsRN() {
           <View style={[styles.modalSheet, { backgroundColor: theme.surface, borderColor: theme.border }]}>
             <View style={styles.modalHeader}>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                <ShieldCheck size={18} strokeWidth={1.9} color={theme.teal} />
+                        <ShieldCheck size={18} strokeWidth={1.9} color={theme.textPrimary} />
                 <Text style={[styles.modalTitle, { color: theme.textPrimary }]}>Desk-Cam Privacy Consent</Text>
               </View>
               <Pressable onPress={() => setCamConsentRoom(null)} disabled={Boolean(joiningRoomId)} accessibilityRole="button" accessibilityLabel="Close privacy consent" style={[styles.iconBoxBtn, { width: 44, height: 44, borderColor: theme.border, backgroundColor: theme.surfaceElevated, opacity: joiningRoomId ? 0.5 : 1 }]}>

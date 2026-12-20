@@ -89,20 +89,14 @@ import {
   type BlockingStatus,
   buildFocusLockSchedules,
   type EmergencyAccessState,
-  type ReminderSuspendDuration,
   type ReminderSuspensionInfo,
 } from '../lib/focusLockNative';
 import { getAccessibilityServiceHealth } from '../lib/focusLockHealth';
 import {
   APP_DAILY_LIMIT_PRESETS_MINS,
-  formatSuspensionLabel,
-  formatUsageDuration,
-  getRemainingLimitMs,
-  isAppLimitExceeded,
 } from '../lib/focusLockUsageLimits';
 import {
   buildPredefinedProfiles,
-  getNextFocusScheduleLabel,
   resolveEffectiveBlockedPackages,
   type FocusLockProfile,
 } from '../lib/focusLockP2Helpers';
@@ -569,25 +563,16 @@ export function AppSelectionList({
   selectedAppIds,
   strategy,
   onToggleApp,
-  appLimits,
-  reminderSuspensions,
   onCycleAppLimit,
-  onOpenSuspendReminder,
-  onResumeReminder,
   theme,
 }: {
   apps: InstalledApp[];
   selectedAppIds: string[];
   strategy: AppStrategy;
   onToggleApp: (id: string) => void;
-  appLimits?: Record<string, number>;
-  reminderSuspensions?: Record<string, ReminderSuspensionInfo>;
   onCycleAppLimit?: (app: InstalledApp) => void;
-  onOpenSuspendReminder?: (app: InstalledApp) => void;
-  onResumeReminder?: (app: InstalledApp) => void;
   theme: ThemePalette;
 }) {
-  const [nowMs] = useState(() => Date.now());
   if (apps.length === 0) {
     return (
       <View style={[styles.emptyBox, { backgroundColor: theme.surfaceBg, borderColor: theme.border }]}>
@@ -601,16 +586,6 @@ export function AppSelectionList({
         const isSelected = selectedAppIds.includes(app.id);
         const statusText = strategy === 'block' ? (isSelected ? 'Blocked' : 'Allowed') : isSelected ? 'Allowed' : 'Blocked';
         const isBlockedEffectively = strategy === 'block' ? isSelected : !isSelected;
-        const limitMins = appLimits?.[app.pkg] ?? app.limitMins ?? 0;
-        const usedMs = app.usedMs ?? Math.round(app.dailyMins * 60_000);
-        const suspension = reminderSuspensions?.[app.pkg];
-        const isSuspended = Boolean(
-          (suspension && suspension.suspendedUntilMs > nowMs) ||
-          (app.suspendedUntilMs && app.suspendedUntilMs > nowMs),
-        );
-        const exceeded = isAppLimitExceeded(usedMs, limitMins, suspension?.suspendedUntilMs ?? app.suspendedUntilMs, nowMs);
-        const remainingMs = getRemainingLimitMs(usedMs, limitMins);
-
         return (
           <View
             key={app.id}
@@ -618,7 +593,7 @@ export function AppSelectionList({
           >
             <SSDSListItem
               title={app.name}
-              subtitle={`${app.category} · ${formatUsageDuration(usedMs)} today${limitMins > 0 ? ` · ${exceeded ? 'limit reached' : `${formatUsageDuration(remainingMs)} left`}` : ''}`}
+              subtitle={app.category}
               onPress={() => onToggleApp(app.id)}
               leading={
                 app.iconBase64 ? (
@@ -651,61 +626,16 @@ export function AppSelectionList({
               }
             />
 
-            {(onCycleAppLimit || onOpenSuspendReminder) && (
-              <View style={[styles.rowBetween, { paddingTop: 5, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: theme.border }]}>
-                <View style={styles.rowGap6}>
-                  {onCycleAppLimit && (
-                    <SSDSButton
-                      variant="outline"
-                      size="small"
-                      onPress={() => onCycleAppLimit(app)}
-                      style={[
-                        styles.quickFilterChip,
-                        { backgroundColor: limitMins > 0 ? theme.indigoSoft : theme.surfaceElevated },
-                      ]}
-                      textStyle={{ fontSize: 10, fontWeight: '700', color: limitMins > 0 ? theme.indigoLight : theme.textSecondary }}
-                    >
-                      {limitMins > 0 ? `Daily Limit: ${limitMins}m` : 'Set Daily Limit'}
-                    </SSDSButton>
-                  )}
-                  {exceeded && (
-                    <View style={[styles.highRiskTag, { backgroundColor: theme.roseSoft }]}>
-                      <Text style={{ fontSize: 9, fontWeight: '700', color: theme.rose }}>Limit Exceeded</Text>
-                    </View>
-                  )}
-                  {isSuspended && (
-                    <View style={[styles.highRiskTag, { backgroundColor: theme.amberSoft }]}>
-                      <Text style={{ fontSize: 9, fontWeight: '700', color: theme.amber }}>
-                        {formatSuspensionLabel(suspension?.duration ?? app.suspensionDuration ?? '')}
-                      </Text>
-                    </View>
-                  )}
-                </View>
-
-                {limitMins > 0 && (
-                  isSuspended && onResumeReminder ? (
-                    <SSDSButton
-                      variant="secondary"
-                      size="small"
-                      onPress={() => onResumeReminder(app)}
-                      style={[styles.quickFilterChip, { backgroundColor: theme.emeraldSoft }]}
-                      textStyle={{ fontSize: 10, fontWeight: '700', color: theme.emerald }}
-                    >
-                      Resume Reminder
-                    </SSDSButton>
-                  ) : onOpenSuspendReminder ? (
-                    <SSDSButton
-                      variant="outline"
-                      size="small"
-                      onPress={() => onOpenSuspendReminder(app)}
-                      style={[styles.quickFilterChip, { backgroundColor: theme.surfaceElevated }]}
-                      textStyle={{ fontSize: 10, fontWeight: '700', color: theme.textSecondary }}
-                    >
-                      Turn Off Reminder
-                    </SSDSButton>
-                  ) : null
-                )}
-              </View>
+            {onCycleAppLimit && (
+              <SSDSButton
+                variant="outline"
+                size="small"
+                onPress={() => onCycleAppLimit(app)}
+                style={[styles.quickFilterChip, { backgroundColor: theme.surfaceElevated }]}
+                textStyle={{ fontSize: 10, fontWeight: '700', color: theme.textSecondary }}
+              >
+                Set Daily Limit
+              </SSDSButton>
             )}
           </View>
         );
@@ -1354,8 +1284,8 @@ export default function FocusLockScreen() {
     route.params?.showRestriction ? 'restriction' : route.params?.openAllowedApps ? 'apps' : 'home'
   ));
   const [toastMsg, setToastMsg] = useState<string>('');
+  const [saveError, setSaveError] = useState<string | null>(null);
   const [screenNowMs, setScreenNowMs] = useState(() => Date.now());
-  const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
   const [limitTargetApp, setLimitTargetApp] = useState<InstalledApp | null>(null);
   const [lastRedirectNotice, setLastRedirectNotice] = useState<string | null>(() => (
     route.params?.blockedAppName
@@ -1393,16 +1323,11 @@ export default function FocusLockScreen() {
   const [nativeLimitsHydrated, setNativeLimitsHydrated] = useState(Platform.OS !== 'android');
   const [reminderSuspensions, setReminderSuspensions] = useState<Record<string, ReminderSuspensionInfo>>({});
   const [emergencyState, setEmergencyState] = useState<EmergencyAccessState | null>(null);
-  const [suspendTargetApp, setSuspendTargetApp] = useState<InstalledApp | null>(null);
   const [appProfileMode, setAppProfileMode] = useState<'normal' | 'focus'>(() => (
     route.params?.openAllowedApps ? 'focus' : 'normal'
   ));
   const [normalBlockedApps, setNormalBlockedApps] = useState<string[]>([]);
   const [focusAllowedApps, setFocusAllowedApps] = useState<string[]>([]);
-  const nextScheduleText = useMemo(
-    () => getNextFocusScheduleLabel(state.plannerScheduleItems ?? []),
-    [state.plannerScheduleItems],
-  );
   const [appSearch, setAppSearch] = useState<string>('');
 
   // Strict Mode State
@@ -1619,9 +1544,13 @@ export default function FocusLockScreen() {
   // Persist all user-owned Focus Lock configuration without writing on every 1s countdown tick.
   useEffect(() => {
     if (!hydrated || hydratedUserId !== (state.user?.id ?? null)) return;
-    FocusLockStorage.setItem(storageKey, JSON.stringify(persistedSettings)).catch((error) => {
-      console.error('[FocusLock] Settings could not be persisted.', error);
-    });
+    FocusLockStorage.setItem(storageKey, JSON.stringify(persistedSettings)).then(
+      () => setSaveError(null),
+      (error) => {
+        console.error('[FocusLock] Settings could not be persisted.', error);
+        setSaveError('Focus Lock settings could not be saved.');
+      },
+    );
   }, [hydrated, hydratedUserId, state.user?.id, storageKey, persistedSettings]);
 
   useEffect(() => {
@@ -1732,6 +1661,7 @@ export default function FocusLockScreen() {
     if (!hydrated || hydratedUserId !== (focusLockUserId ?? null) || !nativeLimitsHydrated || Platform.OS !== 'android' || !focusLockNative?.setAppUsageLimits) return;
     void focusLockNative.setAppUsageLimits(appLimits, focusLockUserId ?? 'local-user').catch((error) => {
       console.error('[FocusLock] Native usage limits could not be saved.', error);
+      setSaveError('Daily Limit could not be synchronized with Android.');
     });
   }, [focusLockUserId, hydrated, hydratedUserId, nativeLimitsHydrated, appLimits]);
 
@@ -1844,18 +1774,6 @@ export default function FocusLockScreen() {
     ? nativeStatus.activeSession.allowedPackageIds ?? []
     : focusAllowedApps;
   const allowedTimerApps = allApps.filter((app) => allowedPackageIds.includes(app.pkg));
-  const activeNativeTimerProtection = Boolean(
-    nativeStatus?.activeSession?.status === 'active' &&
-    nativeStatus.activeSession.userId === (focusLockUserId ?? 'local-user') &&
-    nativeStatus.accessibilityEnabled &&
-    nativeStatus.serviceRunning,
-  );
-  const statusLabel = activeNativeTimerProtection ||
-    nativeStatus?.manualBlockingActive ||
-    nativeStatus?.scheduledBlockingActive
-      ? 'Shield Active'
-      : 'Idle';
-
   useEffect(() => {
     const removeBlocked = subscribeFocusLockEvent('onBlockedAppDetected', (payload) => {
       const count = payload && typeof payload === 'object' && typeof (payload as { blockedAttemptsToday?: unknown }).blockedAttemptsToday === 'number'
@@ -1873,41 +1791,6 @@ export default function FocusLockScreen() {
     });
     return () => { removeBlocked(); removeExpired(); removeStopped(); };
   }, [refreshNativeState]);
-
-  const handleToggleManualProtection = async () => {
-    if (Platform.OS !== 'android' || !focusLockNative?.setManualProtection) {
-      showToast('Manual app blocking is available only in an Android build.');
-      return;
-    }
-    const enabled = !nativeStatus?.manualProtectionEnabled;
-    if (enabled && configuredBlockedPackages.length === 0) {
-      showToast('Choose at least one app in App Selection before enabling protection.');
-      return;
-    }
-    if (enabled && (!nativeStatus?.accessibilityEnabled || !nativeStatus.serviceRunning)) {
-      showToast(nativeStatus?.accessibilityEnabled
-        ? 'Accessibility monitoring is disconnected. Reconnect it in Android Settings.'
-        : 'Enable the Focus Lock Accessibility service in Android Settings.');
-      setScreen('settings');
-      return;
-    }
-    try {
-      await focusLockNative.setManualProtection({
-        userId: focusLockUserId ?? 'local-user',
-        enabled,
-        strategy: 'block',
-        packageIds: configuredBlockedPackages,
-        allowedPackageIds: undefined,
-      });
-      const status = await refreshNativeState();
-      if (status?.manualProtectionEnabled !== enabled) {
-        throw new Error('Android did not confirm the manual protection setting.');
-      }
-      showToast(enabled ? 'Manual protection enabled' : 'Manual protection disabled');
-    } catch (error) {
-      showToast(error instanceof Error ? error.message : 'Manual protection could not be updated.');
-    }
-  };
 
   useEffect(() => {
     const nativeFocusLock = focusLockNative;
@@ -1937,48 +1820,6 @@ export default function FocusLockScreen() {
     });
   }, [focusLockUserId, hydrated, hydratedUserId, normalBlockedApps, refreshNativeState, scheduledProtectionEnabled, showToast, state.plannerScheduleItems]);
 
-  useEffect(() => {
-    const nativeFocusLock = focusLockNative;
-    if (
-      hydratedUserId !== (focusLockUserId ?? null) ||
-      !nativeStatus?.manualProtectionEnabled ||
-      !nativeStatus.accessibilityEnabled ||
-      !nativeStatus.serviceRunning ||
-      Platform.OS !== 'android' ||
-      !nativeFocusLock ||
-      typeof nativeFocusLock.setManualProtection !== 'function' ||
-      !focusLockUserId
-    ) return;
-    if (configuredBlockedPackages.length === 0) {
-      void nativeFocusLock.setManualProtection({
-        userId: focusLockUserId,
-        enabled: false,
-        strategy: 'block',
-        packageIds: [],
-      }).then(refreshNativeState).catch((error) => {
-        console.error('[FocusLock] Manual protection could not be disabled after its app set became empty.', error);
-      });
-      return;
-    }
-    void nativeFocusLock.setManualProtection({
-      userId: focusLockUserId,
-      enabled: true,
-      strategy: 'block',
-      packageIds: configuredBlockedPackages,
-      allowedPackageIds: undefined,
-    }).catch((error) => {
-      console.error('[FocusLock] Updated manual app selection could not be synchronized.', error);
-    });
-  }, [
-    configuredBlockedPackages,
-    focusLockUserId,
-    hydratedUserId,
-    nativeStatus?.accessibilityEnabled,
-    nativeStatus?.manualProtectionEnabled,
-    nativeStatus?.serviceRunning,
-    refreshNativeState,
-  ]);
-
   const handleApplyProfile = (profile: FocusLockProfile) => {
     if (hasActiveFocusSession && strictLevel >= 2 && strictConfig.lockProfileEdit) {
       showToast('Profile editing is locked during active Strict sessions');
@@ -2002,143 +1843,42 @@ export default function FocusLockScreen() {
       setAppProfileMode('normal');
     }
     if (profile.modeId) setSelectedModeId(profile.modeId);
-    setHasUnsavedChanges(true);
     showToast(`Profile "${profile.name}" activated`);
   };
 
-  const handleSaveSettings = async () => {
-    if (hasActiveFocusSession && strictLevel >= 2 && strictConfig.lockProfileEdit) {
-      showToast('Profile editing is locked during active Strict sessions');
-      return;
-    }
-
-    const effectiveNormalBlocked = resolveEffectiveBlockedPackages(allApps, normalBlockedApps, 'block', contentRules.websiteBlocking);
-    const effectiveFocusBlocked = configuredFocusBlockedPackages;
-    const activeProfileSelection = appProfileMode === 'focus' ? focusAllowedApps : normalBlockedApps;
-    const activeProfileStrategy: AppStrategy = appProfileMode === 'focus' ? 'allow' : 'block';
-    const existingProfile = customProfiles.find((profile) => profile.id === activeProfileId);
-    const nextProfileId = activeProfileSelection.length > 0
-      ? existingProfile?.id ?? `custom-${Date.now()}`
-      : activeProfileId;
-    const nextProfiles = activeProfileSelection.length > 0
-      ? [
-          {
-            id: nextProfileId,
-            name: `${activeMode.name} (${activeProfileSelection.length})`,
-            desc: `${activeProfileStrategy === 'allow' ? 'Focus Allowlist' : 'Normal Blocklist'} • ${activeMode.name}`,
-            appIds: [...activeProfileSelection],
-            strategy: activeProfileStrategy,
-            modeId: selectedModeId,
-          },
-          ...customProfiles.filter((profile) => profile.id !== nextProfileId),
-        ]
-      : customProfiles;
-
-    try {
-      await FocusLockStorage.setItem(storageKey, JSON.stringify({
-        ...persistedSettings,
-        activeProfileId: nextProfileId,
-        customProfiles: nextProfiles,
-      }));
-      setCustomProfiles(nextProfiles);
-      setActiveProfileId(nextProfileId);
-    } catch (error) {
-      console.error('[FocusLock] Settings could not be saved.', error);
-      showToast('Focus Lock settings could not be saved.');
-      return;
-    }
-
-    if (Platform.OS !== 'android' || !focusLockNative?.setManualProtection) {
-      setHasUnsavedChanges(false);
-      showToast('Settings saved. App blocking is available only in the Android build.');
-      return;
-    }
-
-    const normalEnabled = normalBlockedApps.length > 0 && effectiveNormalBlocked.length > 0;
-    const activeSessionForUser = Boolean(
-      nativeStatus?.activeSession?.status === 'active' &&
-      nativeStatus.activeSession.userId === (focusLockUserId ?? 'local-user'),
-    );
-    if ((normalEnabled || activeSessionForUser) && (!nativeStatus?.accessibilityEnabled || !nativeStatus.serviceRunning)) {
-      showToast(nativeStatus?.accessibilityEnabled
-        ? 'Settings saved. Reconnect Accessibility monitoring to enable blocking.'
-        : 'Settings saved. Enable the Focus Lock Accessibility service to enable blocking.');
-      setScreen('settings');
-      return;
-    }
-
-    try {
+  useEffect(() => {
+    if (!hydrated || hydratedUserId !== (focusLockUserId ?? null) || Platform.OS !== 'android' || !focusLockNative?.setManualProtection) return;
+    let active = true;
+    void (async () => {
+      await focusLockNative.setActiveUser?.(focusLockUserId ?? 'local-user');
       await focusLockNative.setManualProtection({
         userId: focusLockUserId ?? 'local-user',
-        enabled: normalEnabled,
+        enabled: configuredBlockedPackages.length > 0,
         strategy: 'block',
-        packageIds: effectiveNormalBlocked,
-        allowedPackageIds: undefined,
+        packageIds: configuredBlockedPackages,
       });
-      if (activeSessionForUser) {
-        if (!focusLockNative.updateActiveSessionApps) {
-          throw new Error('This Android build cannot update the active Focus Timer allowlist.');
-        }
+      const session = nativeStatus?.activeSession;
+      if (session?.status === 'active' && session.userId === (focusLockUserId ?? 'local-user') && focusLockNative.updateActiveSessionApps) {
         await focusLockNative.updateActiveSessionApps({
           strategy: 'allow',
-          packageIds: effectiveFocusBlocked,
+          packageIds: configuredFocusBlockedPackages,
           allowedPackageIds: focusAllowedApps,
         });
       }
-      const status = await refreshNativeState();
-      if (status?.manualProtectionEnabled !== normalEnabled) {
-        throw new Error('Android did not confirm the saved protection setting.');
+    })().catch((error) => {
+      if (active) {
+        console.error('[FocusLock] Focus Lock settings could not be synchronized.', error);
+        showToast(error instanceof Error ? error.message : 'Focus Lock settings could not be synchronized.');
       }
-      setHasUnsavedChanges(false);
-      showToast(normalEnabled || activeSessionForUser
-        ? 'Settings saved and protection updated'
-        : 'Settings saved; all apps allowed in Normal Mode');
-    } catch (error) {
-      console.error('[FocusLock] Native protection settings could not be saved.', error);
-      showToast(error instanceof Error ? error.message : 'Android protection could not be enabled.');
-    }
-  };
+    });
+    return () => { active = false; };
+  }, [configuredBlockedPackages, configuredFocusBlockedPackages, focusAllowedApps, focusLockUserId, hydrated, hydratedUserId, nativeStatus?.activeSession, showToast]);
 
   const handleCycleAppLimit = (app: InstalledApp) => {
     setLimitTargetApp(app);
   };
 
-  const handleSuspendReminder = async (pkg: string, duration: ReminderSuspendDuration) => {
-    if (Platform.OS === 'android' && focusLockNative?.suspendAppReminder) {
-      try {
-        const info = await focusLockNative.suspendAppReminder(pkg, duration);
-        setReminderSuspensions((prev) => ({ ...prev, [pkg]: info }));
-      } catch {
-        showToast('Could not suspend reminder');
-        return;
-      }
-    } else {
-      const target = new Date();
-      target.setHours(0, 0, 0, 0);
-      target.setDate(target.getDate() + (duration === 'rest_of_day' ? 1 : duration === 'till_tomorrow' ? 2 : 7));
-      setReminderSuspensions((prev) => ({
-        ...prev,
-        [pkg]: { packageId: pkg, duration, createdAtMs: Date.now(), suspendedUntilMs: target.getTime() },
-      }));
-    }
-    setSuspendTargetApp(null);
-    showToast(formatSuspensionLabel(duration));
-  };
-
-  const handleResumeReminder = async (app: InstalledApp) => {
-    if (Platform.OS === 'android' && focusLockNative?.clearAppReminderSuspension) {
-      await focusLockNative.clearAppReminderSuspension(app.pkg).catch(() => undefined);
-    }
-    setReminderSuspensions((prev) => {
-      const next = { ...prev };
-      delete next[app.pkg];
-      return next;
-    });
-    showToast(`Reminder resumed for ${app.name}`);
-  };
-
   const handleToggleApp = (appId: string) => {
-    setHasUnsavedChanges(true);
     if (appProfileMode === 'normal') {
       setNormalBlockedApps((prev) => (prev.includes(appId) ? prev.filter((id) => id !== appId) : [...prev, appId]));
       return;
@@ -2163,7 +1903,6 @@ export default function FocusLockScreen() {
     } else {
       setStrictLevel(lvl);
       setSelectedModeId(lvl === 1 ? 'quick' : lvl === 2 ? 'strict' : 'deep');
-      setHasUnsavedChanges(true);
       showToast(`Strictness set to Level ${lvl}`);
     }
   };
@@ -2315,17 +2054,6 @@ export default function FocusLockScreen() {
       }}
       rightActions={
         <View style={styles.rowGap8}>
-          {hasUnsavedChanges && (
-            <SSDSButton
-              variant="secondary"
-              size="small"
-              disabled={!hydrated || hydratedUserId !== (focusLockUserId ?? null)}
-              onPress={() => void handleSaveSettings()}
-              style={[styles.smallPillBtn, { backgroundColor: theme.indigoSoft, borderColor: theme.indigoBorder }]}
-            >
-              Save
-            </SSDSButton>
-          )}
           <SSDSIconButton
             icon={isDark ? Sun : Moon}
             label={isDark ? 'Switch to light theme' : 'Switch to dark theme'}
@@ -2352,18 +2080,6 @@ export default function FocusLockScreen() {
               onBackPress={() => navigation.goBack()}
               rightActions={
                 <View style={styles.rowGap8}>
-                  {hasUnsavedChanges && (
-                    <SSDSButton
-                      variant="secondary"
-                      size="small"
-                      testID="focus-lock-save-settings"
-                      disabled={!hydrated || hydratedUserId !== (focusLockUserId ?? null)}
-                      onPress={() => void handleSaveSettings()}
-                      style={[styles.smallPillBtn, { backgroundColor: theme.indigoSoft, borderColor: theme.indigoBorder }]}
-                    >
-                      Save
-                    </SSDSButton>
-                  )}
                   <SSDSIconButton
                     icon={isDark ? Sun : Moon}
                     label={isDark ? 'Switch to light theme' : 'Switch to dark theme'}
@@ -2375,69 +2091,6 @@ export default function FocusLockScreen() {
             />
             {/* SCROLLABLE DASHBOARD BODY */}
             <ScrollView contentContainerStyle={styles.scrollBody} showsVerticalScrollIndicator={false}>
-              <SSDSCard variant="outlined" style={[styles.cardRounded2xl, { backgroundColor: theme.cardBg, borderColor: theme.border, gap: 12 }]}>
-                <View style={styles.rowBetween}>
-                  <View>
-                    <SSDSText variant="CardTitle" style={{ color: theme.textPrimary }}>
-                      Focus Lock protection
-                    </SSDSText>
-                    <Text style={[styles.text10Muted, { color: theme.textMuted, marginTop: 3 }]}>
-                      {nativeStatus?.serviceRunning
-                        ? 'Android protection is connected.'
-                        : Platform.OS === 'android'
-                          ? 'Android protection is not connected.'
-                          : 'App blocking requires an Android build.'}
-                    </Text>
-                  </View>
-                  <View style={[styles.statusPill, {
-                    backgroundColor: statusLabel === 'Idle' ? theme.surfaceBg : theme.emeraldSoft,
-                    borderColor: statusLabel === 'Idle' ? theme.border : theme.emerald,
-                  }]}>
-                    {statusLabel === 'Idle' ? <ShieldAlert size={14} color={theme.textMuted} /> : <ShieldCheck size={14} color={theme.emerald} />}
-                    <Text style={[styles.text10Bold, { color: statusLabel === 'Idle' ? theme.textMuted : theme.emerald }]}>
-                      {statusLabel}
-                    </Text>
-                  </View>
-                </View>
-                <View style={{ gap: 12, padding: 12, borderRadius: 16, backgroundColor: theme.surfaceBg, borderWidth: 1, borderColor: theme.border }}>
-                  <View style={styles.rowBetween}>
-                    <View style={styles.flex1}>
-                      <Text style={[styles.text11Bold, { color: theme.textPrimary }]}>Manual protection</Text>
-                      <Text style={[styles.text10Muted, { color: theme.textMuted }]}>Blocks selected apps without starting a Focus Session.</Text>
-                    </View>
-                    <PillToggle
-                      value={Boolean(nativeStatus?.manualProtectionEnabled)}
-                      accessibilityLabel="Manual protection"
-                      onToggle={() => void handleToggleManualProtection()}
-                      isDark={theme.isDark}
-                    />
-                  </View>
-                  <View style={{ height: StyleSheet.hairlineWidth, backgroundColor: theme.border }} />
-                  <View style={styles.rowBetween}>
-                    <View style={styles.flex1}>
-                      <Text style={[styles.text11Bold, { color: theme.textPrimary }]}>Scheduled protection</Text>
-                      <Text style={[styles.text10Muted, { color: theme.textMuted }]}>
-                        {nativeStatus?.scheduledBlockingActive
-                          ? 'A Planner window is active now.'
-                          : `Next: ${nextScheduleText}`}
-                      </Text>
-                    </View>
-                    <PillToggle
-                      value={Boolean(nativeStatus?.scheduledProtectionEnabled)}
-                      accessibilityLabel="Scheduled protection"
-                      onToggle={() => {
-                        if (Platform.OS !== 'android') {
-                          showToast('Scheduled app blocking is available only in an Android build.');
-                          return;
-                        }
-                        setScheduledProtectionEnabled((enabled) => !enabled);
-                      }}
-                      isDark={theme.isDark}
-                    />
-                  </View>
-                </View>
-              </SSDSCard>
-
               {/* F–L. DISCIPLINE CONTROLS (2-COLUMN GRID) */}
               <View style={{ gap: 10 }}>
                 <SSDSText variant="Overline" style={{ color: theme.textMuted, paddingHorizontal: 4 }}>
@@ -2587,11 +2240,7 @@ export default function FocusLockScreen() {
                 selectedAppIds={appProfileMode === 'normal' ? normalBlockedApps : focusAllowedApps}
                 strategy={appProfileMode === 'normal' ? 'block' : 'allow'}
                 onToggleApp={handleToggleApp}
-                appLimits={appLimits}
-                reminderSuspensions={reminderSuspensions}
                 onCycleAppLimit={handleCycleAppLimit}
-                onOpenSuspendReminder={(app) => setSuspendTargetApp(app)}
-                onResumeReminder={(app) => void handleResumeReminder(app)}
                 theme={theme}
               />
             </ScrollView>
@@ -2617,7 +2266,6 @@ export default function FocusLockScreen() {
                     value={strictConfig.cooldownMins}
                     onChange={(cooldownMins) => {
                       setStrictConfig((current) => ({ ...current, cooldownMins }));
-                      setHasUnsavedChanges(true);
                     }}
                     options={[1, 5, 10, 15].map((m) => ({ label: `${m}m`, value: m }))}
                   />
@@ -2650,11 +2298,9 @@ export default function FocusLockScreen() {
                             return;
                           }
                           setStrictConfig((c) => ({ ...c, pinProtection: !c.pinProtection }));
-                          setHasUnsavedChanges(true);
                           return;
                         }
                         setStrictConfig((c) => ({ ...c, [opt.key]: !c[opt.key] }));
-                        setHasUnsavedChanges(true);
                       }}
                       isDark={theme.isDark}
                     />
@@ -2689,7 +2335,6 @@ export default function FocusLockScreen() {
                         void clearExitPin(state.user?.id).then(() => {
                           setHasConfiguredPin(false);
                           setStrictConfig((c) => ({ ...c, pinProtection: false }));
-                          setHasUnsavedChanges(true);
                           showToast('Exit PIN removed');
                         }).catch((error) => {
                           console.error('[FocusLock] Exit PIN could not be removed.', error);
@@ -2710,7 +2355,6 @@ export default function FocusLockScreen() {
                     value={strictConfig.syncPomodoro}
                     onToggle={() => {
                       setStrictConfig((current) => ({ ...current, syncPomodoro: !current.syncPomodoro }));
-                      setHasUnsavedChanges(true);
                     }}
                     isDark={theme.isDark}
                   />
@@ -2984,7 +2628,6 @@ export default function FocusLockScreen() {
                       variant="secondary"
                       onPress={() => {
                         setAppProfileMode('focus');
-                        setHasUnsavedChanges(true);
                         setRestrictionEditMode(true);
                         setScreen('apps');
                       }}
@@ -3324,45 +2967,18 @@ export default function FocusLockScreen() {
       <StatusBar barStyle={isDark ? 'light-content' : 'dark-content'} backgroundColor={theme.screenBg} />
 
       <SafeAreaView edges={['bottom']} style={[styles.flex1, { backgroundColor: theme.screenBg }]}>
-        <SSDSSurface variant="flat" style={styles.flex1}>{renderScreenContent()}</SSDSSurface>
-      </SafeAreaView>
-
-      {/* Temporary Reminder Suspension Modal */}
-      <Modal visible={suspendTargetApp !== null} transparent animationType="fade">
-        <View style={styles.modalBackdropCenter}>
-          <View style={[styles.centerModalCard, { backgroundColor: theme.isDark ? '#141824' : '#FFFFFF', borderColor: theme.border, gap: 10 }]}>
-            <Text style={[styles.textBaseExtraBold, { color: theme.textPrimary }]}>
-              Turn Off Reminder
-            </Text>
-            <Text style={[styles.textXsMutedCenter, { color: theme.textMuted }]}>
-              Temporarily pause daily limit enforcement for {suspendTargetApp?.name ?? 'this app'}. Your configured limit is preserved.
-            </Text>
-            {([
-              { id: 'rest_of_day', label: 'Rest of the day' },
-              { id: 'till_tomorrow', label: 'Till tomorrow' },
-              { id: '7_days', label: '7 days' },
-            ] as const).map((opt) => (
-              <SSDSButton
-                variant="secondary"
-                fullWidth
-                key={opt.id}
-                onPress={() => {
-                  if (suspendTargetApp) void handleSuspendReminder(suspendTargetApp.pkg, opt.id);
-                }}
-              >
-                {opt.label}
-              </SSDSButton>
-            ))}
-            <SSDSButton
-              variant="outline"
-              fullWidth
-              onPress={() => setSuspendTargetApp(null)}
+        <SSDSSurface variant="flat" style={styles.flex1}>
+          {saveError ? (
+            <View
+              style={[styles.safetyBanner, { backgroundColor: theme.roseSoft, borderColor: theme.rose }]}
             >
-              Cancel
-            </SSDSButton>
-          </View>
-        </View>
-      </Modal>
+              <AlertTriangle size={16} color={theme.rose} />
+              <Text style={[styles.text10Muted, { color: theme.rose, flex: 1 }]}>{saveError}</Text>
+            </View>
+          ) : null}
+          {renderScreenContent()}
+        </SSDSSurface>
+      </SafeAreaView>
 
       <Modal visible={limitTargetApp !== null} transparent animationType="fade">
         <View style={styles.modalBackdropCenter}>
@@ -3371,7 +2987,7 @@ export default function FocusLockScreen() {
               Daily limit · {limitTargetApp?.name}
             </Text>
             <Text style={[styles.textXsMutedCenter, { color: theme.textMuted }]}>
-              Choose a daily usage reminder for this installed app.
+              Choose the daily usage limit for this installed app.
             </Text>
             {APP_DAILY_LIMIT_PRESETS_MINS.map((minutes) => (
               <SSDSButton
@@ -3415,7 +3031,6 @@ export default function FocusLockScreen() {
                 onPress={() => {
                   setStrictLevel(3);
                   setSelectedModeId('deep');
-                  setHasUnsavedChanges(true);
                   setPendingExtremeConfirm(false);
                   showToast('Extreme Mode Armed');
                 }}

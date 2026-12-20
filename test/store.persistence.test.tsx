@@ -112,6 +112,9 @@ function Harness() {
     scheduleItemIds: state.plannerScheduleItems.map((item) => item.id),
     scheduleSummary: state.plannerScheduleItems.map(({ id, category, date, startTime, endTime }) => ({ id, category, date, startTime, endTime })),
     resultIds: state.results.map((result) => result.id),
+    studyLog: state.studyLog,
+    preferredSubjects: state.settings.preferredSubjects,
+    photoUri: state.user?.photoUri ?? null,
     legacyMigrationAvailable,
   });
 
@@ -124,6 +127,11 @@ function Harness() {
       dispatch({ type: 'addPlannerScheduleItem', item: userAScheduleItem });
       dispatch({ type: 'result', result: userAResult });
     }}><Text>seed</Text></Pressable>
+    <Pressable testID="seed-persistence" onPress={() => {
+      dispatch({ type: 'study', minutes: 135 });
+      dispatch({ type: 'settings', patch: { preferredSubjects: ['Indian Polity', 'Economy'] } });
+      dispatch({ type: 'updateProfile', patch: { photoUri: 'file:///profile-a.jpg' } });
+    }}><Text>seed persistence</Text></Pressable>
     <Pressable testID="set-light-theme" onPress={() => dispatch({ type: 'settings', patch: { themeMode: 'light' } })}><Text>light</Text></Pressable>
     <Pressable testID="import-legacy" onPress={() => void importLegacyData()}><Text>import</Text></Pressable>
     <Pressable testID="sign-out" onPress={() => void signOut()}><Text>sign out</Text></Pressable>
@@ -144,6 +152,9 @@ function readSnapshot(getByTestId: ReturnType<typeof render>['getByTestId']) {
     scheduleItemIds: string[];
     scheduleSummary: { id: string; category: string; date?: string; startTime?: string; endTime?: string }[];
     resultIds: string[];
+    studyLog: Record<string, number>;
+    preferredSubjects: string[];
+    photoUri: string | null;
     legacyMigrationAvailable: boolean;
   };
 }
@@ -232,6 +243,32 @@ describe('StoreProvider account-scoped persistence', () => {
     await waitFor(() => {
       expect(readSnapshot(restarted.getByTestId).hydrated).toBe(true);
       expect(readSnapshot(restarted.getByTestId).themeMode).toBe('light');
+    });
+  });
+
+  it('preserves account data across logout and login to the same account', async () => {
+    const view = render(<StoreProvider><Harness /></StoreProvider>);
+    await waitFor(() => expect(readSnapshot(view.getByTestId).hydrated).toBe(true));
+
+    fireEvent.press(view.getByTestId('seed-persistence'));
+    const today = new Date().toISOString().slice(0, 10);
+    await waitFor(() => {
+      const snapshot = readSnapshot(view.getByTestId);
+      expect(snapshot.studyLog[today]).toBe(135);
+      expect(snapshot.preferredSubjects).toEqual(['Indian Polity', 'Economy']);
+      expect(snapshot.photoUri).toBe('file:///profile-a.jpg');
+    });
+
+    await act(async () => fireEvent.press(view.getByTestId('sign-out')));
+    await waitFor(() => expect(readSnapshot(view.getByTestId).userId).toBe(null));
+    await switchTo('A');
+    await waitFor(() => {
+      const snapshot = readSnapshot(view.getByTestId);
+      expect(snapshot.userId).toBe('user-a');
+      expect(snapshot.hydrated).toBe(true);
+      expect(snapshot.studyLog[today]).toBe(135);
+      expect(snapshot.preferredSubjects).toEqual(['Indian Polity', 'Economy']);
+      expect(snapshot.photoUri).toBe('file:///profile-a.jpg');
     });
   });
 

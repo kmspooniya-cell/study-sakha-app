@@ -25,18 +25,18 @@ import { useStore } from '../lib/store';
 import {
   getPlannerScheduleOccurrence,
   getPlannerScheduleOccurrences,
+  getFocusScheduleItems,
   PlannerScheduleOccurrence,
 } from '../lib/planner';
 import {
   calculateScheduleFocusDuration,
   FOCUS_DURATION_PRESETS,
   isFocusDurationPreset,
-  MAX_FOCUS_DURATION_MINUTES,
   MIN_FOCUS_DURATION_MINUTES,
   PREDEFINED_FOCUS_ACTIVITIES,
   validateCustomFocusDuration,
 } from '../lib/focusSetup';
-import { useTheme } from '../lib/theme';
+import { spacing, useTheme } from '../lib/theme';
 import { getPreferredSubjectOptions, normalizeSubjectList } from '../lib/subjectRegistry';
 
 export type FocusSessionMode = 'timer' | 'stopwatch' | 'pomodoro';
@@ -250,13 +250,11 @@ function SchedulePlanList({
 
 function SchedulePriorityCard({
   isActive,
-  upcomingCount,
   isDark,
   colors,
   onPress,
 }: {
   isActive: boolean;
-  upcomingCount: number;
   isDark: boolean;
   colors: ReturnType<typeof useTheme>['colors'];
   onPress: () => void;
@@ -356,7 +354,6 @@ function SchedulePriorityCard({
           </View>
           <View style={styles.taskCardTextWrap}>
             <Text numberOfLines={1} style={[styles.taskCardTitle, { color: colors.text }]}>From Schedule</Text>
-            <Text numberOfLines={1} style={[styles.taskCardSub, { color: emerald }]}>{upcomingCount} plans • Stats ›</Text>
           </View>
         </Animated.View>
       )}
@@ -496,8 +493,7 @@ export function FocusSessionSetupModal({
     customActive
       ? customValidation.valid && value.durationMinutes === customValidation.minutes
       : Number.isInteger(value.durationMinutes) &&
-        value.durationMinutes >= MIN_FOCUS_DURATION_MINUTES &&
-        value.durationMinutes <= MAX_FOCUS_DURATION_MINUTES
+        value.durationMinutes >= MIN_FOCUS_DURATION_MINUTES
   );
 
   const handleSelectPreset = (minutes: number) => {
@@ -676,18 +672,26 @@ export function FocusSessionSetupModal({
       : `Balanced Flow`;
 
   const allScheduleOccurrences = useMemo(() => {
+    const focusScheduleItems = getFocusScheduleItems(state);
     if (
       !visible ||
-      !state.storageReady ||
-      !Array.isArray(state.plannerScheduleItems) ||
-      state.plannerScheduleItems.length === 0
+      focusScheduleItems.length === 0
     ) return [];
-    const rangeStart = new Date(`${todayKey}T00:00:00`);
+    const dates = focusScheduleItems
+      .flatMap((item) => [item.date, item.fromDate, item.rangeFrom])
+      .filter((date): date is string => Boolean(date));
+    const sortedDates = dates.sort();
+    const earliestDate = sortedDates[0] ?? todayKey;
+    const latestDate = sortedDates[sortedDates.length - 1] ?? todayKey;
+    const rangeStart = new Date(`${earliestDate}T00:00:00`);
     const rangeEnd = new Date(`${todayKey}T00:00:00`);
-    rangeStart.setDate(rangeStart.getDate() - 90);
     rangeEnd.setDate(rangeEnd.getDate() + 365);
+    const latestScheduledDate = new Date(`${latestDate}T00:00:00`);
+    if (!Number.isNaN(latestScheduledDate.getTime()) && latestScheduledDate > rangeEnd) {
+      rangeEnd.setTime(latestScheduledDate.getTime());
+    }
     return getPlannerScheduleOccurrences(
-      state,
+      { ...state, plannerScheduleItems: focusScheduleItems },
       toLocalDateKey(rangeStart),
       toLocalDateKey(rangeEnd),
       todayKey,
@@ -860,7 +864,7 @@ export function FocusSessionSetupModal({
                     </View>
                   </View>
                   <View style={styles.twoColRow}>
-                    <SchedulePriorityCard isActive={value.selection === 'schedule'} upcomingCount={scheduleCounts.upcoming} isDark={isDark} colors={colors} onPress={openSchedule} />
+                    <SchedulePriorityCard isActive={value.selection === 'schedule'} isDark={isDark} colors={colors} onPress={openSchedule} />
                     <Pressable onPress={openTagManually} style={styles.halfCardSlot}>
                       {({ pressed }) => (
                         <View style={[styles.taskCard, { backgroundColor: value.selection === 'manual' ? (isDark ? 'rgba(38,137,111,0.16)' : '#EBF5F1') : surfaceAltBg, borderColor: value.selection === 'manual' ? (isDark ? '#26896F' : '#1B6350') : colors.border, transform: [{ scale: pressed ? 0.98 : 1 }] }]}>
@@ -990,10 +994,13 @@ export function FocusSessionSetupModal({
                               <Text style={[styles.stepBtnText, { color: colors.text }]}>−</Text>
                             </Pressable>
                             <View style={[styles.manualInputWrap, { backgroundColor: surfaceBg, borderColor: !customValidation.valid ? dangerColor : (isDark ? 'rgba(38,137,111,0.35)' : '#C5E2D7') }]}>
-                              <TextInput ref={customInputRef} accessibilityLabel="Custom duration minutes" value={customDurationText} onChangeText={handleChangeCustomDuration} keyboardType="number-pad" maxLength={3} placeholder="e.g. 45" placeholderTextColor={colors.textMuted} selectTextOnFocus style={[styles.manualMinInput, { color: colors.text }]} />
+                              <TextInput ref={customInputRef} accessibilityLabel="Custom duration minutes" value={customDurationText} onChangeText={handleChangeCustomDuration} keyboardType="number-pad" placeholder="e.g. 45" placeholderTextColor={colors.textMuted} selectTextOnFocus style={[styles.manualMinInput, { color: colors.text }]} />
                               <Text style={[styles.manualUnit, { color: colors.textMuted }]}>min</Text>
                             </View>
-                            <Pressable onPress={() => handleChangeCustomDuration(String(Math.min(360, (customValidation.valid ? customValidation.minutes : value.durationMinutes) + 5)))} style={[styles.stepBtn, { backgroundColor: surfaceBg, borderColor: colors.border }]}>
+                            <Pressable
+                              onPress={() => handleChangeCustomDuration(String((customValidation.valid ? customValidation.minutes : Math.max(1, value.durationMinutes)) + 5))}
+                              style={[styles.stepBtn, { backgroundColor: surfaceBg, borderColor: colors.border }]}
+                            >
                               <Text style={[styles.stepBtnText, { color: colors.text }]}>+</Text>
                             </Pressable>
                           </View>
@@ -1438,10 +1445,8 @@ const styles = StyleSheet.create({
   scheduleTabs: { flexDirection: 'row', borderRadius: 12, padding: 4, marginBottom: 10 },
   scheduleTab: { flex: 1, minHeight: 40, alignItems: 'center', justifyContent: 'center', borderRadius: 9 },
   scheduleEmptyState: { minHeight: 160, alignItems: 'center', justifyContent: 'center', gap: 8, padding: 20 },
-  modeTabsRow: { flexDirection: 'row', borderRadius: 12, padding: 4 },
-  modeTabItem: { flex: 1, paddingVertical: 9, alignItems: 'center', borderRadius: 10 },
   studySourceButton: { flex: 1, minHeight: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, borderWidth: 1, borderRadius: 12, paddingHorizontal: 8 },
-  selectedScheduleCard: { flexDirection: 'row', alignItems: 'center', borderWidth: 1, borderRadius: 12, paddingHorizontal: 12, paddingVertical: 10, marginBottom: 14 },
+  selectedScheduleCard: { flexDirection: 'row', alignItems: 'center', borderWidth: 1, borderRadius: 12, paddingHorizontal: 12, paddingVertical: 10, marginTop: spacing?.sm ?? 12, marginBottom: 14 },
   durationRow: { flexDirection: 'row', gap: 8, marginBottom: 8 },
   durationPill: { flex: 1, minHeight: 42, borderWidth: 1, borderRadius: 10, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 4 },
   inlineCustomPill: { flexDirection: 'row', paddingHorizontal: 6, gap: 2 },
@@ -1504,7 +1509,7 @@ const styles = StyleSheet.create({
   pomoPresetPill: { flex: 1, borderWidth: 1.5, borderRadius: 13, paddingVertical: 7, paddingHorizontal: 6, alignItems: 'center', gap: 1 },
   pomoPillMain: { fontSize: 12.5, fontWeight: '800' },
   pomoPillSub: { fontSize: 10, fontWeight: '600' },
-  twoColRow: { flexDirection: 'row', justifyContent: 'space-between', gap: 9 },
+  twoColRow: { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: 9 },
   halfCardSlot: { flex: 1 },
   pomoDialCard: { flex: 1, borderWidth: 1.5, borderRadius: 15, padding: 9, gap: 7 },
   pomoDialHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
@@ -1529,9 +1534,9 @@ const styles = StyleSheet.create({
   pomoTimelineMeta: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   pomoMetaText: { fontSize: 10.5, fontWeight: '600' },
   taskCard: { borderWidth: 1.5, borderRadius: 16, minHeight: 58, paddingHorizontal: 11, paddingVertical: 11, flexDirection: 'row', alignItems: 'center', gap: 9, position: 'relative', overflow: 'hidden' },
-  sheenClipLayer: { ...StyleSheet.absoluteFillObject, borderRadius: 14.5, overflow: 'hidden' },
+  sheenClipLayer: { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, borderRadius: 14.5, overflow: 'hidden' },
   sheenBeam: { position: 'absolute', top: -10, bottom: -10, width: 56 },
-  orbitOverlay: { ...StyleSheet.absoluteFillObject, zIndex: 3 },
+  orbitOverlay: { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, zIndex: 3 },
   scheduleDotWrap: { position: 'absolute', top: 7, right: 7, width: 9, height: 9, alignItems: 'center', justifyContent: 'center', zIndex: 4 },
   scheduleDotPing: { position: 'absolute', width: 9, height: 9, borderRadius: 4.5, borderWidth: 1.5 },
   scheduleDotCore: { width: 6.5, height: 6.5, borderRadius: 3.25 },

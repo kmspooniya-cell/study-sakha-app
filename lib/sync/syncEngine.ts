@@ -17,6 +17,7 @@ export class AccountSyncEngine {
   private timer: ReturnType<typeof setInterval> | null = null;
   private flushing = false;
   private stopped = true;
+  private initialized = false;
   private lastDocument: AccountSyncDocument | null = null;
   private onRemote: ((document: AccountSyncDocument) => void) | null = null;
   private onStatus: ((status: SyncStatus) => void) | null = null;
@@ -29,6 +30,7 @@ export class AccountSyncEngine {
   ) {
     await this.stop();
     this.stopped = false;
+    this.initialized = false;
     this.userId = userId;
     this.onRemote = onRemote;
     this.onStatus = onStatus;
@@ -56,6 +58,7 @@ export class AccountSyncEngine {
         await this.enqueue(this.lastDocument, 0);
       }
       await this.flush();
+      this.initialized = true;
       this.subscribe();
       this.timer = setInterval(() => { void this.flush(); }, 30_000);
       if (!this.queue.length) this.setStatus('synced');
@@ -67,6 +70,7 @@ export class AccountSyncEngine {
 
   async stop() {
     this.stopped = true;
+    this.initialized = false;
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
     if (this.channel) {
@@ -86,7 +90,8 @@ export class AccountSyncEngine {
   }
 
   async submit(document: AccountSyncDocument) {
-    if (this.stopped || !this.userId) return;
+    // The initial remote pull must win over the locally hydrated snapshot.
+    if (this.stopped || !this.userId || !this.initialized) return;
     const updatedAt = new Date().toISOString();
     const nextDocument: AccountSyncDocument = { ...document, deviceId: this.deviceId, updatedAt };
     const comparable = (value: AccountSyncDocument) => JSON.stringify({ ...value, updatedAt: '', deviceId: '' });

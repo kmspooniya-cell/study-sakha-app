@@ -461,7 +461,8 @@ describe('Focus Centre UX, Navigation & Smart Duration Improvements', () => {
       expect(validateCustomFocusDuration('-15').valid).toBe(false);
       expect(validateCustomFocusDuration('12.5').valid).toBe(false);
       expect(validateCustomFocusDuration('abc').valid).toBe(false);
-      expect(validateCustomFocusDuration('361').valid).toBe(false);
+      expect(validateCustomFocusDuration('361')).toEqual({ valid: true, minutes: 361, error: null });
+      expect(validateCustomFocusDuration('385')).toEqual({ valid: true, minutes: 385, error: null });
     });
 
     it('renders 15m, 25m, 40m presets and Custom input, rejects invalid values, and clears custom on preset tap', () => {

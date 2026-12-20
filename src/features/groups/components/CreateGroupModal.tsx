@@ -46,6 +46,7 @@ import {
   GroupIconSelector,
 } from './GroupIconSelector';
 import { useKeyboardHeight } from '../../../../hooks/useKeyboardHeight';
+import { useSSDSTheme } from '../../../../lib/ssds';
 
 export interface CreateGroupModalProps {
   visible: boolean;
@@ -204,7 +205,11 @@ export const CreateGroupModal: React.FC<CreateGroupModalProps> = ({
   const { height: windowHeight } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const { keyboardHeight, isKeyboardOpen } = useKeyboardHeight();
-  const tokens = useMemo(() => getDesignTokens(isDark), [isDark]);
+  const { tokens: ssdsTokens } = useSSDSTheme();
+  const tokens = useMemo(
+    () => getDesignTokens(isDark, ssdsTokens.colors),
+    [isDark, ssdsTokens.colors],
+  );
 
   const [form, setForm] = useState<CreateGroupFormState>(() => ({ ...INITIAL_FORM_STATE }));
   const [step1Error, setStep1Error] = useState<string | null>(null);
@@ -1015,7 +1020,7 @@ export const CreateGroupModal: React.FC<CreateGroupModalProps> = ({
                     ]}
                   >
                     <Text style={styles.footerCtaText}>Next 1/3</Text>
-                    <ArrowRight size={18} color="#FFFFFF" strokeWidth={2.3} />
+                    <ArrowRight size={18} color={tokens.inverse} strokeWidth={2.3} />
                   </Pressable>
                 )}
 
@@ -1049,7 +1054,7 @@ export const CreateGroupModal: React.FC<CreateGroupModalProps> = ({
                       Next 2/3
                     </Text>
                     {!step2Disabled && (
-                      <ArrowRight size={18} color="#FFFFFF" strokeWidth={2.3} />
+                      <ArrowRight size={18} color={tokens.inverse} strokeWidth={2.3} />
                     )}
                   </Pressable>
                 )}
@@ -1078,7 +1083,7 @@ export const CreateGroupModal: React.FC<CreateGroupModalProps> = ({
                       },
                     ]}
                   >
-                    {submitting && <ActivityIndicator size="small" color="#FFFFFF" />}
+                    {submitting && <ActivityIndicator size="small" color={tokens.inverse} />}
                     <Text
                       style={[
                         styles.footerCtaText,
@@ -1242,7 +1247,7 @@ export const CreateGroupModal: React.FC<CreateGroupModalProps> = ({
                               <Text
                                 style={[
                                   styles.presetChipText,
-                                  { color: active ? '#FFFFFF' : tokens.ink },
+                                  { color: active ? tokens.inverse : tokens.ink },
                                 ]}
                               >
                                 {preset}h
@@ -1364,7 +1369,7 @@ export const CreateGroupModal: React.FC<CreateGroupModalProps> = ({
                               <Text
                                 style={[
                                   styles.presetChipText,
-                                  { color: active ? '#FFFFFF' : tokens.ink },
+                                  { color: active ? tokens.inverse : tokens.ink },
                                 ]}
                               >
                                 {preset}

@@ -1938,6 +1938,7 @@ export function accountSyncDocumentFromState(state: State): AccountSyncDocument 
           phoneNumber: state.user.phoneNumber,
           currentCity: state.user.currentCity,
           examFocus: state.user.examFocus,
+          photoUri: state.user.photoUri,
         }
       : undefined,
   };
@@ -2140,6 +2141,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
             ...(typeof profileRecord.phoneNumber === 'string' ? { phoneNumber: profileRecord.phoneNumber } : {}),
             ...(typeof profileRecord.currentCity === 'string' ? { currentCity: profileRecord.currentCity } : {}),
             ...(typeof profileRecord.examFocus === 'string' ? { examFocus: profileRecord.examFocus } : {}),
+            ...(typeof profileRecord.photoUri === 'string' ? { photoUri: profileRecord.photoUri } : {}),
           },
         });
       }
@@ -2208,7 +2210,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         if (!authUser) throw new Error('Unable to verify the current account.');
 
         const [profileResult, adminResult] = await Promise.all([
-          supabase.from('profiles').select('display_name, exam_id, joined_at').eq('id', authUser.id).maybeSingle(),
+          supabase.from('profiles').select('display_name, exam_id, joined_at, avatar_path').eq('id', authUser.id).maybeSingle(),
           supabase.rpc('is_admin'),
         ]);
         if (profileResult.error) {
@@ -2227,6 +2229,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           role: !adminResult.error && adminResult.data === true ? 'admin' : 'learner',
           exam,
           joined: profile?.joined_at?.slice(0, 10) ?? authUser.created_at.slice(0, 10),
+          photoUri: typeof profile?.avatar_path === 'string' ? profile.avatar_path : undefined,
           birthday: typeof metadata.birthday === 'string' ? metadata.birthday : undefined,
           phoneNumber: typeof metadata.phone_number === 'string' ? metadata.phone_number : undefined,
           currentCity: typeof metadata.current_city === 'string' ? metadata.current_city : undefined,
@@ -2726,7 +2729,12 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       const { error: profileError } = await supabase
         .from('profiles')
         .upsert(
-          { id: current.user.id, display_name: nextName, exam_id: nextExam },
+          {
+            id: current.user.id,
+            display_name: nextName,
+            exam_id: nextExam,
+            avatar_path: patch.photoUri ?? state.user.photoUri ?? null,
+          },
           { onConflict: 'id' }
         );
       if (profileError) throw profileError;

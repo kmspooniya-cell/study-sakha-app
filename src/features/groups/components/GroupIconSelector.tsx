@@ -25,6 +25,7 @@ import {
   JoinMethod,
 } from '../types/groupCreator';
 import { BitmojiArtwork } from './BitmojiArtwork';
+import { useSSDSTheme } from '../../../../lib/ssds';
 
 export interface GroupIconSelectionPayload {
   iconType: 'bitmoji' | 'image';
@@ -40,28 +41,33 @@ export interface GroupIconSelectionValue {
   imageUri: string | null;
 }
 
-export function getGroupCreatorDesignTokens(isDark: boolean) {
+export function getGroupCreatorDesignTokens(
+  isDark: boolean,
+  colors?: ReturnType<typeof useSSDSTheme>['tokens']['colors'],
+) {
+  const c = colors;
   return {
-    teal: '#2B6E63',
-    tealDark: '#1F544B',
-    tealLight: isDark ? 'rgba(43, 110, 99, 0.25)' : '#E8F3F1',
-    tealText: isDark ? '#34D399' : '#2B6E63',
-    ink: isDark ? '#FFFFFF' : '#182026',
-    sheetBg: isDark ? '#0F172A' : '#F6F8FB',
-    cardBg: isDark ? '#1E293B' : '#FFFFFF',
-    border: isDark ? '#334155' : 'rgba(226, 232, 240, 0.8)',
-    divider: isDark ? 'rgba(51, 65, 85, 0.7)' : '#F1F5F9',
-    muted: isDark ? '#64748B' : '#94A3B8',
-    secondaryText: isDark ? '#94A3B8' : '#64748B',
-    danger: isDark ? '#FB7185' : '#F43F5E',
-    dangerBg: isDark ? 'rgba(251, 113, 133, 0.14)' : 'rgba(244, 63, 94, 0.08)',
+    teal: c?.secondary ?? '#2B6E63',
+    tealDark: c?.secondaryDark ?? '#1F544B',
+    tealLight: c?.secondaryLight ?? (isDark ? 'rgba(43, 110, 99, 0.25)' : '#E8F3F1'),
+    tealText: c?.textLink ?? (isDark ? '#34D399' : '#2B6E63'),
+    ink: c?.textPrimary ?? (isDark ? '#FFFFFF' : '#182026'),
+    sheetBg: c?.background ?? (isDark ? '#0F172A' : '#F6F8FB'),
+    cardBg: c?.surface ?? (isDark ? '#1E293B' : '#FFFFFF'),
+    border: c?.border ?? (isDark ? '#334155' : 'rgba(226, 232, 240, 0.8)'),
+    divider: c?.divider ?? (isDark ? 'rgba(51, 65, 85, 0.7)' : '#F1F5F9'),
+    muted: c?.textPlaceholder ?? (isDark ? '#64748B' : '#94A3B8'),
+    secondaryText: c?.textSecondary ?? (isDark ? '#94A3B8' : '#64748B'),
+    danger: c?.danger ?? (isDark ? '#FB7185' : '#F43F5E'),
+    dangerBg: c?.dangerBackground ?? (isDark ? 'rgba(251, 113, 133, 0.14)' : 'rgba(244, 63, 94, 0.08)'),
     backdrop: isDark ? 'rgba(15, 23, 42, 0.65)' : 'rgba(15, 23, 42, 0.55)',
-    dragHandle: isDark ? '#334155' : '#E2E8F0',
-    disabledBg: isDark ? '#1E293B' : '#E2E8F0',
-    disabledText: isDark ? '#64748B' : '#94A3B8',
-    inactiveSegment: isDark ? '#334155' : '#E2E8F0',
-    activeCardBg: isDark ? 'rgba(43, 110, 99, 0.20)' : 'rgba(232, 243, 241, 0.45)',
-    iconBoxIdleBg: isDark ? '#0F172A' : '#F1F5F9',
+    dragHandle: c?.borderStrong ?? (isDark ? '#334155' : '#E2E8F0'),
+    disabledBg: c?.surfaceDisabled ?? (isDark ? '#1E293B' : '#E2E8F0'),
+    disabledText: c?.textDisabled ?? (isDark ? '#64748B' : '#94A3B8'),
+    inactiveSegment: c?.backgroundTertiary ?? (isDark ? '#334155' : '#E2E8F0'),
+    activeCardBg: c?.secondaryLight ?? (isDark ? 'rgba(43, 110, 99, 0.20)' : 'rgba(232, 243, 241, 0.45)'),
+    iconBoxIdleBg: c?.backgroundSecondary ?? (isDark ? '#0F172A' : '#F1F5F9'),
+    inverse: c?.textInverse ?? '#FFFFFF',
   };
 }
 
@@ -124,7 +130,7 @@ const BitmojiTile: React.FC<BitmojiTileProps> = React.memo(
       >
         {selected && (
           <View style={[styles.tileCheckBadge, { backgroundColor: tokens.teal }]}>
-            <Check size={10} color="#FFFFFF" strokeWidth={3} />
+            <Check size={10} color={tokens.inverse} strokeWidth={3} />
           </View>
         )}
         <Animated.View style={{ transform: [{ translateY: floatAnim }] }}>
@@ -198,7 +204,11 @@ export const GroupIconSelector: React.FC<GroupIconSelectorProps> = ({
   onSearchFocus,
   searchContainerRef,
 }) => {
-  const tokens = useMemo(() => getGroupCreatorDesignTokens(isDark), [isDark]);
+  const { tokens: ssdsTokens } = useSSDSTheme();
+  const tokens = useMemo(
+    () => getGroupCreatorDesignTokens(isDark, ssdsTokens.colors),
+    [isDark, ssdsTokens.colors],
+  );
   const [internalSearch, setInternalSearch] = useState('');
   const [internalFilter, setInternalFilter] = useState<BitmojiCategory>('All');
   const [reactionOverride, setReactionOverride] = useState<string | null>(null);
@@ -587,7 +597,7 @@ export const GroupIconSelector: React.FC<GroupIconSelectorProps> = ({
               <Text
                 style={[
                   styles.filterChipText,
-                  { color: active ? '#FFFFFF' : tokens.secondaryText },
+                  { color: active ? tokens.inverse : tokens.secondaryText },
                 ]}
               >
                 {cat}

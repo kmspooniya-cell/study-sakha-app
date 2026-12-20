@@ -283,15 +283,9 @@ describe('Focus Lock Real Blocking, Usage Limits & Profiles Cleanup', () => {
     expect(view.queryByText('Duplicate')).toBeNull();
     expect(view.queryByText('Save Focus Profile')).toBeNull();
 
-    // Saving a selected app persists it and enables the native manual source.
+    // Selecting an app persists it and enables the native Normal Mode source immediately.
     fireEvent.press(view.getByText('App Selection'));
     fireEvent.press(view.getByText('Chrome'));
-    await act(async () => {
-      fireEvent.press(view.getByLabelText('Go back'));
-    });
-
-    await waitFor(() => expect(view.getByTestId('focus-lock-save-settings').props.disabled).not.toBe(true));
-    fireEvent.press(view.getByTestId('focus-lock-save-settings'));
     await waitFor(() => expect(mockSetManualProtection).toHaveBeenLastCalledWith(expect.objectContaining({
       enabled: true,
       strategy: 'block',
@@ -303,21 +297,13 @@ describe('Focus Lock Real Blocking, Usage Limits & Profiles Cleanup', () => {
     ));
     expect(view.queryByText('Save Focus Profile')).toBeNull();
     expect(view.queryByText('Duplicate')).toBeNull();
-    expect(view.getByText(/1 blocked • \d+ focus allowed/)).toBeTruthy();
-
     view.unmount();
     const restoredView = renderWithSSDS(<FocusLockScreen />);
-    await waitFor(() => expect(restoredView.getByText(/1 blocked • \d+ focus allowed/)).toBeTruthy());
-    await waitFor(() => expect(restoredView.getByText('Shield Active')).toBeTruthy());
-
-    fireEvent.press(restoredView.getByRole('switch', { name: 'Manual protection' }));
-    await waitFor(() => expect(mockSetManualProtection).toHaveBeenLastCalledWith(expect.objectContaining({
-      enabled: false,
-      packageIds: ['com.android.chrome'],
-    })));
+    await waitFor(() => expect(restoredView.getByText('App Selection')).toBeTruthy());
+    expect(restoredView.queryByRole('switch', { name: 'Manual protection' })).toBeNull();
   });
 
-  it('allows setting per-app daily usage limits and temporary reminder suspension', async () => {
+  it('allows setting and removing per-app daily usage limits from the popup only', async () => {
     const view = renderWithSSDS(<FocusLockScreen />);
     await waitFor(() => expect(mockGetInstalledApps).toHaveBeenCalled());
 
@@ -328,15 +314,11 @@ describe('Focus Lock Real Blocking, Usage Limits & Profiles Cleanup', () => {
     fireEvent.press(view.getByLabelText('5 minutes per day'));
     await waitFor(() => expect(mockSetAppUsageLimits).toHaveBeenCalledWith({ 'com.android.chrome': 5 }, 'u1'));
 
-    fireEvent.press(view.getByText('Turn Off Reminder'));
-    expect(view.getByText('Rest of the day')).toBeTruthy();
-    expect(view.getByText('Till tomorrow')).toBeTruthy();
-    expect(view.getByText('7 days')).toBeTruthy();
-
-    await act(async () => {
-      fireEvent.press(view.getByText('Rest of the day'));
-    });
-    expect(mockSuspendAppReminder).toHaveBeenCalledWith('com.android.chrome', 'rest_of_day');
+    expect(view.queryByText('Turn Off Reminder')).toBeNull();
+    expect(view.queryByText('Daily Limit: 5m')).toBeNull();
+    fireEvent.press(view.getAllByText('Set Daily Limit')[0]);
+    fireEvent.press(view.getByLabelText('No daily limit'));
+    await waitFor(() => expect(mockSetAppUsageLimits).toHaveBeenLastCalledWith({}, 'u1'));
   });
 
   it('imports org.json.JSONObject and org.json.JSONArray in FocusLockBlockingActivity.kt and handles null/empty/multiple packages safely', () => {
@@ -374,8 +356,10 @@ describe('Focus Lock Real Blocking, Usage Limits & Profiles Cleanup', () => {
       fireEvent.press(view.getByLabelText('Go back'));
     });
 
-    await waitFor(() => expect(view.getByTestId('focus-lock-save-settings').props.disabled).not.toBe(true));
-    fireEvent.press(view.getByTestId('focus-lock-save-settings'));
+    await waitFor(() => expect(mockSetManualProtection).toHaveBeenCalledWith(expect.objectContaining({
+      enabled: true,
+      packageIds: ['com.android.chrome', 'com.instagram.android'],
+    })));
     await waitFor(() => expect(view.getByText(/2 blocked • \d+ focus allowed/)).toBeTruthy());
   });
 });

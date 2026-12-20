@@ -71,8 +71,8 @@ export const SettingsRow: React.FC<SettingsRowProps> = ({
   testID,
 }) => {
   const c = useGroupColors();
-  const resolvedIconBg = iconBg ?? c.primarySoft;
-  const resolvedIconColor = iconColor ?? c.primary;
+  const resolvedIconBg = iconBg ?? c.surfaceMuted;
+  const resolvedIconColor = iconColor ?? c.ink;
 
   const content = (
     <>
@@ -124,7 +124,7 @@ export const SettingsRow: React.FC<SettingsRowProps> = ({
           </Text>
         ) : null}
         {showChevron && onPress ? (
-          <Ionicons name="chevron-forward" size={18} color="#94A3B8" />
+          <Ionicons name="chevron-forward" size={18} color={c.muted} />
         ) : null}
       </View>
     </>
@@ -183,8 +183,8 @@ export const ToggleRow: React.FC<ToggleRowProps> = ({
         testID={testID}
         value={value}
         onValueChange={onValueChange}
-        trackColor={{ false: '#CBD5E1', true: '#93C5FD' }}
-        thumbColor={value ? c.primary : '#F8FAFC'}
+        trackColor={{ false: c.border, true: c.primary }}
+        thumbColor={value ? c.primary : c.surface}
       />
     </View>
   );
@@ -225,6 +225,7 @@ export const PrimaryButton: React.FC<{
       <Text
         style={[
           styles.btnText,
+          { color: c.ink },
           isOutline && { color: c.primary },
           disabled && styles.btnDisabledText,
         ]}
@@ -239,11 +240,12 @@ export const PrimaryButton: React.FC<{
 
 export const ToastBanner: React.FC = () => {
   const { toastMessage } = useGroupSettings();
+  const c = useGroupColors();
   if (!toastMessage) return null;
   return (
     <View pointerEvents="none" style={styles.toastWrap}>
       <View style={styles.toastPill}>
-        <Ionicons name="checkmark-circle" size={16} color="#4ADE80" />
+        <Ionicons name="checkmark-circle" size={16} color={c.success} />
         <Text style={styles.toastText}>{toastMessage}</Text>
       </View>
     </View>
