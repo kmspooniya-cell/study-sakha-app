@@ -289,8 +289,6 @@ class DeviceUsageAnalyticsModule(private val reactContext: ReactApplicationConte
     return start to if (!previous && period != "yesterday") System.currentTimeMillis() else calendar.timeInMillis
   }
 
-  private fun startOfDay(timestamp: Long): Long = Calendar.getInstance().apply { timeInMillis = timestamp; set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0) }.timeInMillis
-  private fun nextLocalDayBoundary(timestamp: Long): Long = Calendar.getInstance().apply { timeInMillis = timestamp; add(Calendar.DAY_OF_YEAR, 1); set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0) }.timeInMillis
   private fun minutes(ms: Long) = (ms / 60000.0).roundToInt()
   private fun signed(value: Int) = if (value >= 0) "+$value" else value.toString()
   private fun formatDuration(ms: Long) = "${ms / 60000}m ${((ms % 60000) / 1000).toString().padStart(2, '0')}s"
@@ -330,5 +328,10 @@ class DeviceUsageAnalyticsModule(private val reactContext: ReactApplicationConte
     fun finishSessions() { sessionDurationMs = if (sessions == 0) 0 else totalMs / sessions }
   }
 
-  companion object { private const val DAY_MS = 24L * 60L * 60L * 1000L; private const val HOUR_MS = 60L * 60L * 1000L }
+  companion object {
+    private const val DAY_MS = 24L * 60L * 60L * 1000L
+    private const val HOUR_MS = 60L * 60L * 1000L
+    private fun startOfDay(timestamp: Long): Long = Calendar.getInstance().apply { timeInMillis = timestamp; set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0) }.timeInMillis
+    private fun nextLocalDayBoundary(timestamp: Long): Long = Calendar.getInstance().apply { timeInMillis = timestamp; add(Calendar.DAY_OF_YEAR, 1); set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0) }.timeInMillis
+  }
 }
