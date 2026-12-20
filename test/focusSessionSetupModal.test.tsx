@@ -223,6 +223,81 @@ describe('Focus Session Setup schedule picker', () => {
     }
   });
 
+  it('refreshes the shared Planner records when an already-mounted modal opens', () => {
+    mockState = {
+      storageReady: true,
+      plannerScheduleItems: [
+        {
+          id: 'ras',
+          category: 'Tasks',
+          title: 'ras',
+          subject: 'history',
+          date: dateOffset(0),
+          startTime: '09:00',
+          endTime: '12:00',
+          durationMinutes: 180,
+          recurrence: 'none',
+          allDay: false,
+        },
+        {
+          id: 'all',
+          category: 'Tasks',
+          title: 'all',
+          subject: 'history',
+          date: dateOffset(1),
+          recurrence: 'none',
+          allDay: true,
+        },
+      ],
+      plannerTasks: [],
+      plannerScheduleCompletions: {},
+      plannerTaskStudySeconds: {},
+    } as Partial<State>;
+    const value = {
+      mode: 'timer' as const,
+      durationMinutes: 25,
+      selection: null,
+      tag: '',
+      task: null,
+    };
+    const view = render(
+      <SafeAreaProvider initialMetrics={{ frame: { x: 0, y: 0, width: 390, height: 844 }, insets: { top: 24, right: 0, bottom: 20, left: 0 } }}>
+        <FocusSessionSetupModal
+          visible={false}
+          value={value}
+          onChange={jest.fn()}
+          onClose={jest.fn()}
+          onContinue={jest.fn()}
+        />
+      </SafeAreaProvider>,
+    );
+
+    view.rerender(
+      <SafeAreaProvider initialMetrics={{ frame: { x: 0, y: 0, width: 390, height: 844 }, insets: { top: 24, right: 0, bottom: 20, left: 0 } }}>
+        <FocusSessionSetupModal
+          visible
+          value={value}
+          onChange={jest.fn()}
+          onClose={jest.fn()}
+          onContinue={jest.fn()}
+        />
+      </SafeAreaProvider>,
+    );
+    fireEvent.press(view.getByText('From Schedule'));
+
+    expect(view.getByText('ras')).toBeTruthy();
+    expect(view.getByText('all')).toBeTruthy();
+  });
+
+  it('keeps the schedule subview at the expanded sheet height', () => {
+    const view = setupModal();
+    fireEvent.press(view.getByText('From Schedule'));
+
+    const sheet = view.getByTestId('focus-session-sheet');
+    const sheetStyle = StyleSheet.flatten(sheet.props.style);
+    expect(sheetStyle.height).toBe(sheetStyle.maxHeight);
+  });
+
   it('shows an explicit empty state for a tab with no matching plans', () => {
     mockState = {
       storageReady: true,

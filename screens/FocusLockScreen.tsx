@@ -2107,7 +2107,7 @@ export default function FocusLockScreen() {
                   {([
                     { id: 'strict', title: 'Lock Mode & Strictness', sub: `Level ${strictLevel} • ${strictLevel === 3 ? 'Extreme' : strictLevel === 2 ? 'Strong' : 'Normal'}`, icon: Lock, color: strictLevel === 3 ? '#F43F5E' : '#F59E0B', bg: strictLevel === 3 ? 'rgba(244,63,94,0.12)' : 'rgba(245,158,11,0.12)' },
                     { id: 'apps', title: 'App Selection', sub: `${normalBlockedApps.length} blocked • ${focusAllowedApps.length} focus allowed`, icon: Smartphone, color: '#8B5CF6', bg: 'rgba(139,92,246,0.12)' },
-                    { id: 'analytics', title: 'Focus Analytics', sub: `Score ${analyticsData.summary.focusScore}/100`, icon: BarChart3, color: '#6366F1', bg: 'rgba(99,102,241,0.12)' },
+                    { id: 'analytics', title: 'Usage Analytics', sub: 'Understand your digital habits', icon: BarChart3, color: '#6366F1', bg: 'rgba(99,102,241,0.12)' },
                     { id: 'content', title: 'Web & Shorts', sub: 'Reels & URL guard', icon: Globe, color: '#F43F5E', bg: 'rgba(244,63,94,0.12)' },
                   ] as const).map((item) => {
                     const Icon = item.icon;
@@ -2119,7 +2119,7 @@ export default function FocusLockScreen() {
                       >
                         <SSDSCard
                           interactive
-                          onPress={() => setScreen(item.id)}
+                          onPress={() => item.id === 'analytics' ? navigation.navigate('DeviceUsageAnalytics') : setScreen(item.id)}
                           style={[styles.controlCard, { backgroundColor: theme.cardBg, borderColor: theme.border }]}
                         >
                           <View style={styles.rowBetween}>

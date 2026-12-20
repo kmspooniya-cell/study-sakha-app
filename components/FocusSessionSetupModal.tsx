@@ -407,6 +407,7 @@ export function FocusSessionSetupModal({
   const [pomoBreakText, setPomoBreakText] = useState(() => String(value.pomodoro?.breakMinutes ?? 5));
   const [pomoRounds, setPomoRounds] = useState(() => value.pomodoro?.rounds ?? 4);
   const [segmentWidth, setSegmentWidth] = useState(0);
+  const setupScrollRef = useRef<ScrollView | null>(null);
   const segmentAnim = useRef(new Animated.Value(value.mode === 'pomodoro' ? 1 : 0)).current;
   const sheetTranslateY = useRef(new Animated.Value(0)).current;
   const scrimOpacity = useRef(new Animated.Value(0)).current;
@@ -418,7 +419,6 @@ export function FocusSessionSetupModal({
   const isDark = scheme === 'dark';
   const surfaceBg = isDark ? '#18191C' : colors.surface;
   const surfaceAltBg = isDark ? '#202225' : colors.surfaceAlt;
-  const dangerColor = colors.danger ?? '#EF4444';
   const warningColor = colors.warning ?? '#F59E0B';
   const overlayBg = colors.overlay ?? 'rgba(0,0,0,0.6)';
 
@@ -508,7 +508,10 @@ export function FocusSessionSetupModal({
     if (!customDurationText.trim() && !isFocusDurationPreset(value.durationMinutes) && value.durationMinutes > 0) {
       setCustomDurationText(String(value.durationMinutes));
     }
-    setTimeout(() => customInputRef.current?.focus(), 20);
+    setTimeout(() => {
+      customInputRef.current?.focus();
+      setupScrollRef.current?.scrollTo({ y: 150, animated: true });
+    }, 40);
   };
 
   const handleChangeCustomDuration = (rawText: string) => {
@@ -662,8 +665,6 @@ export function FocusSessionSetupModal({
       ? 'deep'
       : 'custom';
   const totalPomoStudy = pomoFocus * pomoRounds;
-  const totalPomoBreaks = pomoBreak * Math.max(0, pomoRounds - 1);
-  const totalPomoSession = totalPomoStudy + totalPomoBreaks;
   const pomoRatio = pomoFocus / Math.max(1, pomoBreak);
   const paceLabel = pomoRatio > 6.5
     ? `Intense Sprint`
@@ -696,7 +697,7 @@ export function FocusSessionSetupModal({
       toLocalDateKey(rangeEnd),
       todayKey,
     );
-  }, [state, todayKey]);
+  }, [state, todayKey, visible]);
   const scheduleCounts = useMemo(() => ({
     upcoming: allScheduleOccurrences.filter((item) => item.status === 'upcoming').length,
     missed: allScheduleOccurrences.filter((item) => item.status === 'missed').length,
@@ -747,7 +748,11 @@ export function FocusSessionSetupModal({
       statusBarTranslucent
       onRequestClose={handleRequestClose}
     >
-      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.keyboardRoot}>
+      <KeyboardAvoidingView
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+        keyboardVerticalOffset={Platform.OS === 'ios' ? insets.top : 0}
+        style={styles.keyboardRoot}
+      >
         <View style={[styles.bottomSheetBackdrop, { backgroundColor: overlayBg, paddingTop: insets.top }]}>
           <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: isDark ? 'rgba(5,10,8,0.62)' : 'rgba(14,24,21,0.46)', opacity: scrimOpacity }]} />
           <Pressable
@@ -757,10 +762,12 @@ export function FocusSessionSetupModal({
             onPress={handleBackdropPress}
           />
           <Animated.View
+            testID="focus-session-sheet"
             style={[
               styles.bottomSheetCard,
               {
                 maxHeight: usableHeight * 0.92,
+                height: subView === 'schedule' ? usableHeight * 0.92 : undefined,
                 paddingBottom: Math.max(24, insets.bottom + 16),
                 backgroundColor: surfaceBg,
                 borderColor: colors.border,
@@ -800,9 +807,11 @@ export function FocusSessionSetupModal({
                 </View>
 
                 <ScrollView
+                  ref={setupScrollRef}
                   style={styles.setupScroll}
                   contentContainerStyle={styles.setupScrollContent}
                   keyboardShouldPersistTaps="handled"
+                  keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
                   showsVerticalScrollIndicator={false}
                 >
                   <View
@@ -958,9 +967,6 @@ export function FocusSessionSetupModal({
                     <View>
                       <View style={styles.sectionHead}>
                         <Txt color={colors.textMuted} size={11.5} weight="700">DURATION</Txt>
-                        <View style={[styles.sectionPill, { backgroundColor: isDark ? 'rgba(38,137,111,0.16)' : '#EBF5F1' }]}>
-                          <Txt color={isDark ? '#26896F' : '#1B6350'} size={11} weight="700">{value.durationMinutes} min • {customActive ? 'Custom' : 'Preset'}</Txt>
-                        </View>
                       </View>
                       <View style={styles.durationGrid}>
                         {([
@@ -976,52 +982,40 @@ export function FocusSessionSetupModal({
                             </Pressable>
                           );
                         })}
-                        <Pressable accessibilityRole="button" accessibilityLabel="Custom duration" onPress={handlePressCustom} style={[styles.durCard, { backgroundColor: customActive ? (isDark ? '#26896F' : '#1B6350') : surfaceAltBg, borderColor: customActive ? (isDark ? '#26896F' : '#1B6350') : colors.border }, customActive && styles.durCardActiveShadow]}>
-                          <Text style={[styles.durVal, { color: customActive ? '#FFFFFF' : colors.text }]}>{customActive ? `${value.durationMinutes}m` : 'Custom'}</Text>
-                          <Text style={[styles.durSub, { color: customActive ? 'rgba(255,255,255,0.82)' : colors.textMuted }]}>Type</Text>
+                        <Pressable
+                          accessibilityRole="button"
+                          accessibilityLabel="Custom duration"
+                          onPress={handlePressCustom}
+                          style={[styles.durCard, { backgroundColor: customActive ? (isDark ? '#26896F' : '#1B6350') : surfaceAltBg, borderColor: customActive ? (isDark ? '#26896F' : '#1B6350') : colors.border }, customActive && styles.durCardActiveShadow]}
+                        >
+                          {customActive ? (
+                            <View style={styles.inlineCustomPill}>
+                              <TextInput
+                                ref={customInputRef}
+                                accessibilityLabel="Custom duration minutes"
+                                value={customDurationText}
+                                onChangeText={handleChangeCustomDuration}
+                                keyboardType="number-pad"
+                                placeholder="Type"
+                                placeholderTextColor="rgba(255,255,255,0.82)"
+                                selectTextOnFocus
+                                style={[styles.inlineCustomInput, { color: '#FFFFFF' }]}
+                              />
+                              <Text style={[styles.durSub, { color: 'rgba(255,255,255,0.82)' }]}>min</Text>
+                            </View>
+                          ) : (
+                            <>
+                              <Text style={[styles.durVal, { color: colors.text }]}>Custom</Text>
+                              <Text style={[styles.durSub, { color: colors.textMuted }]}>Type</Text>
+                            </>
+                          )}
                         </Pressable>
                       </View>
-                      {customActive ? (
-                        <View style={[styles.customInputBox, { backgroundColor: surfaceAltBg, borderColor: isDark ? 'rgba(38,137,111,0.35)' : '#C5E2D7' }]}>
-                          <View style={styles.customInputTop}>
-                            <Text style={[styles.customInputLabel, { color: colors.textMuted }]}>Enter duration manually</Text>
-                            <View style={[styles.sectionPill, { backgroundColor: isDark ? 'rgba(38,137,111,0.16)' : '#EBF5F1' }]}>
-                              <Text style={[styles.sectionPillText, { color: isDark ? '#26896F' : '#1B6350' }]}>{customDurationText === '' ? 'Type mins' : `${customDurationText} min`}</Text>
-                            </View>
-                          </View>
-                          <View style={styles.customInputRow}>
-                            <Pressable onPress={() => handleChangeCustomDuration(String(Math.max(1, (customValidation.valid ? customValidation.minutes : value.durationMinutes) - 5)))} style={[styles.stepBtn, { backgroundColor: surfaceBg, borderColor: colors.border }]}>
-                              <Text style={[styles.stepBtnText, { color: colors.text }]}>−</Text>
-                            </Pressable>
-                            <View style={[styles.manualInputWrap, { backgroundColor: surfaceBg, borderColor: !customValidation.valid ? dangerColor : (isDark ? 'rgba(38,137,111,0.35)' : '#C5E2D7') }]}>
-                              <TextInput ref={customInputRef} accessibilityLabel="Custom duration minutes" value={customDurationText} onChangeText={handleChangeCustomDuration} keyboardType="number-pad" placeholder="e.g. 45" placeholderTextColor={colors.textMuted} selectTextOnFocus style={[styles.manualMinInput, { color: colors.text }]} />
-                              <Text style={[styles.manualUnit, { color: colors.textMuted }]}>min</Text>
-                            </View>
-                            <Pressable
-                              onPress={() => handleChangeCustomDuration(String((customValidation.valid ? customValidation.minutes : Math.max(1, value.durationMinutes)) + 5))}
-                              style={[styles.stepBtn, { backgroundColor: surfaceBg, borderColor: colors.border }]}
-                            >
-                              <Text style={[styles.stepBtnText, { color: colors.text }]}>+</Text>
-                            </Pressable>
-                          </View>
-                          {!customValidation.valid && customDurationText ? <Text style={[styles.customInputHint, { color: dangerColor }]}>{customValidation.error}</Text> : null}
-                          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.customQuickRow}>
-                            {[30, 45, 60, 90, 120].map((minutes) => (
-                              <Pressable key={minutes} onPress={() => handleChangeCustomDuration(String(minutes))} style={[styles.quickMinChip, { backgroundColor: customValidation.valid && customValidation.minutes === minutes ? (isDark ? '#26896F' : '#1B6350') : surfaceBg, borderColor: customValidation.valid && customValidation.minutes === minutes ? (isDark ? '#26896F' : '#1B6350') : colors.border }]}>
-                                <Text style={[styles.quickMinChipText, { color: customValidation.valid && customValidation.minutes === minutes ? '#FFFFFF' : colors.textMuted }]}>{minutes === 120 ? '2h' : `${minutes}m`}</Text>
-                              </Pressable>
-                            ))}
-                          </ScrollView>
-                        </View>
-                      ) : null}
                     </View>
                   ) : (
                     <View>
                       <View style={styles.sectionHead}>
                         <Txt color={colors.textMuted} size={11.5} weight="700">FOCUS & BREAK RHYTHM</Txt>
-                        <View style={[styles.sectionPill, { backgroundColor: isDark ? 'rgba(38,137,111,0.16)' : '#EBF5F1' }]}>
-                          <Txt color={isDark ? '#26896F' : '#1B6350'} size={11} weight="700">{pomoRounds} Rounds • {totalPomoSession >= 60 ? `${Math.floor(totalPomoSession / 60)}h ${totalPomoSession % 60 ? `${totalPomoSession % 60}m` : ''}`.trim() : `${totalPomoSession}m`}</Txt>
-                        </View>
                       </View>
                       <View style={styles.pomoBuilder}>
                         <View style={styles.pomoPresetsRow}>
@@ -1485,25 +1479,11 @@ const styles = StyleSheet.create({
   modeTabItem: { flex: 1, zIndex: 2, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, borderRadius: 10 },
   sectionHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 },
   sectionPill: { borderRadius: 999, paddingHorizontal: 8, paddingVertical: 4 },
-  sectionPillText: { fontSize: 11, fontWeight: '700' },
   durationGrid: { flexDirection: 'row', gap: 7 },
   durCard: { flex: 1, minHeight: 58, borderWidth: 1.5, borderRadius: 14, alignItems: 'center', justifyContent: 'center', gap: 2 },
   durCardActiveShadow: Platform.select({ ios: { shadowColor: '#1B6350', shadowOffset: { width: 0, height: 5 }, shadowOpacity: 0.22, shadowRadius: 9 }, android: { elevation: 5 }, default: {} }),
   durVal: { fontSize: 15, fontWeight: '800' },
   durSub: { fontSize: 10, fontWeight: '600' },
-  customInputBox: { borderWidth: 1, borderRadius: 14, padding: 10, marginTop: 9 },
-  customInputTop: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  customInputLabel: { fontSize: 11.5, fontWeight: '600' },
-  customInputRow: { flexDirection: 'row', alignItems: 'center', gap: 7, marginTop: 8 },
-  stepBtn: { width: 42, height: 38, borderRadius: 11, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
-  stepBtnText: { fontSize: 17, fontWeight: '700' },
-  manualInputWrap: { flex: 1, height: 38, borderRadius: 11, borderWidth: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center' },
-  manualMinInput: { fontSize: 16, fontWeight: '800', textAlign: 'right', minWidth: 44, paddingVertical: 0 },
-  manualUnit: { fontSize: 11, fontWeight: '700', marginLeft: 3 },
-  customInputHint: { fontSize: 11, fontWeight: '600', marginTop: 6 },
-  customQuickRow: { gap: 6, marginTop: 9 },
-  quickMinChip: { borderWidth: 1, borderRadius: 999, paddingHorizontal: 11, paddingVertical: 5 },
-  quickMinChipText: { fontSize: 11, fontWeight: '700' },
   pomoBuilder: { gap: 10 },
   pomoPresetsRow: { flexDirection: 'row', gap: 7 },
   pomoPresetPill: { flex: 1, borderWidth: 1.5, borderRadius: 13, paddingVertical: 7, paddingHorizontal: 6, alignItems: 'center', gap: 1 },

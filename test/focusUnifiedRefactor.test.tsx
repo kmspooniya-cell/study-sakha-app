@@ -239,14 +239,13 @@ describe('Part 1: Inline Custom Duration Input', () => {
 
     // Invalid value (0) disables Continue and shows feedback
     fireEvent.changeText(input, '0');
-    expect(view.getByText('Duration must be at least 1 minute.')).toBeTruthy();
     fireEvent.press(view.getByText('Continue to Full Focus'));
     expect(onContinue).not.toHaveBeenCalled();
 
     // Durations above the former cap remain valid
     fireEvent.changeText(input, '361');
     expect(view.queryByText('Duration cannot exceed 360 minutes.')).toBeNull();
-    expect(view.getByText('361 min')).toBeTruthy();
+    expect(input.props.value).toBe('361');
     fireEvent.press(view.getByText('Continue to Full Focus'));
     expect(onContinue).toHaveBeenCalledWith(expect.objectContaining({ durationMinutes: 361 }));
 

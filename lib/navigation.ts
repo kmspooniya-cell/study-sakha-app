@@ -88,6 +88,7 @@ export type AppStackParamList = {
     blockedAppName?: string;
     openAllowedApps?: boolean;
   }) | undefined;
+  DeviceUsageAnalytics: OptionalScreenParams;
   Profile: OptionalScreenParams;
   Settings: (HeaderParams & { openDetail?: string }) | undefined;
   AppGuide: OptionalScreenParams;
@@ -141,7 +142,7 @@ const APP_BACK_TARGETS: Partial<Record<AppStackRouteName, AppStackRouteName>> = 
 
 export function shouldHideAppShell(routeName?: string, params?: unknown): boolean {
   if (!routeName) return false;
-  if (routeName === 'Notifications' || routeName === 'NotificationSettings' || routeName === 'FocusLock') return true;
+  if (routeName === 'Notifications' || routeName === 'NotificationSettings' || routeName === 'FocusLock' || routeName === 'DeviceUsageAnalytics') return true;
   if (routeName === 'Groups' && params && typeof params === 'object' && 'fullScreen' in params) {
     return Boolean((params as { fullScreen?: boolean }).fullScreen);
   }

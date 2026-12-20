@@ -1,5 +1,5 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { createNavigationContainerRef, DarkTheme, DefaultTheme, getStateFromPath, NavigationContainer } from '@react-navigation/native';
+import { createNavigationContainerRef, DarkTheme, DefaultTheme, getStateFromPath, NavigationContainer, useNavigation } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { NavigationBar } from 'expo-navigation-bar';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -24,6 +24,7 @@ import { SSDSThemeProvider } from './lib/ssdsThemeBridge';
 import { ThemeProvider, useTheme } from './lib/theme';
 import type {
   AppLinkingOptions,
+  AppNavigation,
   AppStackParamList,
   RootStackParamList,
 } from './lib/navigation';
@@ -46,6 +47,7 @@ import DashboardScreen from './screens/DashboardScreen';
 import FocusCenterScreen from './screens/FocusCenterScreen';
 import FocusCompletionScreen from './screens/FocusCompletionScreen';
 import FocusLockScreen from './screens/FocusLockScreen';
+import DeviceUsageAnalyticsScreen from './screens/DeviceUsageAnalyticsScreen';
 import GroupsScreen from './screens/GroupsScreen';
 import MoreScreen from './screens/MoreScreen';
 import NoteEditorScreen from './screens/NoteEditorScreen';
@@ -85,6 +87,11 @@ import {
   getPendingGroupInvite,
   savePendingGroupInvite,
 } from './lib/shareLinks';
+
+function DeviceUsageAnalyticsRoute() {
+  const navigation = useNavigation<AppNavigation>();
+  return <DeviceUsageAnalyticsScreen onBackToFocusLock={() => navigation.goBack()} />;
+}
 
 const Stack = createNativeStackNavigator<RootStackParamList>();
 const AppStack = createNativeStackNavigator<AppStackParamList>();
@@ -133,6 +140,7 @@ const linking: AppLinkingOptions = {
           AppGuide: 'app-guide',
           Admin: 'admin',
           FocusLock: 'focus/lock',
+          DeviceUsageAnalytics: 'focus/lock/usage-analytics',
         },
       },
     },
@@ -224,6 +232,7 @@ export function AuthenticatedStackNavigator() {
       <AppStack.Screen name="FocusCenter" component={FocusCenterScreen} />
       <AppStack.Screen name="FocusCompletion" component={FocusCompletionScreen} />
       <AppStack.Screen name="FocusLock" component={FocusLockScreen} />
+      <AppStack.Screen name="DeviceUsageAnalytics" component={DeviceUsageAnalyticsRoute} options={{ headerShown: false }} />
       <AppStack.Screen name="Profile" component={ProfileScreen} />
       <AppStack.Screen name="Settings" component={SettingsScreen} />
       <AppStack.Screen name="AppGuide" component={AppGuideScreen} />

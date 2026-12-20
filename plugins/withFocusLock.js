@@ -18,6 +18,9 @@ const KOTLIN_FILES = [
   'FocusLockProtectionSources.kt',
   'FocusLockUsageLimits.kt',
   'FocusLockPackage.kt',
+  'DeviceUsageAnalyticsModule.kt',
+  'DeviceUsageAnalyticsNotificationStore.kt',
+  'StudySakhaNotificationListener.kt',
 ];
 
 function addUnique(items, item, name) {
@@ -131,6 +134,10 @@ module.exports = function withFocusLock(config) {
         'intent-filter': [{ action: [{ $: { 'android:name': 'android.accessibilityservice.AccessibilityService' } }] }],
         'meta-data': [{ $: { 'android:name': 'android.accessibilityservice', 'android:resource': '@xml/focus_lock_service' } }],
       }, '.FocusLockAccessibilityService');
+    addUnique(application.service, {
+      $: { 'android:name': '.StudySakhaNotificationListener', 'android:label': 'Study Sakha Notification Access', 'android:permission': 'android.permission.BIND_NOTIFICATION_LISTENER_SERVICE', 'android:exported': 'true' },
+      'intent-filter': [{ action: [{ $: { 'android:name': 'android.service.notification.NotificationListenerService' } }] }],
+    }, '.StudySakhaNotificationListener');
     addUnique(application.activity ??= [], {
       $: {
         'android:name': '.FocusLockBlockingActivity',
