@@ -17,7 +17,6 @@
 
 import React, { useState, useMemo, useEffect, useRef, useCallback } from 'react';
 import {
-  SafeAreaView,
   View,
   Text,
   ScrollView,
@@ -33,12 +32,11 @@ import {
   Platform,
   useColorScheme,
   useWindowDimensions,
-  LayoutAnimation,
-  UIManager,
   Share,
   AppState,
   Image,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, {
   Circle,
   Path,
@@ -107,11 +105,6 @@ import { deviceUsageAnalytics, type NativeAnalyticsPeriod } from '../src/service
 import { getUserScopedStorageKey, useStore } from '../lib/store';
 import { FOCUS_LOCK_STORAGE_KEY } from '../lib/focusLockSnapshot';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-
-// Enable LayoutAnimation on Android for smooth bar & expand transitions
-if (Platform.OS === 'android' && UIManager.setLayoutAnimationEnabledExperimental) {
-  UIManager.setLayoutAnimationEnabledExperimental(true);
-}
 
 /* ========================================================================= */
 /* OPTIONAL NATIVE MODULE SAFE WRAPPERS (ASYNC STORAGE & CLIPBOARD)          */
@@ -228,6 +221,7 @@ interface PeriodDataset {
   notifTrendLabels: string[];
   notifTrendValues: number[];
   device: {
+    supported: boolean;
     unlocks: number;
     unlockDelta: string;
     sessions: number;
@@ -575,7 +569,7 @@ const CircularProgressRing: React.FC<{
   });
 
   return (
-    <View style={{ width: 96, height: 96, alignItems: 'center', justifyContent: 'center' }}>
+    <View style={{ width: 96, height: 96, position: 'relative', alignItems: 'center', justifyContent: 'center' }}>
       <Svg width={96} height={96} viewBox="0 0 100 100">
         <Circle
           cx={50}
@@ -598,7 +592,7 @@ const CircularProgressRing: React.FC<{
           transform="rotate(-90 50 50)"
         />
       </Svg>
-      <View style={[StyleSheet.absoluteFillObject, { alignItems: 'center', justifyContent: 'center' }]}>
+      <View style={{ position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, alignItems: 'center', justifyContent: 'center' }}>
         <Text style={{ fontSize: 18, fontWeight: '800', color: theme.text, lineHeight: 20 }}>
           {percent}%
         </Text>
@@ -618,6 +612,26 @@ interface DonutSegment {
   color: string;
 }
 
+const polarPoint = (cx: number, cy: number, radius: number, angleDegrees: number) => {
+  const angle = (angleDegrees * Math.PI) / 180;
+  return { x: cx + radius * Math.cos(angle), y: cy + radius * Math.sin(angle) };
+};
+
+const donutArcPath = (cx: number, cy: number, outerRadius: number, innerRadius: number, startAngle: number, endAngle: number) => {
+  const outerStart = polarPoint(cx, cy, outerRadius, startAngle);
+  const outerEnd = polarPoint(cx, cy, outerRadius, endAngle);
+  const innerEnd = polarPoint(cx, cy, innerRadius, endAngle);
+  const innerStart = polarPoint(cx, cy, innerRadius, startAngle);
+  const largeArc = endAngle - startAngle > 180 ? 1 : 0;
+  return [
+    `M ${outerStart.x} ${outerStart.y}`,
+    `A ${outerRadius} ${outerRadius} 0 ${largeArc} 1 ${outerEnd.x} ${outerEnd.y}`,
+    `L ${innerEnd.x} ${innerEnd.y}`,
+    `A ${innerRadius} ${innerRadius} 0 ${largeArc} 0 ${innerStart.x} ${innerStart.y}`,
+    'Z',
+  ].join(' ');
+};
+
 const UsageDonutChart: React.FC<{
   segments: DonutSegment[];
   centerPrimary: string;
@@ -635,21 +649,21 @@ const UsageDonutChart: React.FC<{
     setActiveIdx(null);
   }, [segments]);
 
-  let cumulative = 0;
+  const activeSeg = activeIdx !== null ? segments[activeIdx] : null;
+  let cumulative = -90;
   const arcs = segments.map((seg, idx) => {
     const ratio = total > 0 ? seg.value / total : 0;
-    const gap = segments.length > 1 && ratio > 0 ? 4 : 0;
-    const length = Math.max(0, ratio * circumference - gap);
-    const startAngle = cumulative * 360 - 90;
-    cumulative += ratio;
-    return { seg, idx, length, startAngle };
+    const span = ratio * 360;
+    const gap = segments.length > 1 && span > 2 ? 1.2 : 0;
+    const startAngle = cumulative + gap / 2;
+    const endAngle = cumulative + span - gap / 2;
+    cumulative += span;
+    return { seg, idx, startAngle, endAngle };
   });
-
-  const activeSeg = activeIdx !== null ? segments[activeIdx] : null;
 
   return (
     <View style={{ alignItems: 'center', justifyContent: 'center' }}>
-      <View style={{ width: size, height: size, alignItems: 'center', justifyContent: 'center' }}>
+      <View style={{ width: size, height: size, position: 'relative', alignItems: 'center', justifyContent: 'center' }}>
         <Svg width={size} height={size} viewBox={`0 0 ${size} ${size}`}>
           <Circle
             cx={size / 2}
@@ -659,29 +673,25 @@ const UsageDonutChart: React.FC<{
             stroke={theme.ringTrack}
             strokeWidth={strokeWidth}
           />
-          {arcs.map(({ seg, idx, length, startAngle }) => {
-            if (length <= 0) return null;
+          {arcs.map(({ seg, idx, startAngle, endAngle }) => {
+            if (endAngle <= startAngle) return null;
             const isSelected = activeIdx === idx;
+            const selectedRadius = isSelected ? radius + 4 : radius;
+            const innerRadius = selectedRadius - strokeWidth;
             return (
-              <G key={`${seg.label}-${idx}`} rotation={startAngle} origin={`${size / 2}, ${size / 2}`}>
-                <Circle
-                  cx={size / 2}
-                  cy={size / 2}
-                  r={radius}
-                  fill="none"
-                  stroke={seg.color}
-                  strokeWidth={isSelected ? strokeWidth + 4 : strokeWidth}
-                  strokeDasharray={`${length} ${circumference}`}
-                  strokeLinecap="butt"
-                  onPress={() => setActiveIdx(isSelected ? null : idx)}
-                />
-              </G>
+              <Path
+                key={`${seg.label}-${idx}`}
+                d={donutArcPath(size / 2, size / 2, selectedRadius, innerRadius, startAngle, endAngle)}
+                fill={seg.color}
+                opacity={activeIdx === null || isSelected ? 1 : 0.55}
+                onPress={() => setActiveIdx(isSelected ? null : idx)}
+              />
             );
           })}
         </Svg>
-        <Pressable
-          onPress={() => setActiveIdx(null)}
-          style={[StyleSheet.absoluteFillObject, { alignItems: 'center', justifyContent: 'center', paddingHorizontal: 26 }]}
+        <View
+          pointerEvents="none"
+          style={{ position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 26 }}
         >
           <Text
             numberOfLines={1}
@@ -706,7 +716,12 @@ const UsageDonutChart: React.FC<{
           >
             {activeSeg ? `${activeSeg.label} (${activeSeg.pct}%)` : centerSecondary}
           </Text>
-        </Pressable>
+        </View>
+        <Pressable
+          accessibilityLabel={activeSeg ? 'Reset donut chart selection' : 'Donut chart total'}
+          onPress={() => setActiveIdx(null)}
+          style={{ position: 'absolute', width: 82, height: 82, borderRadius: 41 }}
+        />
       </View>
     </View>
   );
@@ -769,7 +784,7 @@ const InteractiveBarChart: React.FC<{
 
   return (
     <View
-      style={{ width: '100%' }}
+      style={{ width: '100%', position: 'relative' }}
       onLayout={(e) => {
         const w = e.nativeEvent.layout.width;
         if (w > 0 && Math.abs(w - chartWidth) > 2) setChartWidth(w);
@@ -792,6 +807,30 @@ const InteractiveBarChart: React.FC<{
           </View>
         </View>
       )}
+
+      <View
+        pointerEvents="box-none"
+        style={{
+          position: 'absolute',
+          left: padLeft,
+          top: padTop,
+          width: plotW,
+          height: plotH,
+          flexDirection: 'row',
+          zIndex: 3,
+        }}
+      >
+        {values.map((_, i) => (
+          <Pressable
+            key={`hit-${i}`}
+            onPress={() => {
+              setTappedIdx(i);
+              onSelectBar?.(i);
+            }}
+            style={{ flex: 1 }}
+          />
+        ))}
+      </View>
 
       <Svg width={chartWidth} height={height}>
         {/* Horizontal Grid Lines & Y-Axis Ticks */}
@@ -855,6 +894,8 @@ const InteractiveBarChart: React.FC<{
                 rx={denseMode ? 3 : 6}
                 ry={denseMode ? 3 : 6}
                 fill={fill}
+                stroke={isSelected ? theme.text : 'transparent'}
+                strokeWidth={isSelected ? 1.5 : 0}
                 onPress={() => {
                   setTappedIdx(i);
                   if (onSelectBar) onSelectBar(i);
@@ -1207,6 +1248,7 @@ const SkeletonBlock: React.FC<{
 export const DeviceUsageAnalyticsScreen: React.FC<DeviceUsageAnalyticsScreenProps> = ({
   onBackToFocusLock,
 }) => {
+  const insets = useSafeAreaInsets();
   const { state } = useStore();
   const systemScheme = useColorScheme();
   const { width: windowWidth } = useWindowDimensions();
@@ -1247,8 +1289,6 @@ export const DeviceUsageAnalyticsScreen: React.FC<DeviceUsageAnalyticsScreenProp
     '7days': emptyPeriodDataset('7days'),
     '30days': emptyPeriodDataset('30days'),
   }));
-  const [syncStatusText, setSyncStatusText] = useState<string>('Synced just now');
-
   // Modals & Popovers
   const [moreMenuOpen, setMoreMenuOpen] = useState<boolean>(false);
   const [categoryModalOpen, setCategoryModalOpen] = useState<boolean>(false);
@@ -1259,9 +1299,9 @@ export const DeviceUsageAnalyticsScreen: React.FC<DeviceUsageAnalyticsScreenProp
 
   // Animations
   const spinAnim = useRef(new Animated.Value(0)).current;
-  const viewFadeAnim = useRef(new Animated.Value(1)).current;
   const skeletonPulse = useRef(new Animated.Value(0.45)).current;
   const mainScrollRef = useRef<ScrollView>(null);
+  const loadedPeriodCacheRef = useRef(new Set<PeriodKey>());
 
   // Load persisted theme on mount
   useEffect(() => {
@@ -1283,16 +1323,10 @@ export const DeviceUsageAnalyticsScreen: React.FC<DeviceUsageAnalyticsScreenProp
     return () => loop.stop();
   }, [edgeMode, skeletonPulse]);
 
-  // Subtle view/tab entrance animation
+  // Full-screen entrances should not alter dashboard tab/period/toggle opacity.
   const triggerEntranceAnim = useCallback(() => {
-    viewFadeAnim.setValue(0.86);
-    Animated.timing(viewFadeAnim, {
-      toValue: 1,
-      duration: 210,
-      easing: Easing.out(Easing.cubic),
-      useNativeDriver: true,
-    }).start();
-  }, [viewFadeAnim]);
+    // Intentionally no-op: internal dashboard transitions must not flash cards.
+  }, []);
 
   const showToast = useCallback((message: string, tone: ToastItem['tone'] = 'default') => {
     const id = Date.now() + Math.floor(Math.random() * 1000);
@@ -1312,7 +1346,7 @@ export const DeviceUsageAnalyticsScreen: React.FC<DeviceUsageAnalyticsScreenProp
   }, [showToast]);
 
   const loadLiveData = useCallback(async (requestedPeriod: PeriodKey = period) => {
-    setEdgeMode('loading');
+    if (!loadedPeriodCacheRef.current.has(requestedPeriod)) setEdgeMode('loading');
     try {
       const snapshot = await deviceUsageAnalytics.getSnapshot(requestedPeriod);
       const usageAccess = Boolean(snapshot.usageAccess);
@@ -1324,12 +1358,11 @@ export const DeviceUsageAnalyticsScreen: React.FC<DeviceUsageAnalyticsScreenProp
       }
       if (snapshot.current) {
         setPeriodData((previous) => ({ ...previous, [requestedPeriod]: mapNativePeriod(snapshot.current!, Boolean(snapshot.isHistoryPartial)) }));
+        loadedPeriodCacheRef.current.add(requestedPeriod);
         setEdgeMode(snapshot.current.apps.some((app) => app.mins > 0) ? 'normal' : 'no-data');
       } else {
         setEdgeMode('no-data');
       }
-      const now = new Date();
-      setSyncStatusText(`Updated at ${now.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`);
     } catch {
       setEdgeMode('no-data');
       showToast('Device usage data could not be refreshed', 'warning');
@@ -1585,8 +1618,6 @@ export const DeviceUsageAnalyticsScreen: React.FC<DeviceUsageAnalyticsScreenProp
       useNativeDriver: true,
     }).start();
 
-    setSyncStatusText('Refreshing analytics...');
-    setEdgeMode('loading');
     void loadLiveData(period).then(() => showToast('Analytics refreshed', 'success'));
   }, [spinAnim, loadLiveData, period, showToast]);
 
@@ -2085,9 +2116,8 @@ export const DeviceUsageAnalyticsScreen: React.FC<DeviceUsageAnalyticsScreenProp
               {(['category', 'apps'] as DistributionMode[]).map((mode) => {
                 const active = distributionMode === mode;
                 return (
-                  <TouchableOpacity
+                  <Pressable
                     key={mode}
-                    activeOpacity={0.8}
                     onPress={() => setDistributionMode(mode)}
                     style={{
                       paddingHorizontal: 10,
@@ -2105,7 +2135,7 @@ export const DeviceUsageAnalyticsScreen: React.FC<DeviceUsageAnalyticsScreenProp
                     >
                       {mode === 'category' ? 'Category' : 'Apps'}
                     </Text>
-                  </TouchableOpacity>
+                  </Pressable>
                 );
               })}
             </View>
@@ -2548,7 +2578,6 @@ export const DeviceUsageAnalyticsScreen: React.FC<DeviceUsageAnalyticsScreenProp
               <TouchableOpacity
                 activeOpacity={0.75}
                 onPress={() => {
-                  LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
                   setAppsExpanded((prev) => !prev);
                 }}
                 style={{ flexDirection: 'row', alignItems: 'center', gap: 6, paddingVertical: 4, paddingHorizontal: 10 }}
@@ -3855,10 +3884,11 @@ export const DeviceUsageAnalyticsScreen: React.FC<DeviceUsageAnalyticsScreenProp
   const edgeStateContent = view === 'dashboard' ? renderGlobalEdgeState() : null;
 
   return (
-    <SafeAreaView style={{ flex: 1, backgroundColor: theme.bg }}>
+    <View style={{ flex: 1, backgroundColor: theme.bg }}>
       <StatusBar
         barStyle={theme.isDark ? 'light-content' : 'dark-content'}
         backgroundColor={theme.surface}
+        translucent={false}
       />
 
       {/* ================================================================= */}
@@ -3870,6 +3900,7 @@ export const DeviceUsageAnalyticsScreen: React.FC<DeviceUsageAnalyticsScreenProp
           borderBottomWidth: 1,
           borderBottomColor: theme.border,
           zIndex: 20,
+          paddingTop: insets.top || (Platform.OS === 'android' ? StatusBar.currentHeight ?? 0 : 0),
         }}
       >
         <View
@@ -3957,9 +3988,8 @@ export const DeviceUsageAnalyticsScreen: React.FC<DeviceUsageAnalyticsScreenProp
               {TABS.map(({ key, label, Icon }) => {
                 const active = activeTab === key;
                 return (
-                  <TouchableOpacity
+                  <Pressable
                     key={key}
-                    activeOpacity={0.8}
                     onPress={() => switchTab(key)}
                     style={{
                       flexDirection: 'row',
@@ -3981,7 +4011,7 @@ export const DeviceUsageAnalyticsScreen: React.FC<DeviceUsageAnalyticsScreenProp
                     >
                       {label}
                     </Text>
-                  </TouchableOpacity>
+                  </Pressable>
                 );
               })}
             </ScrollView>
@@ -3998,41 +4028,14 @@ export const DeviceUsageAnalyticsScreen: React.FC<DeviceUsageAnalyticsScreenProp
         contentContainerStyle={{
           paddingHorizontal: 14,
           paddingTop: 14,
-          paddingBottom: 48,
+          paddingBottom: Math.max(insets.bottom, 24) + 16,
           maxWidth: 960,
           width: '100%',
           alignSelf: 'center',
           gap: 14,
         }}
       >
-        <View
-          style={{
-            borderRadius: 18,
-            backgroundColor: theme.primarySoftBg,
-            borderWidth: 1,
-            borderColor: theme.primarySoftBorder,
-            paddingHorizontal: 14,
-            paddingVertical: 11,
-            gap: 10,
-          }}
-        >
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-            <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: theme.success }} />
-            <Text style={{ fontSize: 12, color: theme.primaryAccent, flex: 1 }}>
-              <Text style={{ fontWeight: '700' }}>Live device data</Text>
-              <Text style={{ opacity: 0.8 }}> · {syncStatusText}</Text>
-            </Text>
-          </View>
-          <TouchableOpacity
-            activeOpacity={0.8}
-            onPress={() => navigateTo('permissions')}
-            style={{ paddingHorizontal: 12, paddingVertical: 6, borderRadius: 10, backgroundColor: theme.primary, alignSelf: 'flex-start' }}
-          >
-            <Text style={{ fontSize: 11.5, fontWeight: '600', color: '#FFFFFF' }}>Data Access</Text>
-          </TouchableOpacity>
-        </View>
-
-        <Animated.View style={{ opacity: viewFadeAnim, gap: 14 }}>
+        <View style={{ gap: 14 }}>
           {view === 'dashboard' && (
             <>
               {/* Time Period Segmented Selector */}
@@ -4055,9 +4058,8 @@ export const DeviceUsageAnalyticsScreen: React.FC<DeviceUsageAnalyticsScreenProp
                   ] as { key: PeriodKey; label: string }[]).map((opt) => {
                     const active = period === opt.key;
                     return (
-                      <TouchableOpacity
+                      <Pressable
                         key={opt.key}
-                        activeOpacity={0.8}
                         onPress={() => {
                           setPeriod(opt.key);
                           setSelectedBarIndex(null);
@@ -4087,7 +4089,7 @@ export const DeviceUsageAnalyticsScreen: React.FC<DeviceUsageAnalyticsScreenProp
                         >
                           {opt.label}
                         </Text>
-                      </TouchableOpacity>
+                      </Pressable>
                     );
                   })}
                 </View>
@@ -4119,7 +4121,7 @@ export const DeviceUsageAnalyticsScreen: React.FC<DeviceUsageAnalyticsScreenProp
 
           {view === 'app-detail' && renderAppDetailView()}
           {view === 'permissions' && renderPermissionsView()}
-        </Animated.View>
+        </View>
       </ScrollView>
 
       {/* ================================================================= */}
@@ -4229,7 +4231,7 @@ export const DeviceUsageAnalyticsScreen: React.FC<DeviceUsageAnalyticsScreenProp
         onRequestClose={() => setCategoryModalOpen(false)}
       >
         <View style={styles.modalBackdrop}>
-          <Pressable style={StyleSheet.absoluteFillObject} onPress={() => setCategoryModalOpen(false)} />
+          <Pressable style={StyleSheet.absoluteFill} onPress={() => setCategoryModalOpen(false)} />
           <View
             style={[
               styles.bottomSheet,
@@ -4350,7 +4352,7 @@ export const DeviceUsageAnalyticsScreen: React.FC<DeviceUsageAnalyticsScreenProp
         onRequestClose={() => setFocusLockModalOpen(false)}
       >
         <View style={styles.modalBackdrop}>
-          <Pressable style={StyleSheet.absoluteFillObject} onPress={() => setFocusLockModalOpen(false)} />
+          <Pressable style={StyleSheet.absoluteFill} onPress={() => setFocusLockModalOpen(false)} />
           <View
             style={[
               styles.bottomSheet,
@@ -4464,7 +4466,7 @@ export const DeviceUsageAnalyticsScreen: React.FC<DeviceUsageAnalyticsScreenProp
           );
         })}
       </View>
-    </SafeAreaView>
+    </View>
   );
 };
 
