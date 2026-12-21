@@ -30,7 +30,6 @@ import {
   StyleSheet,
   StatusBar,
   Platform,
-  useColorScheme,
   useWindowDimensions,
   Share,
   AppState,
@@ -52,14 +51,12 @@ import Svg, {
 import {
   ArrowLeft,
   Moon,
-  Sun,
   RefreshCw,
   MoreVertical,
   ShieldCheck,
   SlidersHorizontal,
   Layers,
   Copy,
-  SunMoon,
   LayoutDashboard,
   Grid2x2,
   Bell,
@@ -104,35 +101,12 @@ import {
 import { deviceUsageAnalytics, type NativeAnalyticsPeriod } from '../src/services/deviceUsageAnalytics';
 import { getUserScopedStorageKey, useStore } from '../lib/store';
 import { FOCUS_LOCK_STORAGE_KEY } from '../lib/focusLockSnapshot';
+import { useTheme } from '../lib/theme';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
 /* ========================================================================= */
 /* OPTIONAL NATIVE MODULE SAFE WRAPPERS (ASYNC STORAGE & CLIPBOARD)          */
 /* ========================================================================= */
-
-const THEME_STORAGE_KEY = 'study_sakha_theme';
-
-async function loadSavedTheme(): Promise<'light' | 'dark' | null> {
-  try {
-    // eslint-disable-next-line @typescript-eslint/no-var-requires
-    const AsyncStorage = require('@react-native-async-storage/async-storage').default;
-    const val = await AsyncStorage.getItem(THEME_STORAGE_KEY);
-    if (val === 'light' || val === 'dark') return val;
-  } catch {
-    // Fallback gracefully when AsyncStorage is not linked.
-  }
-  return null;
-}
-
-async function saveThemePreference(theme: 'light' | 'dark'): Promise<void> {
-  try {
-    // eslint-disable-next-line @typescript-eslint/no-var-requires
-    const AsyncStorage = require('@react-native-async-storage/async-storage').default;
-    await AsyncStorage.setItem(THEME_STORAGE_KEY, theme);
-  } catch {
-    // Ignore storage unavailability
-  }
-}
 
 async function copyTextSafe(text: string): Promise<'copied' | 'shared' | 'failed'> {
   try {
@@ -1250,13 +1224,48 @@ export const DeviceUsageAnalyticsScreen: React.FC<DeviceUsageAnalyticsScreenProp
 }) => {
   const insets = useSafeAreaInsets();
   const { state } = useStore();
-  const systemScheme = useColorScheme();
+  const { scheme, colors } = useTheme();
   const { width: windowWidth } = useWindowDimensions();
   const isTablet = windowWidth >= 768;
 
-  // Theme State (Persisted via AsyncStorage when available)
-  const [isDark, setIsDark] = useState<boolean>(systemScheme === 'dark');
-  const theme = isDark ? DARK_THEME : LIGHT_THEME;
+  const isDark = scheme === 'dark';
+  const baseTheme = isDark ? DARK_THEME : LIGHT_THEME;
+  const theme: ThemePalette = {
+    ...baseTheme,
+    isDark,
+    primary: colors.brandPrimary,
+    primaryAccent: colors.brandPrimary,
+    primaryLight: colors.primaryLight,
+    primarySoftBg: colors.tint,
+    primarySoftBorder: `${colors.brandPrimary}55`,
+    secondary: colors.brandSecondary,
+    secondaryLight: colors.tealTint,
+    accent: colors.brandAccent,
+    accentLight: colors.accentSoft,
+    bg: colors.bg,
+    surface: colors.surface,
+    elevated: colors.surfaceAlt,
+    border: colors.border,
+    borderSubtle: `${colors.border}B8`,
+    text: colors.text,
+    textSecondary: colors.textSecondary,
+    textMuted: colors.textMuted,
+    success: colors.success,
+    successSoftBg: colors.successBackground,
+    successText: colors.success,
+    warning: colors.warning,
+    warningSoftBg: colors.warningBackground,
+    warningText: colors.warning,
+    danger: colors.danger,
+    dangerSoftBg: colors.dangerBackground,
+    dangerText: colors.danger,
+    ringTrack: colors.surfaceAlt,
+    barInactive: `${colors.brandPrimary}55`,
+    outsideBar: `${colors.textMuted}55`,
+    chartGrid: `${colors.border}55`,
+    tooltipBg: isDark ? colors.surfaceAlt : colors.text,
+    tooltipText: isDark ? colors.text : '#FFFFFF',
+  };
 
   // Navigation & Dashboard State
   const [view, setView] = useState<ViewKey>('dashboard');
@@ -1303,13 +1312,6 @@ export const DeviceUsageAnalyticsScreen: React.FC<DeviceUsageAnalyticsScreenProp
   const mainScrollRef = useRef<ScrollView>(null);
   const loadedPeriodCacheRef = useRef(new Set<PeriodKey>());
 
-  // Load persisted theme on mount
-  useEffect(() => {
-    loadSavedTheme().then((saved) => {
-      if (saved) setIsDark(saved === 'dark');
-    });
-  }, []);
-
   // Skeleton pulse animation loop while loading
   useEffect(() => {
     if (edgeMode !== 'loading') return;
@@ -1335,15 +1337,6 @@ export const DeviceUsageAnalyticsScreen: React.FC<DeviceUsageAnalyticsScreenProp
       setToasts((prev) => prev.filter((t) => t.id !== id));
     }, 2600);
   }, []);
-
-  const toggleTheme = useCallback(() => {
-    setIsDark((prev) => {
-      const next = !prev;
-      saveThemePreference(next ? 'dark' : 'light');
-      showToast(next ? 'Dark theme enabled' : 'Light theme enabled');
-      return next;
-    });
-  }, [showToast]);
 
   const loadLiveData = useCallback(async (requestedPeriod: PeriodKey = period) => {
     if (!loadedPeriodCacheRef.current.has(requestedPeriod)) setEdgeMode('loading');
@@ -3941,20 +3934,8 @@ export const DeviceUsageAnalyticsScreen: React.FC<DeviceUsageAnalyticsScreenProp
             </View>
           </View>
 
-          {/* Right: Theme, Refresh, More */}
+          {/* Right: Refresh, More */}
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 2 }}>
-            <TouchableOpacity
-              accessibilityLabel="Toggle Light or Dark Theme"
-              onPress={toggleTheme}
-              style={styles.iconBtn}
-            >
-              {isDark ? (
-                <Sun size={18} color={theme.textSecondary} />
-              ) : (
-                <Moon size={18} color={theme.textSecondary} />
-              )}
-            </TouchableOpacity>
-
             {headerMeta.showRefresh && (
               <TouchableOpacity
                 accessibilityLabel="Refresh analytics data"
@@ -4204,19 +4185,6 @@ export const DeviceUsageAnalyticsScreen: React.FC<DeviceUsageAnalyticsScreenProp
               </Text>
             </TouchableOpacity>
 
-            <TouchableOpacity
-              activeOpacity={0.75}
-              onPress={() => {
-                setMoreMenuOpen(false);
-                toggleTheme();
-              }}
-              style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 16, paddingVertical: 11 }}
-            >
-              <SunMoon size={16} color={theme.textMuted} />
-              <Text style={{ fontSize: 13.5, fontWeight: '600', color: theme.text }}>
-                Switch Appearance
-              </Text>
-            </TouchableOpacity>
           </View>
         </Pressable>
       </Modal>

@@ -42,17 +42,15 @@ import {
   StyleSheet,
   Text,
   TouchableOpacity,
-  useColorScheme,
   View,
 } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import Svg, { Circle, Line, Path, Rect } from 'react-native-svg';
+import { useTheme } from '../../lib/theme';
 
 /* ============================================================================
    1. TYPES & INTERFACES
    ============================================================================ */
-
-export type ThemeMode = 'light' | 'dark' | 'system';
 
 export interface NativeUninstallProtectionStatus {
   enabled: boolean;
@@ -105,8 +103,6 @@ export interface BlockStudySakhaUninstallProps {
   supabase?: SupabaseLikeClient;
   /** Trusted Control lock state (read-only lock when Controller is active) */
   trustedControl?: TrustedControlLockInfo;
-  /** Override theme or follow device light/dark mode */
-  themeMode?: ThemeMode;
   /** Optional offline flag from NetInfo; defaults to online unless network fails */
   isOffline?: boolean;
   /** Optional callback whenever protection status or layer count changes */
@@ -559,8 +555,9 @@ export function useUninstallProtection({
   const requestDeviceAdmin = useCallback(async () => {
     setLastError(null);
     const mod = assertAndroidNativeModule();
-    await mod.requestDeviceAdmin();
+    const activated = await mod.requestDeviceAdmin();
     await refreshNativeStatus();
+    return activated;
   }, [refreshNativeStatus]);
 
   // Layer 1: Deactivate Device Administrator (only when protection is OFF)
@@ -749,12 +746,11 @@ export const BlockStudySakhaUninstall: React.FC<BlockStudySakhaUninstallProps> =
     locked: false,
     controllerName: 'Trusted Controller',
   },
-  themeMode = 'system',
   isOffline: isOfflineProp = false,
   onStatusChange,
 }) => {
-  const systemScheme = useColorScheme();
-  const isDark = themeMode === 'dark' || (themeMode === 'system' && systemScheme === 'dark');
+  const { scheme } = useTheme();
+  const isDark = scheme === 'dark';
   const t = isDark ? DARK_TOKENS : LIGHT_TOKENS;
 
   const [sheetVisible, setSheetVisible] = useState(false);
@@ -920,8 +916,13 @@ export const BlockStudySakhaUninstall: React.FC<BlockStudySakhaUninstallProps> =
   const onConfirmDeviceAdmin = useCallback(async () => {
     setActiveSubPopup(null);
     try {
-      await requestDeviceAdmin();
-      showToast('Layer 1: Complete Android Device Admin prompt', 'primary');
+      const activated = await requestDeviceAdmin();
+      showToast(
+        activated
+          ? 'Device Administrator activated'
+          : 'Device Administrator not activated',
+        activated ? 'success' : 'warning'
+      );
     } catch (err: any) {
       showToast(err?.message || 'Device Admin prompt failed', 'danger');
     }

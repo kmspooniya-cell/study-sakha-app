@@ -21,6 +21,7 @@ import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
 import com.facebook.react.ReactPackage
 import com.facebook.react.bridge.*
+import com.facebook.react.bridge.ActivityEventListener
 import com.facebook.react.uimanager.ViewManager
 import android.util.Base64 as AndroidBase64
 import org.json.JSONObject
@@ -74,7 +75,19 @@ internal object UninstallGuardPrefs {
     }
 }
 
-class UninstallProtectionModule(private val reactCtx: ReactApplicationContext) : ReactContextBaseJavaModule(reactCtx) {
+class UninstallProtectionModule(private val reactCtx: ReactApplicationContext) :
+    ReactContextBaseJavaModule(reactCtx), ActivityEventListener {
+    companion object {
+        private const val REQUEST_ADD_DEVICE_ADMIN = 8217
+    }
+
+    private var deviceAdminPromise: Promise? = null
+    private var deviceAdminRequestPending = false
+
+    init {
+        reactCtx.addActivityEventListener(this)
+    }
+
     override fun getName() = "UninstallProtectionModule"
 
     private val dpm get() = reactCtx.getSystemService(Context.DEVICE_POLICY_SERVICE) as DevicePolicyManager
@@ -108,15 +121,43 @@ class UninstallProtectionModule(private val reactCtx: ReactApplicationContext) :
     }
 
     @ReactMethod fun requestDeviceAdmin(promise: Promise) {
-        if (dpm.isAdminActive(adminComponent)) { promise.resolve(true); return }
+        if (dpm.isAdminActive(adminComponent)) {
+            promise.resolve(true)
+            return
+        }
+        if (deviceAdminRequestPending) {
+            promise.reject("DEVICE_ADMIN_REQUEST_PENDING", "A Device Administrator request is already open.")
+            return
+        }
+        val activity = reactCtx.currentActivity
+        if (activity == null) {
+            promise.reject("NO_ACTIVITY", "Study Sakha cannot open Device Administrator settings right now.")
+            return
+        }
         val intent = Intent(DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN).apply {
             putExtra(DevicePolicyManager.EXTRA_DEVICE_ADMIN, adminComponent)
             putExtra(DevicePolicyManager.EXTRA_ADD_EXPLANATION, "Blocks direct uninstallation of Study Sakha from Home Screen and Play Store.")
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
-        reactCtx.startActivity(intent)
-        promise.resolve(true)
+        deviceAdminPromise = promise
+        deviceAdminRequestPending = true
+        try {
+            activity.startActivityForResult(intent, REQUEST_ADD_DEVICE_ADMIN)
+        } catch (error: Throwable) {
+            deviceAdminRequestPending = false
+            deviceAdminPromise = null
+            promise.reject("DEVICE_ADMIN_REQUEST_FAILED", error.message ?: "Could not open Device Administrator.")
+        }
     }
+
+    override fun onActivityResult(activity: Activity, requestCode: Int, resultCode: Int, data: Intent?) {
+        if (requestCode != REQUEST_ADD_DEVICE_ADMIN) return
+        deviceAdminRequestPending = false
+        val promise = deviceAdminPromise
+        deviceAdminPromise = null
+        promise?.resolve(dpm.isAdminActive(adminComponent))
+    }
+
+    override fun onNewIntent(intent: Intent) = Unit
 
     @ReactMethod fun removeDeviceAdmin(promise: Promise) {
         if (UninstallGuardPrefs.isGuardEnabled(reactCtx)) { promise.reject("GUARD_ACTIVE", "Turn OFF Uninstall Protection first."); return }
@@ -206,8 +247,12 @@ class FocusAccessibilityGuard : AccessibilityService() {
         if (event?.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED || !UninstallGuardPrefs.isGuardEnabled(this)) return
         val pkg = event.packageName?.toString() ?: return
         val cls = event.className?.toString() ?: ""
+        val dpm = getSystemService(Context.DEVICE_POLICY_SERVICE) as DevicePolicyManager
+        val adminComponent = ComponentName(this, StudySakhaAdminReceiver::class.java)
+        val isAdminActive = dpm.isAdminActive(adminComponent)
         val settingsTamper = pkg == "com.android.settings" && (
-            cls.contains("DeviceAdminAdd", true) || cls.contains("DeviceAdminSettings", true) ||
+            (cls.contains("DeviceAdminAdd", true) && isAdminActive) ||
+            (cls.contains("DeviceAdminSettings", true) && isAdminActive) ||
             cls.contains("InstalledAppDetails", true) || cls.contains("ManageApplications", true) ||
             (cls.contains("SubSettings", true) && containsStudySakhaText(rootInActiveWindow)))
         val packageInstaller = pkg == "com.google.android.packageinstaller" || pkg == "com.android.packageinstaller"

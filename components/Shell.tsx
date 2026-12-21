@@ -369,7 +369,7 @@ backgroundColor: pressed ? colors.surfaceInteractive : 'transparent',
 export function AppBottomNav({ active }: { active: NavKey }) {
 const nav = useNavigation<AppNavigation>();
 const insets = useSafeAreaInsets();
-const { colors } = useTheme();
+const { colors, scheme } = useTheme();
 const { state } = useStore();
 const language = state.settings.language;
 const { width } = useWindowDimensions();
@@ -379,7 +379,7 @@ const routeName = key === 'Dashboard' ? 'DashboardRoot' : key;
 navigateToRoute(nav, routeName);
 };
 
-const glassBackground = colors.bg === '#0C1220' ? 'rgba(20,28,46,0.94)' : 'rgba(255,255,255,0.88)';
+const glassBackground = scheme === 'dark' ? colors.surface : 'rgba(255,255,255,0.88)';
 const inactive = colors.textMuted;
 return (
 <View testID="app-bottom-nav" style={{ backgroundColor: glassBackground, borderTopWidth: 1, borderTopColor: `${colors.border}CC`, paddingTop: 6, paddingBottom: Math.max(insets.bottom, 6), ...shadow(colors, 2) }}>
@@ -423,6 +423,7 @@ appHeaderActions,
 customHeader,
 fitContentToBottomNav = false,
 hideChrome = false,
+hideBottomNav = false,
 onAndroidBack,
 }: {
 active: NavKey;
@@ -437,6 +438,7 @@ appHeaderActions?: React.ReactNode;
 customHeader?: React.ReactNode;
 fitContentToBottomNav?: boolean;
 hideChrome?: boolean;
+hideBottomNav?: boolean;
 onAndroidBack?: () => boolean;
 }) {
 const { colors, layoutDensity } = useTheme();
@@ -721,7 +723,7 @@ return (
 </View>
 )}
 </View>
-{!keyboardVisible ? <AppBottomNav active={active} /> : null}
+{!hideBottomNav && !keyboardVisible ? <AppBottomNav active={active} /> : null}
 </View>
 );
 }

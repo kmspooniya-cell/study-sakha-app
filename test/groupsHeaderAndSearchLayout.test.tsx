@@ -171,6 +171,7 @@ jest.mock('react-native-svg', () => {
     Rect: Comp,
     Circle: Comp,
     Path: Comp,
+    Pattern: Comp,
     Ellipse: Comp,
     G: Comp,
     Line: Comp,
@@ -584,5 +585,41 @@ describe('Groups screen dedicated header and search layout', () => {
     expect(otherScreenView.getByLabelText('Toggle theme')).toBeTruthy();
     expect(otherScreenView.getByLabelText('Notifications')).toBeTruthy();
     expect(otherScreenView.queryByLabelText('Go back')).toBeNull();
+  });
+
+  it('renders Group Details without Learn Together or Events tabs and preserves remaining tabs in light and dark themes', async () => {
+    for (const mode of ['light', 'dark'] as const) {
+      mockStoreState.settings.themeMode = mode;
+      const view = renderWithRealShell(<GroupsScreen />);
+
+      await waitFor(() => {
+        expect(view.getByText('RAS Mains Warriors')).toBeTruthy();
+      });
+
+      await act(async () => {
+        fireEvent.press(view.getByText('RAS Mains Warriors'));
+        await Promise.resolve();
+      });
+
+      await waitFor(() => {
+        expect(view.getByRole('tab', { name: /Live Study/i })).toBeTruthy();
+      });
+
+      expect(view.queryByRole('tab', { name: /Learn Together/i })).toBeNull();
+      expect(view.queryByRole('tab', { name: /Events/i })).toBeNull();
+
+      for (const tabLabel of ['Live Study', 'Chat', 'Goals', 'Members', 'Insights']) {
+        const tab = view.getByRole('tab', { name: new RegExp(tabLabel, 'i') });
+        expect(tab).toBeTruthy();
+        await act(async () => {
+          fireEvent.press(tab);
+          await Promise.resolve();
+        });
+        expect(tab.props.accessibilityState?.selected).toBe(true);
+      }
+
+      view.unmount();
+    }
+    mockStoreState.settings.themeMode = 'light';
   });
 });

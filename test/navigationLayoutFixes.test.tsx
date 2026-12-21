@@ -230,6 +230,19 @@ describe('Bottom navigation layout, Dashboard Focus Lock cleanup, and Settings b
     listenerSpy.mockRestore();
   });
 
+  it('supports explicitly hiding AppBottomNav for dedicated full-screen routes', () => {
+    const view = render(
+      withProviders(
+        <Shell active="StudyPlanner" title="" scroll={false} hideBottomNav>
+          <Text>Study Planner</Text>
+        </Shell>
+      )
+    );
+
+    expect(view.getByText('Study Planner')).toBeTruthy();
+    expect(view.queryByTestId('app-bottom-nav')).toBeNull();
+  });
+
   it('removes the duplicate standalone Focus Lock card from DashboardScreen while keeping Study Planner Focus Lock', () => {
     const view = render(withProviders(<DashboardScreen />));
 

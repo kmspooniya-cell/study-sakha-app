@@ -4,7 +4,7 @@
     "slug": "agon-preview",
     "version": "1.0.0",
     "orientation": "default",
-    "icon": "./assets/mascot/study-sakha-mascot.png",
+    "icon": "./assets/logo/study-sakha-icon.png",
     "userInterfaceStyle": "automatic",
     "ios": {
       "supportsTablet": true
@@ -12,7 +12,7 @@
     "android": {
       "adaptiveIcon": {
         "backgroundColor": "#243B80",
-        "foregroundImage": "./assets/mascot/study-sakha-mascot.png"
+        "foregroundImage": "./assets/logo/study-sakha-adaptive-foreground.png"
       },
       "predictiveBackGestureEnabled": false,
       "softwareKeyboardLayoutMode": "resize",
@@ -56,7 +56,7 @@
       [
         "expo-splash-screen",
         {
-          "image": "./assets/mascot/study-sakha-mascot.png",
+          "image": "./assets/logo/study-sakha-splash.png",
           "resizeMode": "contain",
           "backgroundColor": "#111A3B"
         }

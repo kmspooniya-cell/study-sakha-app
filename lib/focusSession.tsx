@@ -957,7 +957,7 @@ export function FocusSessionProvider({
 
   const requestEndSession = useCallback((now = Date.now(), callbacks?: CompleteCallbacks) => {
     const current = sessionRef.current;
-    if (!current || current.pendingRecord || finalizing.current) return;
+    if (!current || current.pendingRecord || current.endRequested || finalizing.current) return;
     const focusedMilliseconds = getFocusedMilliseconds({
       accumulatedMilliseconds: current.focusedMilliseconds,
       startedAtMilliseconds: current.focusSegmentStartedAt,
@@ -1022,14 +1022,20 @@ export function FocusSessionProvider({
       endRequested: true,
     };
     commitSession(frozen);
-    setEndConfirmationVisible(true);
-    setResumeAfterEndConfirmation(wasRunning);
     setSaveError('');
     if (wasRunning) publishRoomUpdate(frozen, 'paused', 'pause', now);
-    void persistSession(frozen).catch((error: unknown) => {
-      console.error('Focus session state could not be saved:', error);
-      setSaveError(error instanceof Error ? error.message : 'Focus session state could not be saved.');
-    });
+    void persistSession(frozen).then(
+      () => {
+        setEndConfirmationVisible(true);
+        setResumeAfterEndConfirmation(wasRunning);
+      },
+      (error: unknown) => {
+        console.error('Focus session state could not be saved:', error);
+        setSaveError(error instanceof Error ? error.message : 'Focus session state could not be saved.');
+        setEndConfirmationVisible(true);
+        setResumeAfterEndConfirmation(wasRunning);
+      },
+    );
   }, [commitSession, completeSession, persistSession, publishRoomUpdate]);
 
   const startSession = useCallback((

@@ -3784,7 +3784,7 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
   /* MAIN RENDER                                                             */
   /* ----------------------------------------------------------------------- */
   return (
-    <Shell active="StudyPlanner" title="" scroll={false} contentPadding={0} customHeader={studyPlannerHeader}>
+    <Shell active="StudyPlanner" title="" scroll={false} contentPadding={0} customHeader={studyPlannerHeader} hideBottomNav>
       <View style={[styles.root, { backgroundColor: theme.bgBody }]}>
       {plannerRecoveredCount > 0 && plannerRecoveryCount === 0 && (
         <SSDSSurface

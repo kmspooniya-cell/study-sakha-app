@@ -37,13 +37,13 @@ describe('Alarm Module UI Refactor & Native System Ringtone Integration', () => 
     expect(alarmModule).toContain("backgroundColor: 'transparent'");
   });
 
-  it('3. centers a circular + FAB directly above the fixed bottom nav and removes bottom-left Add Alarm pill', () => {
+  it('3. centers a circular + FAB and does not inject the global bottom nav', () => {
     expect(alarmModule).toContain('testID="alarm-fab-add"');
     expect(alarmModule).not.toContain('fabWrap:');
     expect(alarmModule).not.toContain('renderAlarmBottomNav');
     expect(alarmModule).toContain('globalBottomNav');
-    expect(alarmScreen).toContain("from '../components/Shell'");
-    expect(alarmScreen).toContain('<AppBottomNav active="Dashboard" />');
+    expect(alarmScreen).not.toContain("globalBottomNav=");
+    expect(alarmScreen).not.toContain("from '../components/Shell'");
   });
 
   it('4. aligns UI alarm categories to Wake-up, Study, and Bedtime with legacy normalization', () => {

@@ -383,9 +383,16 @@ export function ActiveSessionBar({
           ) : (
             <Pressable
               testID="focus-bubble-collapsed"
-              onPress={() => setExpanded(true)}
+              onPress={() => {
+                if (onPressBackToFocus) {
+                  setExpanded(false);
+                  onPressBackToFocus();
+                  return;
+                }
+                setExpanded(true);
+              }}
               accessibilityRole="button"
-              accessibilityLabel="Expand active focus timer bubble"
+              accessibilityLabel={onPressBackToFocus ? 'Back to Focus' : 'Expand active focus timer bubble'}
               style={({ pressed }) => [
                 styles.collapsedButton,
                 { opacity: pressed ? 0.84 : 1 },

@@ -59,8 +59,6 @@ import {
   ChevronLeft,
   ChevronRight,
   ChevronDown,
-  Sun,
-  Moon,
   Check,
   X,
   Calendar,
@@ -2089,16 +2087,6 @@ export default function FocusLockScreen() {
         }
         setScreen('home');
       }}
-      rightActions={
-        <View style={styles.rowGap8}>
-          <SSDSIconButton
-            icon={isDark ? Sun : Moon}
-            label={isDark ? 'Switch to light theme' : 'Switch to dark theme'}
-            size="small"
-            onPress={() => dispatch({ type: 'settings', patch: { themeMode: isDark ? 'light' : 'dark' } })}
-          />
-        </View>
-      }
     />
   );
 
@@ -2115,16 +2103,6 @@ export default function FocusLockScreen() {
               title="Focus Lock"
               subtitle="Choose apps and check Android protection"
               onBackPress={() => navigation.goBack()}
-              rightActions={
-                <View style={styles.rowGap8}>
-                  <SSDSIconButton
-                    icon={isDark ? Sun : Moon}
-                    label={isDark ? 'Switch to light theme' : 'Switch to dark theme'}
-                    size="small"
-                    onPress={() => dispatch({ type: 'settings', patch: { themeMode: isDark ? 'light' : 'dark' } })}
-                  />
-                </View>
-              }
             />
             {/* SCROLLABLE DASHBOARD BODY */}
             <ScrollView contentContainerStyle={styles.scrollBody} showsVerticalScrollIndicator={false}>
@@ -2185,7 +2163,6 @@ export default function FocusLockScreen() {
                   locked: trustedControlLocked !== false,
                   controllerName: trustedControlLocked === null ? 'Trusted Control status unavailable' : 'Trusted Controller',
                 }}
-                themeMode={state.settings.themeMode}
                 isOffline={false}
                 onStatusChange={handleUninstallStatusChange}
               />
@@ -2601,12 +2578,6 @@ export default function FocusLockScreen() {
                     <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: theme.teal }} />
                     <Text style={[styles.text10Bold, { color: theme.teal }]}>Studying</Text>
                   </View>
-                  <SSDSIconButton
-                    icon={isDark ? Sun : Moon}
-                    label={isDark ? 'Switch to light theme' : 'Switch to dark theme'}
-                    size="small"
-                    onPress={() => dispatch({ type: 'settings', patch: { themeMode: isDark ? 'light' : 'dark' } })}
-                  />
                 </View>
               }
             />

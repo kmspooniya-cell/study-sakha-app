@@ -108,7 +108,13 @@ const SAFE_METRICS = {
   insets: { top: 44, left: 0, right: 0, bottom: 34 },
 };
 
-function BubbleHarness({ onBackToFocus = jest.fn() }: { onBackToFocus?: () => void }) {
+function BubbleHarness({
+  onBackToFocus,
+  withBackToFocus = false,
+}: {
+  onBackToFocus?: () => void;
+  withBackToFocus?: boolean;
+}) {
   const focus = useFocusSession();
   const [route, setRoute] = React.useState<'DashboardRoot' | 'Library' | 'FocusCenter'>('DashboardRoot');
 
@@ -139,10 +145,12 @@ function BubbleHarness({ onBackToFocus = jest.fn() }: { onBackToFocus?: () => vo
       <ActiveSessionBar
         visible={true}
         currentRouteName={route}
-        onPressBackToFocus={() => {
-          onBackToFocus();
-          setRoute('FocusCenter');
-        }}
+        onPressBackToFocus={withBackToFocus
+          ? () => {
+              onBackToFocus?.();
+              setRoute('FocusCenter');
+            }
+          : undefined}
       />
     </SafeAreaProvider>
   );
@@ -186,7 +194,6 @@ describe('Smart Draggable Floating Focus Bubble', () => {
     expect(view.getByTestId('focus-bubble-expanded')).toBeTruthy();
     expect(view.getByText('25:00')).toBeTruthy();
     expect(view.getByLabelText('Pause active focus session')).toBeTruthy();
-    expect(view.getByLabelText('Back to Focus')).toBeTruthy();
 
     // Advance 2 seconds (clock ticks 25:00 -> 24:58): still expanded!
     act(() => jest.advanceTimersByTime(2000));
@@ -220,11 +227,11 @@ describe('Smart Draggable Floating Focus Bubble', () => {
     view.unmount();
   });
 
-  it('pauses and resumes the real focus session and navigates Back to Focus without creating duplicates', async () => {
+  it('reopens the real focus session from the collapsed bubble without creating duplicates', async () => {
     const onBackToFocus = jest.fn();
     const view = render(
       <FocusSessionProvider>
-        <BubbleHarness onBackToFocus={onBackToFocus} />
+        <BubbleHarness onBackToFocus={onBackToFocus} withBackToFocus />
       </FocusSessionProvider>,
     );
     await act(async () => { await Promise.resolve(); });
@@ -232,18 +239,6 @@ describe('Smart Draggable Floating Focus Bubble', () => {
     fireEvent.press(view.getByTestId('start-session'));
     const sessionId = view.getByTestId('session-id').props.children;
     fireEvent.press(view.getByTestId('focus-bubble-collapsed'));
-
-    // Pause real session
-    fireEvent.press(view.getByLabelText('Pause active focus session'));
-    expect(view.getByTestId('session-phase').props.children).toBe('paused');
-    expect(view.getByLabelText('Resume active focus session')).toBeTruthy();
-
-    // Resume real session
-    fireEvent.press(view.getByLabelText('Resume active focus session'));
-    expect(view.getByTestId('session-phase').props.children).toBe('focus');
-
-    // Back to Focus navigates and hides bubble on FocusCenter while keeping same session
-    fireEvent.press(view.getByLabelText('Back to Focus'));
     expect(onBackToFocus).toHaveBeenCalledTimes(1);
     expect(view.getByTestId('session-id').props.children).toBe(sessionId);
     expect(view.queryByTestId('active-session-bar')).toBeNull();

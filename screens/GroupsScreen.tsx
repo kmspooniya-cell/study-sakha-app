@@ -43,7 +43,6 @@ import {
   MessageCircle,
   Target,
   BookOpen,
-  Calendar,
   ChartNoAxesCombined,
   ChevronLeft,
   ChevronDown,
@@ -52,8 +51,6 @@ import {
   X,
   Award,
   FileText,
-  Bookmark,
-  ThumbsUp,
   Send,
   Flag,
   AlertTriangle,
@@ -64,7 +61,6 @@ import {
   Zap,
   HeartHandshake,
   Hash,
-  Paperclip,
   CheckSquare,
   Download,
   Eye,
@@ -317,50 +313,6 @@ interface GoalItem {
   userTarget: number;
   deadline: string;
 }
-
-interface EventItem {
-  id: string;
-  title: string;
-  type: string;
-  date: string;
-  dayNum: string;
-  month: string;
-  time: string;
-  countdown: string;
-  host: string;
-  description: string;
-  goingCount: number;
-  limit: number;
-  rsvp: string | null;
-  reminder: boolean;
-  isPast: boolean;
-}
-
-interface DoubtItem {
-  id: string;
-  isDoubtOfDay: boolean;
-  status: 'Solved' | 'Unsolved';
-  subject: string;
-  topic: string;
-  title: string;
-  body: string;
-  author: string;
-  time: string;
-  votes: number;
-  voted: boolean;
-  bestAnswer: { author: string; text: string } | null;
-  answersCount: number;
-}
-
-type GroupResource = {
-  id: string;
-  title: string;
-  type: string;
-  subject: string;
-  size: string;
-  uploader: string;
-  bookmarked: boolean;
-};
 
 type GroupMemberRecord = {
   id: string;
@@ -722,174 +674,6 @@ const CHAT_CHANNELS: ChatChannelDef[] = [
   ],
 }; */
 
-/* const INITIAL_EVENTS: EventItem[] = [
-  {
-    id: 'ev1',
-    title: 'RAS Paper-II Answer Writing Sprint',
-    type: 'Answer Writing Session',
-    date: 'Nov 20, 2026',
-    dayNum: '20',
-    month: 'NOV',
-    time: '07:00 PM – 08:30 PM',
-    countdown: 'Starts in 19h 40m',
-    host: 'Dr. Rajesh Sharma (Mentor)',
-    description:
-      '3 questions (50, 100, 100 words) from Rajasthan Geography & Science-Tech followed by 30 mins live peer evaluation.',
-    goingCount: 28,
-    limit: 40,
-    rsvp: 'Going',
-    reminder: true,
-    isPast: false,
-  },
-  {
-    id: 'ev2',
-    title: 'Weekly Full-Length Mock & Analysis',
-    type: 'Weekly Mock Test',
-    date: 'Nov 22, 2026',
-    dayNum: '22',
-    month: 'NOV',
-    time: '10:00 AM – 01:00 PM',
-    countdown: 'In 2 days',
-    host: 'Priya Mathur (Admin)',
-    description:
-      'Strict 3-hour simulated sitting in Exam Marathon Room. AI Weak Topic Detection runs automatically after score upload.',
-    goingCount: 35,
-    limit: 50,
-    rsvp: 'Interested',
-    reminder: true,
-    isPast: false,
-  },
-  {
-    id: 'ev3',
-    title: 'November Current Affairs Rapid Revision',
-    type: 'Current Affairs Discussion',
-    date: 'Nov 24, 2026',
-    dayNum: '24',
-    month: 'NOV',
-    time: '08:30 PM – 09:30 PM',
-    countdown: 'In 4 days',
-    host: 'Aarav Singh (Owner)',
-    description:
-      'Covering Sujas Rajasthan highlights, RBI Monetary Policy, and major national schemes.',
-    goingCount: 19,
-    limit: 50,
-    rsvp: null,
-    reminder: false,
-    isPast: false,
-  },
-  {
-    id: 'ev4',
-    title: 'Polity Constitutional Bodies Revision',
-    type: 'Daily Revision',
-    date: 'Nov 16, 2026',
-    dayNum: '16',
-    month: 'NOV',
-    time: '08:00 PM – 09:00 PM',
-    countdown: 'Completed',
-    host: 'Priya Mathur (Admin)',
-    description: 'Completed with 34 attendees and 42 shared flashcards.',
-    goingCount: 34,
-    limit: 50,
-    rsvp: 'Going',
-    reminder: false,
-    isPast: true,
-  },
-]; */
-
-/* const INITIAL_DOUBTS: DoubtItem[] = [
-  {
-    id: 'd1',
-    isDoubtOfDay: true,
-    status: 'Solved',
-    subject: 'Polity',
-    topic: 'Emergency Provisions',
-    title: 'How to concisely contrast Article 356 vs Article 365 in a 50-word RAS Mains answer?',
-    body: 'I always exceed the word limit when explaining the President’s Rule trigger under Art. 365. What keywords fetch maximum marks?',
-    author: 'Neha Choudhary',
-    time: '3h ago',
-    votes: 18,
-    voted: false,
-    bestAnswer: {
-      author: 'Dr. Rajesh Sharma (Mentor)',
-      text: 'Use a 2-column micro-table: Art. 356 = Failure of constitutional machinery (Governor report or otherwise). Art. 365 = Non-compliance with Union executive directions, which creates a lawful presumption for invoking Art. 356. Cite S.R. Bommai (1994) in 1 line.',
-    },
-    answersCount: 4,
-  },
-  {
-    id: 'd2',
-    isDoubtOfDay: false,
-    status: 'Unsolved',
-    subject: 'Rajasthan Economy',
-    topic: 'GSDP & Inflation',
-    title: 'Constant vs Current prices share of Agriculture sector in Economic Review 2025–26?',
-    body: 'Seeing two slightly different percentages in coaching compilations. Can someone verify from the official Directorate of Economics PDF?',
-    author: 'Vikram Rathore',
-    time: '5h ago',
-    votes: 9,
-    voted: true,
-    bestAnswer: null,
-    answersCount: 2,
-  },
-];
-
-*/
-/* const PYQ_LIST_FIXTURE = [
-  {
-    id: 'pyq1',
-    examYear: 'RAS Prelims 2023',
-    subject: 'Rajasthan Art & Culture',
-    question:
-      'Which historical fort of Rajasthan is popularly known as "Garh Bithli" and was praised by Bishop Heber as the "Gibraltar of the East"?',
-    options: ['Mehrangarh Fort', 'Taragarh Fort (Ajmer)', 'Chittorgarh Fort', 'Kumbhalgarh Fort'],
-    correctIndex: 1,
-    explanation:
-      'Taragarh Fort in Ajmer was built by Ajayraj Chauhan on the Bithli hill, giving it the name "Garh Bithli". Note: Do not confuse it with Taragarh Fort in Bundi.',
-    memberNotesCount: 14,
-  },
-  {
-    id: 'pyq2',
-    examYear: 'UPSC CSE 2024',
-    subject: 'Indian Polity',
-    question:
-      'Under the Indian Constitution, the power to increase the number of judges in the Supreme Court of India is vested in:',
-    options: ['The President of India', 'The Parliament', 'The Chief Justice of India', 'The Law Commission'],
-    correctIndex: 1,
-    explanation:
-      'Article 124(1) empowers Parliament by law to prescribe a larger number of Supreme Court judges. Currently the sanctioned strength is 34 (1 CJI + 33 Judges).',
-    memberNotesCount: 22,
-  },
-]; */
-const PYQ_LIST: Array<{ id: string; examYear: string; subject: string; question: string; options: string[]; correctIndex: number; explanation: string; memberNotesCount: number }> = [];
-
-/* const SHARED_RESOURCES = [
-  { id: 'r1', title: 'Rajasthan Economic Review 2025–26 Short Notes', type: 'PDF', subject: 'Economy', size: '4.2 MB · 28 pages', uploader: 'Priya Mathur', bookmarked: true },
-  { id: 'r2', title: 'Prajamandal Movements Chronology Mindmap', type: 'Note', subject: 'History', size: '1.1 MB · 4 pages', uploader: 'Aarav Singh', bookmarked: false },
-  { id: 'r3', title: 'Sujas Monthly Official Bulletin — Oct 2026', type: 'Link', subject: 'Current Affairs', size: 'DIPR Rajasthan Portal', uploader: 'Dr. Rajesh', bookmarked: true },
-  { id: 'r4', title: 'Polity Articles 12–51 High-Yield Revision Sheet', type: 'PDF', subject: 'Polity', size: '1.8 MB · 12 pages', uploader: 'Kavita Deora', bookmarked: false },
-]; */
-
-/* const FLASHCARD_DECK_FIXTURE = [
-  {
-    id: 'fc1',
-    subject: 'Polity',
-    front: '73rd Constitutional Amendment Act (1992)',
-    back: 'Added Part IX (Articles 243 to 243O) and 11th Schedule (29 functional items) granting constitutional status to Panchayati Raj Institutions.',
-  },
-  {
-    id: 'fc2',
-    subject: 'Rajasthan GK',
-    front: 'Bijolia Peasant Movement (1897–1941)',
-    back: 'Longest non-violent peasant movement in India (44 years) in Mewar. Led sequentially by Sadhu Sitaram Das, Vijay Singh Pathik, and Manikyalal Verma.',
-  },
-  {
-    id: 'fc3',
-    subject: 'Economy',
-    front: 'Repo Rate vs Reverse Repo Rate',
-    back: 'Repo Rate: Rate at which RBI lends short-term funds to commercial banks against securities. Reverse Repo: Rate at which RBI absorbs liquidity from banks.',
-  },
-]; */
-const FLASHCARD_DECK: Array<{ id: string; subject: string; front: string; back: string }> = [];
-
 /* const MEMBERS_DATA = [
   { id: 'u1', name: 'Aarav Singh', initials: 'AS', role: 'Owner', streak: 19, goalPct: 92, pyqAcc: 86, helpfulVotes: 34, status: 'studying', exam: 'RAS 2026', slot: 'Morning (5–10 AM)' },
   { id: 'u2', name: 'Priya Mathur', initials: 'PM', role: 'Admin', streak: 24, goalPct: 95, pyqAcc: 89, helpfulVotes: 48, status: 'studying', exam: 'RAS 2026', slot: 'Morning (5–10 AM)' },
@@ -1052,29 +836,10 @@ interface SelectionOption {
 }
 
 type SelectionSheetKind =
-  | 'learn-categories'
-  | 'learn-filters'
-  | 'learn-compose-subject'
   | 'members-categories'
   | 'members-filters'
   | 'insights-categories'
   | 'leaderboard-categories';
-
-const LEARN_MODULE_OPTIONS: SelectionOption[] = [
-  { value: 'doubts', label: 'Doubt Board' },
-  { value: 'pyqs', label: 'PYQ Discussion' },
-  { value: 'resources', label: 'Resources' },
-  { value: 'quiz', label: 'Quiz Battle' },
-  { value: 'flashcards', label: 'Flashcards' },
-  { value: 'answer', label: 'Answer Writing' },
-];
-
-const DOUBT_SUBJECT_OPTIONS: SelectionOption[] = [
-  { value: 'Polity', label: 'Polity' },
-  { value: 'Rajasthan Economy', label: 'Rajasthan Economy' },
-  { value: 'Rajasthan History', label: 'Rajasthan History' },
-  { value: 'Science & Tech', label: 'Science & Tech' },
-];
 
 const MEMBER_FILTER_OPTIONS: SelectionOption[] = [
   { value: 'All', label: 'All members' },
@@ -1638,28 +1403,9 @@ export default function StudySakhaGroupsRN() {
   const [dailyPledge, setDailyPledge] = useState<{ id: string; label: string; done: boolean }[]>([]);
   const [newPledge, setNewPledge] = useState('');
 
-  // Learn Together State
-  const [learnModule, setLearnModule] = useState('doubts');
-  const [doubts, setDoubts] = useState<DoubtItem[]>([]);
-  const [newDoubtTitle, setNewDoubtTitle] = useState('');
-  const [doubtSubject, setDoubtSubject] = useState('Polity');
-  const [selectedDoubtSubjects, setSelectedDoubtSubjects] = useState<string[]>([]);
-  const [doubtFilter, setDoubtFilter] = useState('All');
-  const [answerDrafts, setAnswerDrafts] = useState<Record<string, string>>({});
-  const [answeringDoubtId, setAnsweringDoubtId] = useState<string | null>(null);
-  const [pyqSelections, setPyqSelections] = useState<Record<string, number>>({});
-  const [resources, setResources] = useState<GroupResource[]>([]);
-  const [quizAnswer, setQuizAnswer] = useState<number | null>(null);
-  const [flashcardIdx, setFlashcardIdx] = useState(0);
-  const [flashcardFlipped, setFlashcardFlipped] = useState(false);
-  const [showModelAnswer, setShowModelAnswer] = useState(false);
   const [liveRoomCategory, setLiveRoomCategory] = useState('focus');
   const [selectionSheet, setSelectionSheet] = useState<SelectionSheetKind | null>(null);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  // Events State
-  const [events, setEvents] = useState<EventItem[]>([]);
-  const [eventView, setEventView] = useState<'upcoming' | 'calendar' | 'past'>('upcoming');
 
   // Members & Insights Sub-tabs
   const [membersSubTab, setMembersSubTab] = useState('directory');
@@ -3792,13 +3538,6 @@ export default function StudySakhaGroupsRN() {
     ]
   );
 
-  const handleCreateQuizInChat = useCallback(() => {
-    cameFromChatRef.current = true;
-    setLearnModule('quiz');
-    setDetailTab('learn');
-    showToast('Opened Quiz Battle in Learn Together.');
-  }, [showToast]);
-
   const handleStudyInviteInChat = useCallback(() => {
     const roomName = activeRoom?.name ?? 'Silent Focus Hall';
     setChatInput((prev) => {
@@ -3858,24 +3597,8 @@ export default function StudySakhaGroupsRN() {
   const handleSaveAttachmentToResources = useCallback((msg: ChatMessageItem) => {
     const attachment = msg.attachment;
     if (!attachment || !selectedGroup) return;
-    setResources((prev) =>
-      prev.some((resource) => resource.id === `chat-${msg.id}`)
-        ? prev
-        : [
-            ...prev,
-            {
-              id: `chat-${msg.id}`,
-              title: attachment.name,
-              type: attachment.kind === 'image' ? 'Image' : 'PDF',
-              subject: selectedGroup.subject,
-              size: attachment.size,
-              uploader: msg.sender,
-              bookmarked: true,
-            },
-          ]
-    );
     showToast('Saved to group resources.');
-  }, [selectedGroup]);
+  }, [selectedGroup, showToast]);
 
   const handlePollVote = (channelId: string, msgId: string, optionId: string) => {
     const targetBucketKey = getGroupChatBucketKey(selectedGroupId, channelId);
@@ -3953,14 +3676,14 @@ export default function StudySakhaGroupsRN() {
     let actionTab = 'goals';
     if (q.toLowerCase().includes('quiz')) {
       title = '10-Question Weak-Topic Quiz';
-      actionLabel = 'Start 10-Min Quiz';
-      actionTab = 'learn';
+      actionLabel = 'Save to Group Planner';
+      actionTab = 'goals';
       reply =
-        'Generated 10-Question Weak-Topic Quiz: 4 Qs on Monetary Policy & RBI Tools, 3 Qs on Article 356/365, and 3 Qs on Mewar Prajamandal. Ready to launch in Learn Together → Quiz Battle.';
+        'Generated 10-Question Weak-Topic Quiz: 4 Qs on Monetary Policy & RBI Tools, 3 Qs on Article 356/365, and 3 Qs on Mewar Prajamandal.';
     } else if (q.toLowerCase().includes('summarize') || q.toLowerCase().includes('pyq')) {
       title = 'Weekly PYQ Summary';
-      actionLabel = 'Pin Summary to Resources';
-      actionTab = 'learn';
+      actionLabel = 'Save to Group Planner';
+      actionTab = 'goals';
       reply =
         'Weekly PYQ Summary: Your group solved 1,240 PYQs with 84% accuracy. Most discussed trap: confusing Taragarh (Ajmer) with Taragarh (Bundi).';
     } else if (q.toLowerCase().includes('revision') || q.toLowerCase().includes('plan')) {
@@ -4396,46 +4119,31 @@ export default function StudySakhaGroupsRN() {
   );
 
   // --------------------------------------------------------------------------
-  // 6. GROUP DETAIL SCREEN & 7 TABS
+  // 6. GROUP DETAIL SCREEN & 5 TABS
   // --------------------------------------------------------------------------
   const renderGroupDetail = () => {
     const tabs = [
       { id: 'live', label: 'Live Study', icon: Timer, badge: liveMemberCount },
       { id: 'chat', label: 'Chat', icon: MessageCircle },
       { id: 'goals', label: 'Goals', icon: Target },
-      { id: 'learn', label: 'Learn Together', icon: BookOpen },
-      { id: 'events', label: 'Events', icon: Calendar },
       { id: 'members', label: 'Members', icon: Users },
       { id: 'insights', label: 'Insights', icon: ChartNoAxesCombined },
     ];
-    const sheetOptions = selectionSheet === 'learn-categories'
-      ? LEARN_MODULE_OPTIONS
-      : selectionSheet === 'learn-filters' || selectionSheet === 'learn-compose-subject'
-        ? DOUBT_SUBJECT_OPTIONS
-        : selectionSheet === 'members-categories'
-            ? MEMBER_CATEGORY_OPTIONS
-            : selectionSheet === 'members-filters'
-              ? MEMBER_FILTER_OPTIONS
-            : selectionSheet === 'leaderboard-categories'
-              ? LEADERBOARD_CATEGORY_OPTIONS
-              : INSIGHTS_CATEGORY_OPTIONS;
-    const selectedSheetValues = selectionSheet === 'learn-categories'
-      ? [learnModule]
-      : selectionSheet === 'learn-filters'
-        ? selectedDoubtSubjects
-        : selectionSheet === 'learn-compose-subject'
-          ? [doubtSubject]
-          : selectionSheet === 'members-categories'
-              ? [membersSubTab]
-              : selectionSheet === 'members-filters'
-                ? [memberFilter]
-                : selectionSheet === 'leaderboard-categories'
-                  ? [leaderboardCategory]
-                  : [insightsSubTab];
+    const sheetOptions = selectionSheet === 'members-categories'
+      ? MEMBER_CATEGORY_OPTIONS
+      : selectionSheet === 'members-filters'
+        ? MEMBER_FILTER_OPTIONS
+        : selectionSheet === 'leaderboard-categories'
+          ? LEADERBOARD_CATEGORY_OPTIONS
+          : INSIGHTS_CATEGORY_OPTIONS;
+    const selectedSheetValues = selectionSheet === 'members-categories'
+      ? [membersSubTab]
+      : selectionSheet === 'members-filters'
+        ? [memberFilter]
+        : selectionSheet === 'leaderboard-categories'
+          ? [leaderboardCategory]
+          : [insightsSubTab];
     const sheetTitles: Record<SelectionSheetKind, string> = {
-      'learn-categories': 'Learn Together',
-      'learn-filters': 'Filter doubts by subject',
-      'learn-compose-subject': 'Choose a subject',
       'members-categories': 'Group members',
       'members-filters': 'Filter members',
       'insights-categories': 'Group insights',
@@ -4622,7 +4330,6 @@ export default function StudySakhaGroupsRN() {
         onPickDocument={() => { void handlePickDocument(); }}
         onClearAttachment={() => setPendingAttachment(null)}
         onSendVoiceNote={handleSendVoiceNote}
-        onPressCreateQuiz={handleCreateQuizInChat}
         onPressStudyInvite={handleStudyInviteInChat}
         onPressGoalUpdate={handleGoalUpdateInChat}
         onVoiceError={showToast}
@@ -4730,26 +4437,17 @@ export default function StudySakhaGroupsRN() {
             title={sheetTitles[selectionSheet]}
             options={sheetOptions}
             selectedValues={selectedSheetValues}
-            multiple={selectionSheet === 'learn-filters'}
             onClose={() => setSelectionSheet(null)}
             onToggle={(value) => {
-              if (selectionSheet === 'learn-categories') setLearnModule(value);
-              else if (selectionSheet === 'learn-filters') {
-                setSelectedDoubtSubjects((current) => current.includes(value)
-                  ? current.filter((subject) => subject !== value)
-                  : [...current, value]);
-              } else if (selectionSheet === 'learn-compose-subject') setDoubtSubject(value);
-              else if (selectionSheet === 'members-categories') setMembersSubTab(value);
+              if (selectionSheet === 'members-categories') setMembersSubTab(value);
               else if (selectionSheet === 'members-filters') setMemberFilter(value);
               else if (selectionSheet === 'leaderboard-categories') setLeaderboardCategory(value);
               else setInsightsSubTab(value);
-              if (selectionSheet !== 'learn-filters') setSelectionSheet(null);
+              setSelectionSheet(null);
             }}
-            onClear={selectionSheet === 'learn-filters'
-              ? () => setSelectedDoubtSubjects([])
-              : selectionSheet === 'members-filters'
-                ? () => setMemberFilter('All')
-                : undefined}
+            onClear={selectionSheet === 'members-filters'
+              ? () => setMemberFilter('All')
+              : undefined}
             theme={theme}
           />
         ) : null}
@@ -4779,8 +4477,6 @@ export default function StudySakhaGroupsRN() {
           >
             {detailTab === 'live' && renderLiveStudyTab()}
             {detailTab === 'goals' && renderGoalsTab()}
-            {detailTab === 'learn' && renderLearnTogetherTab()}
-            {detailTab === 'events' && renderEventsTab()}
             {detailTab === 'members' && renderMembersTab()}
             {detailTab === 'insights' && renderInsightsTab()}
           </ScrollView>
@@ -5252,560 +4948,6 @@ export default function StudySakhaGroupsRN() {
     );
   };
 
-  /** TAB 5: LEARN TOGETHER (6 MODULES) */
-  const renderLearnTogetherTab = () => {
-    const visibleDoubts = doubts.filter((doubt) => (
-      (doubtFilter === 'All' || doubt.status === doubtFilter)
-      && (selectedDoubtSubjects.length === 0 || selectedDoubtSubjects.includes(doubt.subject))
-    ));
-    const currentModule = LEARN_MODULE_OPTIONS.find((module) => module.value === learnModule);
-    return (
-    <View style={{ gap: 12 }}>
-      <View style={{ flexDirection: 'row', gap: 8 }}>
-        <CategoryMenuButton
-          label={currentModule?.label || 'Doubt Board'}
-          onPress={() => setSelectionSheet('learn-categories')}
-          theme={theme}
-        />
-        {learnModule === 'doubts' && (
-          <FilterButton
-            count={selectedDoubtSubjects.length}
-            onPress={() => setSelectionSheet('learn-filters')}
-            theme={theme}
-          />
-        )}
-      </View>
-
-      <CategoryTransition key={learnModule}>
-      <View style={{ gap: 12 }}>
-      {/* A. Doubt Board */}
-      {learnModule === 'doubts' && (
-        <View style={{ gap: 12 }}>
-          <View style={[styles.card, { backgroundColor: theme.surface, borderColor: theme.border, gap: 8 }]}>
-            <Pressable
-              onPress={() => setSelectionSheet('learn-compose-subject')}
-              accessibilityRole="button"
-              accessibilityLabel={`Choose doubt subject, currently ${doubtSubject}`}
-              style={{ alignSelf: 'flex-start', minHeight: 40, flexDirection: 'row', alignItems: 'center', gap: 7, paddingHorizontal: 10, borderRadius: 9, backgroundColor: theme.surfaceElevated }}
-            >
-              <Text style={{ fontSize: 12, fontWeight: '600', color: theme.textSecondary }}>Post under</Text>
-              <Text style={{ fontSize: 12, fontWeight: '700', color: theme.primaryText }}>{doubtSubject}</Text>
-              <ChevronDown size={14} color={theme.textSecondary} />
-            </Pressable>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-            <TextInput
-              value={newDoubtTitle}
-              onChangeText={setNewDoubtTitle}
-              placeholder="Ask a subject doubt (e.g., Art. 356 vs 365)..."
-              placeholderTextColor={theme.textMuted}
-              style={[styles.input, { flex: 1, backgroundColor: theme.surfaceElevated, borderColor: theme.border, color: theme.textPrimary }]}
-            />
-            <Pressable onPress={() => showToast('Attach an image or PDF to your doubt.')} style={[styles.iconBoxBtn, { width: 40, height: 40, backgroundColor: theme.surfaceElevated, borderColor: theme.border }]} accessibilityLabel="Attach doubt image or PDF">
-              <Paperclip size={15} color={theme.textSecondary} />
-            </Pressable>
-            <Pressable
-              onPress={() => {
-                if (!newDoubtTitle.trim()) return;
-                setDoubts((prev) => [
-                  {
-                    id: `d-${Date.now()}`,
-                    isDoubtOfDay: false,
-                    status: 'Unsolved',
-                    subject: doubtSubject,
-                    topic: 'New Query',
-                    title: newDoubtTitle.trim(),
-                    body: 'Posted from Doubt Board. Peers & Mentors can answer below.',
-                    author: 'You (Aarav)',
-                    time: 'Just now',
-                    votes: 1,
-                    voted: true,
-                    bestAnswer: null,
-                    answersCount: 0,
-                  },
-                  ...prev,
-                ]);
-                setNewDoubtTitle('');
-                showToast('Doubt posted!');
-              }}
-              style={[styles.primaryBtn, { backgroundColor: theme.primary }]}
-            >
-              <Text style={styles.primaryBtnText}>Ask Doubt</Text>
-            </Pressable>
-            </View>
-          </View>
-
-          <View style={styles.spaceBetweenRowTight}>
-            <View style={{ width: 220, maxWidth: '75%' }}>
-              <SegmentedControl
-                options={[
-                  { value: 'All', label: 'All' },
-                  { value: 'Unsolved', label: 'Unsolved' },
-                  { value: 'Solved', label: 'Solved' },
-                ]}
-                selected={doubtFilter}
-                onSelect={(value) => {
-                  if (value === 'All' || value === 'Unsolved' || value === 'Solved') setDoubtFilter(value);
-                }}
-                theme={theme}
-              />
-            </View>
-            <Text style={{ fontSize: 10, color: theme.textMuted }}>{visibleDoubts.length} threads</Text>
-          </View>
-
-          {visibleDoubts.length === 0 ? (
-            <EmptyState
-              icon={Search}
-              title="No doubts match these filters"
-              description="Clear the subject or status filters to see more discussions."
-              primaryLabel="Clear Filters"
-              onPrimary={() => {
-                setSelectedDoubtSubjects([]);
-                setDoubtFilter('All');
-              }}
-              theme={theme}
-            />
-          ) : visibleDoubts.map((d) => (
-            <View key={d.id} style={[styles.card, { backgroundColor: theme.surface, borderColor: theme.border }]}>
-              <View style={styles.rowWrapGap8}>
-                {d.isDoubtOfDay && (
-                  <View style={[styles.badgePill, { backgroundColor: theme.warningSoft, flexDirection: 'row', alignItems: 'center', gap: 4 }]}>
-                    <Star size={12} strokeWidth={2} color={theme.warning} />
-                    <Text style={{ fontSize: 10, fontWeight: '700', color: theme.warning }}>Doubt of the Day</Text>
-                  </View>
-                )}
-                <View style={[styles.badgePill, { backgroundColor: d.status === 'Solved' ? theme.successSoft : theme.surfaceElevated }]}>
-                  <Text style={{ fontSize: 10, fontWeight: '700', color: d.status === 'Solved' ? theme.successText : theme.textSecondary }}>
-                    {d.status}
-                  </Text>
-                </View>
-                <Text style={{ fontSize: 11, fontWeight: '600', color: theme.primary }}>
-                  {d.subject} · {d.topic}
-                </Text>
-              </View>
-              <Text style={[styles.cardTitle, { color: theme.textPrimary, marginTop: 8 }]}>{d.title}</Text>
-              <Text style={{ fontSize: 12, color: theme.textSecondary, marginTop: 4, lineHeight: 18 }}>{d.body}</Text>
-              {d.bestAnswer && (
-                <View style={{ marginTop: 10, padding: 10, borderRadius: 10, backgroundColor: theme.successSoft, borderWidth: 1, borderColor: theme.successBorder }}>
-                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, marginBottom: 4 }}>
-                    <CheckCircle2 size={13} strokeWidth={2} color={theme.successText} />
-                    <Text style={{ fontSize: 11, fontWeight: '700', color: theme.successText }}>
-                      Best Answer · {d.bestAnswer.author}
-                    </Text>
-                  </View>
-                  <Text style={{ fontSize: 12, color: theme.textPrimary, lineHeight: 18 }}>{d.bestAnswer.text}</Text>
-                </View>
-              )}
-              {answeringDoubtId === d.id && (
-                <View style={{ marginTop: 10, gap: 8 }}>
-                  <TextInput
-                    multiline
-                    value={answerDrafts[d.id] || ''}
-                    onChangeText={(text) => setAnswerDrafts((prev) => ({ ...prev, [d.id]: text }))}
-                    placeholder="Write an exam-focused answer..."
-                    placeholderTextColor={theme.textMuted}
-                    style={[styles.input, { minHeight: 76, textAlignVertical: 'top', backgroundColor: theme.surfaceElevated, borderColor: theme.border, color: theme.textPrimary }]}
-                  />
-                  <View style={{ flexDirection: 'row', justifyContent: 'flex-end', gap: 8 }}>
-                    <Pressable onPress={() => setAnsweringDoubtId(null)} style={[styles.smallOutlineBtn, { borderColor: theme.border, backgroundColor: theme.surfaceElevated }]}>
-                      <Text style={{ fontSize: 11, color: theme.textSecondary }}>Cancel</Text>
-                    </Pressable>
-                    <Pressable
-                      onPress={() => {
-                        const answer = (answerDrafts[d.id] || '').trim();
-                        if (!answer) return;
-                        setDoubts((prev) => prev.map((item) => item.id === d.id ? { ...item, status: 'Solved', bestAnswer: { author: 'You (Aarav)', text: answer }, answersCount: item.answersCount + 1 } : item));
-                        setAnswerDrafts((prev) => ({ ...prev, [d.id]: '' }));
-                        setAnsweringDoubtId(null);
-                        showToast('Answer posted and doubt marked solved.');
-                      }}
-                      style={[styles.smallPrimaryBtn, { backgroundColor: theme.primary }]}
-                    >
-                      <Text style={styles.smallPrimaryBtnText}>Post Answer</Text>
-                    </Pressable>
-                  </View>
-                </View>
-              )}
-              <View style={[styles.spaceBetweenRow, { marginTop: 10 }]}>
-                <Text style={{ fontSize: 11, color: theme.textMuted }}>{d.author} · {d.time}</Text>
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                  {d.status === 'Unsolved' && <Pressable onPress={() => setAnsweringDoubtId(answeringDoubtId === d.id ? null : d.id)} style={[styles.smallOutlineBtn, { minHeight: 34, paddingVertical: 4, borderColor: theme.primary + '55', backgroundColor: theme.primarySoft }]}><Text style={{ fontSize: 10, fontWeight: '700', color: theme.primaryText }}>Write Answer</Text></Pressable>}
-                  <Pressable
-                    onPress={() => setDoubts((prev) => prev.map((item) => item.id === d.id ? { ...item, voted: !item.voted, votes: item.voted ? item.votes - 1 : item.votes + 1 } : item))}
-                    style={{ flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 8, paddingVertical: 6, borderRadius: 8, backgroundColor: d.voted ? theme.primarySoft : theme.surfaceElevated }}
-                  >
-                    <ThumbsUp size={13} color={d.voted ? theme.primary : theme.textSecondary} />
-                    <Text style={{ fontSize: 11, fontWeight: '600', color: d.voted ? theme.primary : theme.textSecondary }}>Helpful ({d.votes})</Text>
-                  </Pressable>
-                </View>
-              </View>
-            </View>
-          ))}
-        </View>
-      )}
-
-      {/* B. PYQ Discussion */}
-      {learnModule === 'pyqs' && (
-        <View style={{ gap: 12 }}>
-          {PYQ_LIST.map((q) => {
-            const picked = pyqSelections[q.id];
-            return (
-              <View key={q.id} style={[styles.card, { backgroundColor: theme.surface, borderColor: theme.border }]}>
-                <View style={styles.spaceBetweenRowTight}>
-                  <Text style={{ fontSize: 12, fontWeight: '700', color: theme.primary }}>
-                    {q.examYear} · {q.subject}
-                  </Text>
-                  <Text style={{ fontSize: 11, color: theme.textMuted }}>{q.memberNotesCount} notes</Text>
-                </View>
-                <Text style={[styles.cardTitle, { color: theme.textPrimary, marginTop: 8, lineHeight: 20 }]}>
-                  {q.question}
-                </Text>
-                <View style={{ gap: 8, marginTop: 10 }}>
-                  {q.options.map((opt, idx) => {
-                    const isPicked = picked === idx;
-                    const isCorrect = idx === q.correctIndex;
-                    let bg = theme.surfaceElevated;
-                    let bd = theme.border;
-                    if (picked !== undefined) {
-                      if (isCorrect) { bg = theme.successSoft; bd = theme.successBorder; }
-                      else if (isPicked) { bg = theme.dangerSoft; bd = theme.danger; }
-                    }
-                    return (
-                      <Pressable
-                        key={idx}
-                        onPress={() => setPyqSelections((prev) => ({ ...prev, [q.id]: idx }))}
-                        style={{ padding: 11, borderRadius: 10, backgroundColor: bg, borderWidth: 1, borderColor: bd }}
-                      >
-                        <Text style={{ fontSize: 12, fontWeight: '600', color: theme.textPrimary }}>
-                          {String.fromCharCode(65 + idx)}. {opt}
-                        </Text>
-                      </Pressable>
-                    );
-                  })}
-                </View>
-                {picked !== undefined && (
-                  <View style={{ marginTop: 10, padding: 10, borderRadius: 10, backgroundColor: theme.primarySoft }}>
-                    <Text style={{ fontSize: 12, color: theme.textPrimary, lineHeight: 18 }}>
-                      <Text style={{ fontWeight: '700', color: theme.primaryText }}>Explanation: </Text>
-                      {q.explanation}
-                    </Text>
-                  </View>
-                )}
-              </View>
-              );
-          })}
-        </View>
-      )}
-
-      {/* C. Shared Resources */}
-      {learnModule === 'resources' && (
-        <View style={{ gap: 10 }}>
-          {resources.map((r) => (
-            <View key={r.id} style={[styles.card, { backgroundColor: theme.surface, borderColor: theme.border, flexDirection: 'row', alignItems: 'center', gap: 12 }]}>
-              <View style={{ width: 40, height: 40, borderRadius: 10, backgroundColor: theme.primarySoft, alignItems: 'center', justifyContent: 'center' }}>
-                <FileText size={18} color={theme.textPrimary} />
-              </View>
-              <View style={{ flex: 1 }}>
-                <Text style={{ fontSize: 10, fontWeight: '700', color: theme.tealText }}>{r.type} · {r.subject}</Text>
-                <Text style={{ fontSize: 13, fontWeight: '700', color: theme.textPrimary, marginTop: 2 }}>{r.title}</Text>
-                <Text style={{ fontSize: 11, color: theme.textSecondary, marginTop: 2 }}>{r.size} · {r.uploader}</Text>
-              </View>
-              <Pressable
-                onPress={() =>
-                  setResources((prev) => prev.map((item) => (item.id === r.id ? { ...item, bookmarked: !item.bookmarked } : item)))
-                }
-                style={[styles.iconBoxBtn, { backgroundColor: r.bookmarked ? theme.primarySoft : theme.surfaceElevated, borderColor: theme.border }]}
-              >
-                <Bookmark size={16} color={r.bookmarked ? theme.primary : theme.textSecondary} />
-              </Pressable>
-            </View>
-          ))}
-        </View>
-      )}
-
-      {selectedGroup.dataSource === 'backend' && ['quiz', 'flashcards', 'answer'].includes(learnModule) && (
-        <View style={[styles.card, { backgroundColor: theme.surface, borderColor: theme.border, padding: 18 }]}>
-          <Text style={{ color: theme.textPrimary, fontSize: 14, fontWeight: '700' }}>No verified group content yet</Text>
-          <Text style={{ color: theme.textSecondary, fontSize: 12, marginTop: 6 }}>This section will show content only after it is retrieved from the group backend.</Text>
-        </View>
-      )}
-
-      {/* D. Group Quiz Battle */}
-      {learnModule === 'quiz' && selectedGroup.dataSource !== 'backend' && (
-        <View style={[styles.card, { backgroundColor: theme.surface, borderColor: theme.border, gap: 12 }]}>
-          <View style={styles.spaceBetweenRowTight}>
-            <View>
-              <Text style={{ fontSize: 11, fontWeight: '700', color: theme.teal }}>LIVE TWO-GROUP CHALLENGE</Text>
-              <Text style={[styles.cardTitle, { color: theme.textPrimary }]}>RAS Mains vs. Jodhpur Achievers</Text>
-            </View>
-            <View style={{ flexDirection: 'row', gap: 6 }}>
-              <View style={[styles.tagChip, { backgroundColor: theme.primarySoft }]}>
-                <Text style={[styles.tabularText, { fontSize: 11, fontWeight: '700', color: theme.primaryText }]}>
-                  Us: {quizAnswer === 2 ? '440' : '420'}
-                </Text>
-              </View>
-              <View style={[styles.tagChip, { backgroundColor: theme.surfaceElevated }]}>
-                <Text style={[styles.tabularText, { fontSize: 11, fontWeight: '700', color: theme.textSecondary }]}>
-                  Rivals: 415
-                </Text>
-              </View>
-            </View>
-          </View>
-          <Text style={{ fontSize: 13, fontWeight: '600', color: theme.textPrimary, lineHeight: 20 }}>
-            Which committee recommended the three-tier Panchayati Raj system inaugurated in Nagaur, Rajasthan on Oct 2, 1959?
-          </Text>
-          <View style={{ gap: 8 }}>
-            {['Ashok Mehta Committee', 'L.M. Singhvi Committee', 'Balwant Rai Mehta Committee', 'G.V.K. Rao Committee'].map((opt, idx) => (
-              <Pressable
-                key={idx}
-                onPress={() => {
-                  setQuizAnswer(idx);
-                  showToast(idx === 2 ? '+20 pts! Fast & accurate answer.' : 'Recorded! Review explanation.');
-                }}
-                style={{
-                  padding: 12,
-                  borderRadius: 10,
-                  borderWidth: 1,
-                  borderColor: quizAnswer === idx ? (idx === 2 ? theme.successBorder : theme.danger) : theme.border,
-                  backgroundColor: quizAnswer === idx ? (idx === 2 ? theme.successSoft : theme.dangerSoft) : theme.surfaceElevated,
-                }}
-              >
-                <Text style={{ fontSize: 12, fontWeight: '600', color: theme.textPrimary }}>{opt}</Text>
-              </Pressable>
-            ))}
-          </View>
-        </View>
-      )}
-
-      {/* E. Shared Flashcards */}
-      {learnModule === 'flashcards' && selectedGroup.dataSource !== 'backend' && (
-        <View style={[styles.card, { backgroundColor: theme.surface, borderColor: theme.border, alignItems: 'center', gap: 12 }]}>
-          <View style={[styles.spaceBetweenRowTight, { width: '100%' }]}>
-            <Text style={{ fontSize: 12, fontWeight: '600', color: theme.textSecondary }}>
-              {FLASHCARD_DECK[flashcardIdx].subject} Deck
-            </Text>
-            <Text style={[styles.tabularText, { fontSize: 12, color: theme.textMuted }]}>
-              {flashcardIdx + 1} / {FLASHCARD_DECK.length}
-            </Text>
-          </View>
-          <Pressable
-            onPress={() => setFlashcardFlipped(!flashcardFlipped)}
-            style={{
-              width: '100%',
-              minHeight: 150,
-              padding: 18,
-              borderRadius: 16,
-              backgroundColor: theme.surfaceElevated,
-              borderWidth: 1,
-              borderColor: theme.border,
-              alignItems: 'center',
-              justifyContent: 'center',
-            }}
-          >
-            <Text style={{ fontSize: 11, fontWeight: '700', color: theme.primary, marginBottom: 8 }}>
-              {flashcardFlipped ? 'REVISION ANSWER' : 'TAP TO FLIP'}
-            </Text>
-            <Text style={{ fontSize: 14, fontWeight: '600', color: theme.textPrimary, textAlign: 'center', lineHeight: 21 }}>
-              {flashcardFlipped ? FLASHCARD_DECK[flashcardIdx].back : FLASHCARD_DECK[flashcardIdx].front}
-            </Text>
-          </Pressable>
-          <View style={{ flexDirection: 'row', gap: 8 }}>
-            {['Again', 'Good', 'Easy'].map((r) => (
-              <Pressable
-                key={r}
-                onPress={() => {
-                  setFlashcardFlipped(false);
-                  setFlashcardIdx((prev) => (prev + 1) % FLASHCARD_DECK.length);
-                  showToast(`Marked "${r}" — spaced repetition updated.`);
-                }}
-                style={[styles.secondaryBtn, { backgroundColor: theme.surfaceElevated }]}
-              >
-                <Text style={{ fontSize: 12, fontWeight: '700', color: theme.textPrimary }}>{r}</Text>
-              </Pressable>
-            ))}
-          </View>
-        </View>
-      )}
-
-      {/* F. Answer Writing */}
-      {learnModule === 'answer' && selectedGroup.dataSource !== 'backend' && (
-        <View style={[styles.card, { backgroundColor: theme.surface, borderColor: theme.border, gap: 12 }]}>
-          <View style={[styles.badgePill, { backgroundColor: theme.primarySoft, alignSelf: 'flex-start' }]}>
-            <Text style={{ fontSize: 11, fontWeight: '700', color: theme.primaryText }}>
-              RAS Mains Paper-I · 100 Words · 10 Marks
-            </Text>
-          </View>
-          <Text style={[styles.cardTitle, { color: theme.textPrimary, lineHeight: 21 }]}>
-            Evaluate the role of Prajamandal movements in fostering political awakening in Mewar and Marwar.
-          </Text>
-          <View style={{ flexDirection: 'row', gap: 8 }}>
-            <Pressable
-              onPress={() => showToast('Camera / PDF answer sheet upload ready.')}
-              style={[styles.primaryBtn, { backgroundColor: theme.primary }]}
-            >
-              <Text style={styles.primaryBtnText}>Submit Answer Sheet</Text>
-            </Pressable>
-            <Pressable
-              onPress={() => setShowModelAnswer(!showModelAnswer)}
-              style={[styles.secondaryBtn, { backgroundColor: theme.surfaceElevated }]}
-            >
-              <Text style={{ fontSize: 12, fontWeight: '600', color: theme.tealText }}>
-                {showModelAnswer ? 'Hide Model' : 'Model Structure'}
-              </Text>
-            </Pressable>
-          </View>
-          {showModelAnswer && (
-            <View style={{ padding: 12, borderRadius: 12, backgroundColor: theme.surfaceElevated }}>
-              <Text style={{ fontSize: 12, color: theme.textPrimary, lineHeight: 19 }}>
-                Intro (15w): Define Prajamandals (1930s–40s) for responsible government. Body (70w): Mewar (Manikyalal Verma, 1938) & Marwar (Jai Narayan Vyas, 1934). Conclusion (15w): Foundation for Rajasthan’s integration (1948–56).
-              </Text>
-            </View>
-          )}
-        </View>
-      )}
-      </View>
-      </CategoryTransition>
-    </View>
-    );
-  };
-
-  /** TAB 6: EVENTS & CALENDAR */
-  const renderEventsTab = () => {
-    const visibleEvents = events.filter((e) => (eventView === 'past' ? e.isPast : !e.isPast));
-    return (
-      <View style={{ gap: 12 }}>
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-          <View style={{ flex: 1, minWidth: 0 }}>
-            <SegmentedControl
-              options={[
-                { value: 'upcoming', label: 'Upcoming' },
-                { value: 'calendar', label: 'Calendar' },
-                { value: 'past', label: 'Past' },
-              ]}
-              selected={eventView}
-              onSelect={(value) => {
-                if (value === 'upcoming' || value === 'calendar' || value === 'past') setEventView(value);
-              }}
-              theme={theme}
-            />
-          </View>
-          <Pressable
-            onPress={() => showToast('Event scheduler sheet ready.')}
-            style={[styles.smallPrimaryBtn, { backgroundColor: theme.primary }]}
-          >
-            <Plus size={13} color="#FFFFFF" />
-            <Text style={styles.smallPrimaryBtnText}>New Event</Text>
-          </Pressable>
-        </View>
-
-        <CategoryTransition key={eventView}>
-        <View style={{ gap: 12 }}>
-        {eventView === 'calendar' && (
-          <View style={[styles.card, { backgroundColor: theme.surface, borderColor: theme.border }]}>
-            <Text style={[styles.cardTitle, { color: theme.textPrimary, marginBottom: 10 }]}>November 2026</Text>
-            <View style={{ flexDirection: 'row', flexWrap: 'wrap' }}>
-              {Array.from({ length: 28 }, (_, i) => i + 1).map((day) => {
-                const hasEv = [16, 20, 22, 24].includes(day);
-                const isToday = day === 19;
-                return (
-                  <View
-                    key={day}
-                    style={{
-                      width: '14.28%',
-                      alignItems: 'center',
-                      paddingVertical: 8,
-                      borderRadius: 10,
-                      backgroundColor: isToday ? theme.primary : hasEv ? theme.tealSoft : 'transparent',
-                    }}
-                  >
-                    <Text
-                      style={[
-                        styles.tabularText,
-                        {
-                          fontSize: 12,
-                          fontWeight: isToday || hasEv ? '700' : '500',
-                          color: isToday ? '#FFFFFF' : hasEv ? theme.tealText : theme.textSecondary,
-                        },
-                      ]}
-                    >
-                      {day}
-                    </Text>
-                  </View>
-                );
-              })}
-            </View>
-          </View>
-        )}
-
-        {visibleEvents.map((ev) => (
-          <View key={ev.id} style={[styles.card, { backgroundColor: theme.surface, borderColor: theme.border, borderLeftWidth: !ev.isPast && eventView === 'upcoming' && visibleEvents.find((item) => !item.isPast)?.id === ev.id ? 4 : 1, borderLeftColor: theme.primary, gap: 10 }]}>
-            <View style={{ flexDirection: 'row', gap: 12 }}>
-              <View style={{ width: 56, height: 56, borderRadius: 14, backgroundColor: theme.primarySoft, alignItems: 'center', justifyContent: 'center' }}>
-                <Text style={{ fontSize: 10, fontWeight: '700', color: theme.primaryText }}>{ev.month}</Text>
-                <Text style={[styles.tabularText, { fontSize: 17, fontWeight: '800', color: theme.textPrimary }]}>{ev.dayNum}</Text>
-              </View>
-              <View style={{ flex: 1 }}>
-                <Text style={{ fontSize: 10, fontWeight: '700', color: theme.primaryText }}>
-                  {ev.type} · {ev.countdown}
-                </Text>
-                <Text style={[styles.cardTitle, { color: theme.textPrimary, marginTop: 2 }]}>{ev.title}</Text>
-                <Text style={{ fontSize: 11, color: theme.textSecondary, marginTop: 2 }}>{ev.time}</Text>
-              </View>
-            </View>
-            <Text style={{ fontSize: 12, color: theme.textSecondary, lineHeight: 18 }}>{ev.description}</Text>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-              <View style={[styles.progressTrack, { flex: 1, backgroundColor: theme.surfaceElevated }]}>
-                <View style={[styles.progressFill, { width: `${Math.min(100, (ev.goingCount / ev.limit) * 100)}%`, backgroundColor: theme.successText }]} />
-              </View>
-              <Text style={{ fontSize: 10, color: theme.textSecondary }}>{ev.goingCount}/{ev.limit} Going</Text>
-            </View>
-            {!ev.isPast && (
-              <View style={[styles.spaceBetweenRowTight, { borderTopWidth: 1, borderTopColor: theme.borderSubtle, paddingTop: 8 }]}>
-                <View style={{ flexDirection: 'row', gap: 3, padding: 3, borderRadius: 10, backgroundColor: theme.surfaceElevated }}>
-                {['Going', 'Interested', 'Not Going'].map((choice) => (
-                  <Pressable
-                    key={choice}
-                    onPress={() => {
-                      setEvents((prev) => prev.map((item) => {
-                        if (item.id !== ev.id) return item;
-                        const delta = (choice === 'Going' && item.rsvp !== 'Going' ? 1 : 0) - (item.rsvp === 'Going' && choice !== 'Going' ? 1 : 0);
-                        return { ...item, rsvp: choice, goingCount: Math.max(0, Math.min(item.limit, item.goingCount + delta)) };
-                      }));
-                      showToast(`RSVP set to "${choice}".`);
-                    }}
-                    style={[
-                      styles.miniChip,
-                      {
-                        backgroundColor: ev.rsvp === choice ? theme.surface : 'transparent',
-                        borderColor: ev.rsvp === choice ? theme.border : 'transparent',
-                      },
-                    ]}
-                  >
-                    <Text style={{ fontSize: 10, fontWeight: '600', color: ev.rsvp === choice ? theme.primary : theme.textSecondary }}>
-                      {choice}
-                    </Text>
-                  </Pressable>
-                ))}
-                </View>
-                <Pressable
-                  onPress={() => {
-                    setEvents((prev) => prev.map((item) => item.id === ev.id ? { ...item, reminder: !item.reminder } : item));
-                    showToast(ev.reminder ? 'Reminder turned off.' : 'Reminder set.');
-                  }}
-                  style={[styles.smallOutlineBtn, { minHeight: 36, paddingVertical: 5, flexDirection: 'row', alignItems: 'center', gap: 5, backgroundColor: ev.reminder ? theme.warningSoft : theme.surface, borderColor: ev.reminder ? theme.warningBorder : theme.border }]}
-                >
-                  <Bell size={12} color={ev.reminder ? theme.warning : theme.textSecondary} />
-                  <Text style={{ fontSize: 10, fontWeight: '700', color: ev.reminder ? theme.warning : theme.textSecondary }}>{ev.reminder ? 'Reminder On' : 'Remind Me'}</Text>
-                </Pressable>
-              </View>
-            )}
-          </View>
-        ))}
-        </View>
-        </CategoryTransition>
-      </View>
-    );
-  };
-
   /** TAB 7: MEMBERS, STUDY BUDDY, MENTORS & PARTNER */
   const renderMembersTab = () => {
     const visibleMembers = ([] as GroupMemberRecord[]).filter((member) => {
@@ -6032,7 +5174,6 @@ export default function StudySakhaGroupsRN() {
                   <Pressable
                     onPress={() => {
                       setDetailTab(m.actionTab || 'goals');
-                      if (m.actionTab === 'learn') setLearnModule(m.title?.includes('Quiz') ? 'quiz' : 'resources');
                       showToast(`${m.actionLabel} selected.`);
                     }}
                     style={[styles.smallOutlineBtn, { alignSelf: 'flex-start', marginTop: 8, minHeight: 34, paddingVertical: 5, borderColor: theme.primary + '55', backgroundColor: theme.primarySoft, flexDirection: 'row', alignItems: 'center', gap: 4 }]}

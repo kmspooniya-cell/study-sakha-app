@@ -226,15 +226,22 @@ function FocusCenterContent({ focus }: { focus: FocusSessionContextValue }) {
   }, [isFinalizing, navigation, route.params?.focusSession, route.params?.roomFocus, session, sessionRef, sessionStorageReady]);
 
   const leaveFocusCenterTo = useCallback((targetRoute?: AppStackRouteName) => {
+    if (!targetRoute) {
+      if (navigatingAwayRef.current) return;
+      navigatingAwayRef.current = true;
+      returningToOrigin.current = true;
+      if (route.params?.roomFocus) navigation.setParams({ roomFocus: undefined });
+      if (typeof navigation.canGoBack === 'function' && navigation.canGoBack()) {
+        navigation.goBack();
+      } else {
+        navigation.popTo(sessionRef.current?.groupId || route.params?.roomFocus ? 'Groups' : sessionOrigin.current);
+      }
+      return;
+    }
     if (targetRoute) {
       navigation.navigate(targetRoute as never);
       return;
     }
-    if (typeof navigation.canGoBack === 'function' && navigation.canGoBack()) {
-      navigation.goBack();
-      return;
-    }
-    navigation.popTo(sessionRef.current?.groupId || route.params?.roomFocus ? 'Groups' : sessionOrigin.current);
   }, [navigation, route.params?.roomFocus, sessionRef]);
 
   useFocusEffect(useCallback(() => {
@@ -255,10 +262,6 @@ function FocusCenterContent({ focus }: { focus: FocusSessionContextValue }) {
         closeGroupOverlay();
         return true;
       }
-      if (sessionRef.current) {
-        requestEndSession(Date.now(), { onCompleted: navigateToCompletion });
-        return true;
-      }
       leaveFocusCenterTo();
       return true;
     });
@@ -273,7 +276,8 @@ function FocusCenterContent({ focus }: { focus: FocusSessionContextValue }) {
       } else if (endConfirmationVisible) {
         cancelEndSession();
       } else {
-        requestEndSession(Date.now(), { onCompleted: navigateToCompletion });
+        event.preventDefault();
+        leaveFocusCenterTo();
       }
     });
     return () => {
@@ -288,9 +292,7 @@ function FocusCenterContent({ focus }: { focus: FocusSessionContextValue }) {
     isGroupOverlayOpen,
     leaveFocusCenterTo,
     musicSelectionVisible,
-    navigateToCompletion,
     navigation,
-    requestEndSession,
     sessionRef,
     stayInSession,
   ]));
@@ -637,7 +639,15 @@ function FocusCenterContent({ focus }: { focus: FocusSessionContextValue }) {
                     const current = sessionRef.current;
                     if (!current) return;
                     leaveInFlightRef.current = true;
-                    void completeSession(current, 'saved_early', current.pendingRecord, {
+                    const focusedSeconds = Math.floor(getFocusedMilliseconds({
+                      accumulatedMilliseconds: current.focusedMilliseconds,
+                      startedAtMilliseconds: current.focusSegmentStartedAt,
+                      plannedSeconds: current.plannedSeconds,
+                      mode: current.mode,
+                      phase: current.phase,
+                    }, Date.now()) / 1000);
+                    const status = focusedSeconds >= 120 ? 'completed' : 'saved_early';
+                    void completeSession(current, status, current.pendingRecord, {
                       onCompleted: navigateToCompletion,
                     }).finally(() => {
                       if (!navigatingAwayRef.current) {
