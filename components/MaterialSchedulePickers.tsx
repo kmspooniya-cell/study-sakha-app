@@ -27,6 +27,7 @@ interface MaterialDatePickerModalProps {
   visible: boolean;
   target: ScheduleDatePickerTarget;
   value: Date;
+  maxDate?: Date;
   onCancel: () => void;
   onConfirm: (date: Date) => void;
 }
@@ -79,27 +80,43 @@ function clampYearDate(date: Date, year: number): Date {
   return localDate(year, date.getMonth(), Math.min(date.getDate(), lastDay));
 }
 
-export function MaterialDatePickerModal({ visible, target, value, onCancel, onConfirm }: MaterialDatePickerModalProps) {
+function clampToMaxDate(date: Date, maxDay: Date | null): Date {
+  if (maxDay && date.getTime() > maxDay.getTime()) {
+    return localDate(maxDay.getFullYear(), maxDay.getMonth(), maxDay.getDate());
+  }
+  return date;
+}
+
+export function MaterialDatePickerModal({ visible, target, value, maxDate, onCancel, onConfirm }: MaterialDatePickerModalProps) {
   const palette = useSafePickerPalette();
   const targetLabel = target === 'repeatEnd' ? 'REPEAT END' : target.toUpperCase();
-  const [selected, setSelected] = useState<Date>(value);
-  const [month, setMonth] = useState(() => localDate(value.getFullYear(), value.getMonth(), 1));
+  const maxDay = useMemo(
+    () => (maxDate && validDate(maxDate) ? localDate(maxDate.getFullYear(), maxDate.getMonth(), maxDate.getDate()) : null),
+    [maxDate],
+  );
+  const [selected, setSelected] = useState<Date>(() => clampToMaxDate(value, maxDay));
+  const [month, setMonth] = useState(() => {
+    const initial = clampToMaxDate(value, maxDay);
+    return localDate(initial.getFullYear(), initial.getMonth(), 1);
+  });
   const [yearView, setYearView] = useState(false);
   const yearListRef = useRef<ScrollView>(null);
   const years = useMemo(() => {
     const currentYear = new Date().getFullYear();
     const firstYear = Math.min(currentYear - 30, selected.getFullYear() - 30);
-    const lastYear = Math.max(currentYear + 30, selected.getFullYear() + 30);
-    return Array.from({ length: lastYear - firstYear + 1 }, (_, index) => firstYear + index);
-  }, [selected]);
+    const defaultLastYear = Math.max(currentYear + 30, selected.getFullYear() + 30);
+    const lastYear = maxDay ? Math.min(defaultLastYear, maxDay.getFullYear()) : defaultLastYear;
+    return Array.from({ length: Math.max(1, lastYear - firstYear + 1) }, (_, index) => firstYear + index);
+  }, [maxDay, selected]);
 
   useEffect(() => {
     if (!visible) return;
-    const initial = validDate(value) ? localDate(value.getFullYear(), value.getMonth(), value.getDate()) : localDate(new Date().getFullYear(), new Date().getMonth(), new Date().getDate());
+    const rawInitial = validDate(value) ? localDate(value.getFullYear(), value.getMonth(), value.getDate()) : localDate(new Date().getFullYear(), new Date().getMonth(), new Date().getDate());
+    const initial = clampToMaxDate(rawInitial, maxDay);
     setSelected(initial);
     setMonth(localDate(initial.getFullYear(), initial.getMonth(), 1));
     setYearView(false);
-  }, [value, visible]);
+  }, [maxDay, value, visible]);
 
   useEffect(() => {
     if (!yearView) return;
@@ -116,7 +133,10 @@ export function MaterialDatePickerModal({ visible, target, value, onCancel, onCo
     });
   }, [month]);
 
+  const canGoNextMonth = !maxDay || month.getFullYear() < maxDay.getFullYear() || (month.getFullYear() === maxDay.getFullYear() && month.getMonth() < maxDay.getMonth());
+
   const changeMonth = (offset: number) => {
+    if (offset > 0 && !canGoNextMonth) return;
     setMonth((current) => localDate(current.getFullYear(), current.getMonth() + offset, 1));
   };
 
@@ -143,9 +163,9 @@ export function MaterialDatePickerModal({ visible, target, value, onCancel, onCo
                   key={year}
                   style={styles.yearRow}
                   onPress={() => {
-                    const next = clampYearDate(selected, year);
+                    const next = clampToMaxDate(clampYearDate(selected, year), maxDay);
                     setSelected(next);
-                    setMonth(localDate(year, next.getMonth(), 1));
+                    setMonth(localDate(next.getFullYear(), next.getMonth(), 1));
                     setYearView(false);
                   }}
                 >
@@ -160,23 +180,43 @@ export function MaterialDatePickerModal({ visible, target, value, onCancel, onCo
                   <Ionicons name="chevron-back" size={20} color={palette.text} />
                 </TouchableOpacity>
                 <Text style={[styles.monthTitle, { color: palette.text }]}>{MONTHS[month.getMonth()]} {month.getFullYear()}</Text>
-                <TouchableOpacity onPress={() => changeMonth(1)} accessibilityLabel="Next month" style={styles.monthArrow}>
+                <TouchableOpacity
+                  onPress={() => changeMonth(1)}
+                  disabled={!canGoNextMonth}
+                  accessibilityLabel="Next month"
+                  style={[styles.monthArrow, !canGoNextMonth && { opacity: 0.35 }]}
+                >
                   <Ionicons name="chevron-forward" size={20} color={palette.text} />
                 </TouchableOpacity>
               </View>
               <View style={styles.calendarGrid}>
                 {WEEKDAYS.map((day, index) => <Text key={`weekday-${index}`} style={[styles.weekday, { color: palette.textMuted }]}>{day}</Text>)}
                 {cells.map((day, index) => {
+                  const cellDate = day !== null ? localDate(month.getFullYear(), month.getMonth(), day) : null;
+                  const isDisabled = cellDate === null || (maxDay !== null && cellDate.getTime() > maxDay.getTime());
                   const active = day === selected.getDate() && month.getFullYear() === selected.getFullYear() && month.getMonth() === selected.getMonth();
                   return (
                     <TouchableOpacity
                       key={`day-${index}`}
-                      disabled={day === null}
+                      disabled={isDisabled}
                       accessibilityLabel={day === null ? undefined : `${day} ${MONTHS[month.getMonth()]} ${month.getFullYear()}`}
-                      onPress={() => day !== null && setSelected(localDate(month.getFullYear(), month.getMonth(), day))}
+                      onPress={() => cellDate !== null && !isDisabled && setSelected(cellDate)}
                       style={styles.dayCell}
                     >
-                      {day !== null && <View style={[styles.dayCircle, active && styles.dayCircleActive]}><Text style={[styles.dayText, { color: active ? '#FFFFFF' : palette.text }, active && styles.dayTextActive]}>{day}</Text></View>}
+                      {day !== null && (
+                        <View style={[styles.dayCircle, active && styles.dayCircleActive]}>
+                          <Text
+                            style={[
+                              styles.dayText,
+                              { color: active ? '#FFFFFF' : palette.text },
+                              active && styles.dayTextActive,
+                              isDisabled && !active && { opacity: 0.35 },
+                            ]}
+                          >
+                            {day}
+                          </Text>
+                        </View>
+                      )}
                     </TouchableOpacity>
                   );
                 })}
@@ -186,7 +226,7 @@ export function MaterialDatePickerModal({ visible, target, value, onCancel, onCo
 
           <View style={styles.dialogActions}>
             <TouchableOpacity onPress={onCancel} style={styles.actionButton}><Text style={styles.actionText}>CANCEL</Text></TouchableOpacity>
-            <TouchableOpacity onPress={() => onConfirm(selected)} style={styles.actionButton}><Text style={styles.actionText}>OK</Text></TouchableOpacity>
+            <TouchableOpacity onPress={() => onConfirm(clampToMaxDate(selected, maxDay))} style={styles.actionButton}><Text style={styles.actionText}>OK</Text></TouchableOpacity>
           </View>
         </Pressable>
       </Pressable>

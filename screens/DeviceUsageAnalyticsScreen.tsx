@@ -99,6 +99,13 @@ import {
   BarChart3,
 } from 'lucide-react-native';
 import { deviceUsageAnalytics, type NativeAnalyticsPeriod } from '../src/services/deviceUsageAnalytics';
+import {
+  ensureDeviceUsageAnalyticsLoaded,
+  getCachedDeviceUsageAnalytics,
+  refreshDeviceUsageAnalytics,
+  type AnalyticsLoadResult,
+  type DeviceUsageAnalyticsCacheData,
+} from '../src/services/deviceUsageAnalyticsCache';
 import { getUserScopedStorageKey, useStore } from '../lib/store';
 import { FOCUS_LOCK_STORAGE_KEY } from '../lib/focusLockSnapshot';
 import { useTheme } from '../lib/theme';
@@ -448,6 +455,25 @@ function mapNativePeriod(native: NativeAnalyticsPeriod, partial: boolean): Perio
       iconBase64: app.iconBase64,
     })),
     isHistoryPartial: partial,
+  };
+}
+
+function mapCachedDataToPeriodDatasets(
+  data: DeviceUsageAnalyticsCacheData
+): Record<PeriodKey, PeriodDataset> {
+  return {
+    today: data.periods.today.period
+      ? mapNativePeriod(data.periods.today.period, data.periods.today.isHistoryPartial)
+      : emptyPeriodDataset('today'),
+    yesterday: data.periods.yesterday.period
+      ? mapNativePeriod(data.periods.yesterday.period, data.periods.yesterday.isHistoryPartial)
+      : emptyPeriodDataset('yesterday'),
+    '7days': data.periods['7days'].period
+      ? mapNativePeriod(data.periods['7days'].period, data.periods['7days'].isHistoryPartial)
+      : emptyPeriodDataset('7days'),
+    '30days': data.periods['30days'].period
+      ? mapNativePeriod(data.periods['30days'].period, data.periods['30days'].isHistoryPartial)
+      : emptyPeriodDataset('30days'),
   };
 }
 
@@ -1285,19 +1311,33 @@ export const DeviceUsageAnalyticsScreen: React.FC<DeviceUsageAnalyticsScreenProp
   const [notifChartMode, setNotifChartMode] = useState<NotifChartMode>('trend');
 
   // Live native state and honest edge states
-  const [edgeMode, setEdgeMode] = useState<'normal' | 'loading' | 'no-usage-access' | 'no-data'>('loading');
-  const [permissions, setPermissions] = useState({
-    usageAccess: false,
-    notifAccess: false,
+  const [isInitialLoading, setIsInitialLoading] = useState<boolean>(
+    () => !getCachedDeviceUsageAnalytics(state.user?.id)
+  );
+  const [permissions, setPermissions] = useState(() => {
+    const cached = getCachedDeviceUsageAnalytics(state.user?.id);
+    return cached ? cached.permissions : { usageAccess: false, notifAccess: false };
   });
   const [customCategories, setCustomCategories] = useState<Partial<Record<AppId, CategoryName>>>({});
   const [restrictedPackages, setRestrictedPackages] = useState<string[]>([]);
-  const [periodData, setPeriodData] = useState<Record<PeriodKey, PeriodDataset>>(() => ({
-    today: emptyPeriodDataset('today'),
-    yesterday: emptyPeriodDataset('yesterday'),
-    '7days': emptyPeriodDataset('7days'),
-    '30days': emptyPeriodDataset('30days'),
-  }));
+  const [periodData, setPeriodData] = useState<Record<PeriodKey, PeriodDataset>>(() => {
+    const cached = getCachedDeviceUsageAnalytics(state.user?.id);
+    return cached
+      ? mapCachedDataToPeriodDatasets(cached)
+      : {
+          today: emptyPeriodDataset('today'),
+          yesterday: emptyPeriodDataset('yesterday'),
+          '7days': emptyPeriodDataset('7days'),
+          '30days': emptyPeriodDataset('30days'),
+        };
+  });
+  const edgeMode: 'normal' | 'loading' | 'no-usage-access' | 'no-data' = useMemo(() => {
+    if (isInitialLoading) return 'loading';
+    if (!permissions.usageAccess) return 'no-usage-access';
+    const current = periodData[period];
+    const hasUsage = Object.values(current.apps).some((app) => app.mins > 0);
+    return hasUsage ? 'normal' : 'no-data';
+  }, [isInitialLoading, permissions.usageAccess, periodData, period]);
   // Modals & Popovers
   const [moreMenuOpen, setMoreMenuOpen] = useState<boolean>(false);
   const [categoryModalOpen, setCategoryModalOpen] = useState<boolean>(false);
@@ -1310,7 +1350,12 @@ export const DeviceUsageAnalyticsScreen: React.FC<DeviceUsageAnalyticsScreenProp
   const spinAnim = useRef(new Animated.Value(0)).current;
   const skeletonPulse = useRef(new Animated.Value(0.45)).current;
   const mainScrollRef = useRef<ScrollView>(null);
-  const loadedPeriodCacheRef = useRef(new Set<PeriodKey>());
+  const permissionsRef = useRef(permissions);
+  const isRefreshingRef = useRef(false);
+
+  useEffect(() => {
+    permissionsRef.current = permissions;
+  }, [permissions]);
 
   // Skeleton pulse animation loop while loading
   useEffect(() => {
@@ -1338,38 +1383,79 @@ export const DeviceUsageAnalyticsScreen: React.FC<DeviceUsageAnalyticsScreenProp
     }, 2600);
   }, []);
 
-  const loadLiveData = useCallback(async (requestedPeriod: PeriodKey = period) => {
-    if (!loadedPeriodCacheRef.current.has(requestedPeriod)) setEdgeMode('loading');
-    try {
-      const snapshot = await deviceUsageAnalytics.getSnapshot(requestedPeriod);
-      const usageAccess = Boolean(snapshot.usageAccess);
-      const notifAccess = Boolean(snapshot.notificationAccess);
-      setPermissions({ usageAccess, notifAccess });
-      if (!usageAccess) {
-        setEdgeMode('no-usage-access');
+  const applyLoadResult = useCallback(
+    (
+      result: AnalyticsLoadResult,
+      options?: { showErrorToast?: boolean; showSuccessToast?: boolean }
+    ) => {
+      if (result.status === 'ok') {
+        setPermissions(result.data.permissions);
+        setPeriodData(mapCachedDataToPeriodDatasets(result.data));
+        setIsInitialLoading(false);
+        if (options?.showSuccessToast) {
+          showToast('Analytics refreshed', 'success');
+        }
         return;
       }
-      if (snapshot.current) {
-        setPeriodData((previous) => ({ ...previous, [requestedPeriod]: mapNativePeriod(snapshot.current!, Boolean(snapshot.isHistoryPartial)) }));
-        loadedPeriodCacheRef.current.add(requestedPeriod);
-        setEdgeMode(snapshot.current.apps.some((app) => app.mins > 0) ? 'normal' : 'no-data');
-      } else {
-        setEdgeMode('no-data');
+
+      if (result.status === 'no-usage-access') {
+        setPermissions(result.permissions);
+        setIsInitialLoading(false);
+        return;
       }
-    } catch {
-      setEdgeMode('no-data');
-      showToast('Device usage data could not be refreshed', 'warning');
-    }
-  }, [period, showToast]);
+
+      setIsInitialLoading(false);
+      if (options?.showErrorToast) {
+        showToast('Device usage data could not be refreshed', 'warning');
+      }
+    },
+    [showToast]
+  );
 
   useEffect(() => {
-    void deviceUsageAnalytics.getPermissionState().then((value) => setPermissions({ usageAccess: value.usageAccess, notifAccess: value.notificationAccess }));
-    void loadLiveData(period);
+    let active = true;
+    const userId = state.user?.id;
+    const cached = getCachedDeviceUsageAnalytics(userId);
+    if (cached) {
+      setPermissions(cached.permissions);
+      setPeriodData(mapCachedDataToPeriodDatasets(cached));
+      setIsInitialLoading(false);
+    } else {
+      setIsInitialLoading(true);
+      void ensureDeviceUsageAnalyticsLoaded(userId).then((result) => {
+        if (!active) return;
+        applyLoadResult(result, { showErrorToast: true });
+      });
+    }
+
     const subscription = AppState.addEventListener('change', (nextState) => {
-      if (nextState === 'active') void loadLiveData(period);
+      if (nextState !== 'active') return;
+      const prevPerm = permissionsRef.current;
+      if (prevPerm.usageAccess && prevPerm.notifAccess) return;
+      void deviceUsageAnalytics.getPermissionState().then((nextPerm) => {
+        if (!active) return;
+        if (!prevPerm.usageAccess && nextPerm.usageAccess) {
+          void ensureDeviceUsageAnalyticsLoaded(userId).then((result) => {
+            if (active) applyLoadResult(result);
+          });
+        } else if (!prevPerm.notifAccess && nextPerm.notificationAccess) {
+          void refreshDeviceUsageAnalytics(userId).then((result) => {
+            if (active) applyLoadResult(result);
+          });
+        } else {
+          setPermissions({
+            usageAccess: Boolean(nextPerm.usageAccess),
+            notifAccess: Boolean(nextPerm.notificationAccess),
+          });
+        }
+      });
     });
-    return () => subscription.remove();
-  }, [loadLiveData, period]);
+
+    return () => {
+      active = false;
+      subscription.remove();
+    };
+  }, [state.user?.id, applyLoadResult]);
 
   useEffect(() => {
     const storageKey = getUserScopedStorageKey(FOCUS_LOCK_STORAGE_KEY, state.user?.id);
@@ -1603,6 +1689,8 @@ export const DeviceUsageAnalyticsScreen: React.FC<DeviceUsageAnalyticsScreenProp
   }, [handleBackPress]);
 
   const triggerLiveRefresh = useCallback(() => {
+    if (isRefreshingRef.current) return;
+    isRefreshingRef.current = true;
     spinAnim.setValue(0);
     Animated.timing(spinAnim, {
       toValue: 1,
@@ -1611,8 +1699,14 @@ export const DeviceUsageAnalyticsScreen: React.FC<DeviceUsageAnalyticsScreenProp
       useNativeDriver: true,
     }).start();
 
-    void loadLiveData(period).then(() => showToast('Analytics refreshed', 'success'));
-  }, [spinAnim, loadLiveData, period, showToast]);
+    void refreshDeviceUsageAnalytics(state.user?.id)
+      .then((result) => {
+        applyLoadResult(result, { showSuccessToast: true, showErrorToast: true });
+      })
+      .finally(() => {
+        isRefreshingRef.current = false;
+      });
+  }, [spinAnim, state.user?.id, applyLoadResult]);
 
   const handleCopySummary = useCallback(async () => {
     const topApp = [...model.appsList].sort((a, b) => b.mins - a.mins)[0] || EMPTY_COMPUTED_APP;

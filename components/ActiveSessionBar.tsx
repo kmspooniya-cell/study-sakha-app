@@ -295,6 +295,15 @@ export function ActiveSessionBar({
 
   return (
     <View pointerEvents="box-none" collapsable={false} style={styles.overlayRoot}>
+      {isExpanded ? (
+        <Pressable
+          testID="focus-bubble-outside-backdrop"
+          onPress={() => setExpanded(false)}
+          accessibilityRole="button"
+          accessibilityLabel="Dismiss focus timer bubble"
+          style={StyleSheet.absoluteFill}
+        />
+      ) : null}
       <GestureDetector gesture={panGesture}>
         <Animated.View
           testID="active-session-bar"
@@ -383,16 +392,9 @@ export function ActiveSessionBar({
           ) : (
             <Pressable
               testID="focus-bubble-collapsed"
-              onPress={() => {
-                if (onPressBackToFocus) {
-                  setExpanded(false);
-                  onPressBackToFocus();
-                  return;
-                }
-                setExpanded(true);
-              }}
+              onPress={() => setExpanded(true)}
               accessibilityRole="button"
-              accessibilityLabel={onPressBackToFocus ? 'Back to Focus' : 'Expand active focus timer bubble'}
+              accessibilityLabel="Expand active focus timer bubble"
               style={({ pressed }) => [
                 styles.collapsedButton,
                 { opacity: pressed ? 0.84 : 1 },

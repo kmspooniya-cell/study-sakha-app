@@ -23,6 +23,24 @@ describe('Material schedule picker dialogs', () => {
     expect(view.getByText('END DATE')).toBeTruthy();
   });
 
+  it('disables and clamps dates after maxDate when maxDate is provided', () => {
+    const onConfirm = jest.fn();
+    const view = render(
+      <MaterialDatePickerModal
+        visible
+        target="start"
+        value={new Date(2026, 11, 25)}
+        maxDate={new Date(2026, 11, 21)}
+        onCancel={jest.fn()}
+        onConfirm={onConfirm}
+      />,
+    );
+
+    fireEvent.press(view.getByLabelText('25 December 2026'));
+    fireEvent.press(view.getByText('OK'));
+    expect(onConfirm).toHaveBeenCalledWith(new Date(2026, 11, 21));
+  });
+
   it('accepts clamped manual time and AM/PM as minutes after midnight', () => {
     const onConfirm = jest.fn();
     const view = render(

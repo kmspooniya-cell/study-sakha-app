@@ -108,13 +108,7 @@ const SAFE_METRICS = {
   insets: { top: 44, left: 0, right: 0, bottom: 34 },
 };
 
-function BubbleHarness({
-  onBackToFocus,
-  withBackToFocus = false,
-}: {
-  onBackToFocus?: () => void;
-  withBackToFocus?: boolean;
-}) {
+function BubbleHarness({ onBackToFocus = jest.fn() }: { onBackToFocus?: () => void }) {
   const focus = useFocusSession();
   const [route, setRoute] = React.useState<'DashboardRoot' | 'Library' | 'FocusCenter'>('DashboardRoot');
 
@@ -145,12 +139,10 @@ function BubbleHarness({
       <ActiveSessionBar
         visible={true}
         currentRouteName={route}
-        onPressBackToFocus={withBackToFocus
-          ? () => {
-              onBackToFocus?.();
-              setRoute('FocusCenter');
-            }
-          : undefined}
+        onPressBackToFocus={() => {
+          onBackToFocus();
+          setRoute('FocusCenter');
+        }}
       />
     </SafeAreaProvider>
   );
@@ -189,11 +181,12 @@ describe('Smart Draggable Floating Focus Bubble', () => {
     expect(view.queryByLabelText('Back to Focus')).toBeNull();
     expect(view.queryByText('25:00')).toBeNull();
 
-    // Tap expands bubble
+    // Tap expands bubble without navigating to FocusCenter
     fireEvent.press(view.getByTestId('focus-bubble-collapsed'));
     expect(view.getByTestId('focus-bubble-expanded')).toBeTruthy();
     expect(view.getByText('25:00')).toBeTruthy();
     expect(view.getByLabelText('Pause active focus session')).toBeTruthy();
+    expect(view.getByLabelText('Back to Focus')).toBeTruthy();
 
     // Advance 2 seconds (clock ticks 25:00 -> 24:58): still expanded!
     act(() => jest.advanceTimersByTime(2000));
@@ -210,8 +203,15 @@ describe('Smart Draggable Floating Focus Bubble', () => {
     fireEvent.press(view.getByTestId('focus-bubble-collapsed'));
     expect(view.getByText('24:52')).toBeTruthy();
 
-    // Manual collapse works
+    // Manual collapse works (tapping expanded panel)
     fireEvent.press(view.getByLabelText('Collapse focus timer bubble'));
+    expect(view.queryByTestId('focus-bubble-expanded')).toBeNull();
+    expect(view.getByTestId('focus-bubble-collapsed')).toBeTruthy();
+
+    // Tapping outside the expanded panel collapses it
+    fireEvent.press(view.getByTestId('focus-bubble-collapsed'));
+    expect(view.getByTestId('focus-bubble-expanded')).toBeTruthy();
+    fireEvent.press(view.getByTestId('focus-bubble-outside-backdrop'));
     expect(view.queryByTestId('focus-bubble-expanded')).toBeNull();
     expect(view.getByTestId('focus-bubble-collapsed')).toBeTruthy();
 
@@ -227,11 +227,11 @@ describe('Smart Draggable Floating Focus Bubble', () => {
     view.unmount();
   });
 
-  it('reopens the real focus session from the collapsed bubble without creating duplicates', async () => {
+  it('expands on bubble tap without navigating, pauses/resumes real session, and navigates via Back to Focus without creating duplicates', async () => {
     const onBackToFocus = jest.fn();
     const view = render(
       <FocusSessionProvider>
-        <BubbleHarness onBackToFocus={onBackToFocus} withBackToFocus />
+        <BubbleHarness onBackToFocus={onBackToFocus} />
       </FocusSessionProvider>,
     );
     await act(async () => { await Promise.resolve(); });
@@ -239,6 +239,20 @@ describe('Smart Draggable Floating Focus Bubble', () => {
     fireEvent.press(view.getByTestId('start-session'));
     const sessionId = view.getByTestId('session-id').props.children;
     fireEvent.press(view.getByTestId('focus-bubble-collapsed'));
+    expect(onBackToFocus).not.toHaveBeenCalled();
+    expect(view.getByTestId('focus-bubble-expanded')).toBeTruthy();
+
+    // Pause real session
+    fireEvent.press(view.getByLabelText('Pause active focus session'));
+    expect(view.getByTestId('session-phase').props.children).toBe('paused');
+    expect(view.getByLabelText('Resume active focus session')).toBeTruthy();
+
+    // Resume real session
+    fireEvent.press(view.getByLabelText('Resume active focus session'));
+    expect(view.getByTestId('session-phase').props.children).toBe('focus');
+
+    // Back to Focus navigates and hides bubble on FocusCenter while keeping same session
+    fireEvent.press(view.getByLabelText('Back to Focus'));
     expect(onBackToFocus).toHaveBeenCalledTimes(1);
     expect(view.getByTestId('session-id').props.children).toBe(sessionId);
     expect(view.queryByTestId('active-session-bar')).toBeNull();
