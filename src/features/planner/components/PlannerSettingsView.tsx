@@ -69,6 +69,10 @@ export const PlannerSettingsView: React.FC<PlannerSettingsViewProps> = ({
         : 'Planner Settings';
 
   const handleBack = () => {
+    if (openedFromPopup) {
+      onClose();
+      return;
+    }
     if (activeSubScreen !== 'menu') {
       onChangeSubScreen('menu');
       return;

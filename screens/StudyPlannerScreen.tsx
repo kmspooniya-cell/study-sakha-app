@@ -9,6 +9,7 @@ import {
   TextInput,
   Modal,
   Animated,
+  BackHandler,
   Easing,
   StyleSheet,
   Platform,
@@ -1260,6 +1261,30 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
     setPlannerSettingsSubScreen('menu');
     setPlannerSettingsFromPopup(false);
   }, []);
+
+  useEffect(() => {
+    if (!plannerSettingsOpen) return;
+
+    const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (plannerSettingsSubScreen !== 'menu') {
+        if (plannerSettingsFromPopup) {
+          closePlannerSettings();
+        } else {
+          setPlannerSettingsSubScreen('menu');
+        }
+        return true;
+      }
+
+      if (plannerSettingsFromPopup) {
+        closePlannerSettings();
+        return true;
+      }
+
+      return false;
+    });
+
+    return () => subscription.remove();
+  }, [closePlannerSettings, plannerSettingsFromPopup, plannerSettingsOpen, plannerSettingsSubScreen]);
 
   const subjectPickerOptions = useMemo(() => {
     const colorByName = new Map(
@@ -4564,7 +4589,18 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
       {/* =================================================================== */}
       {/* ROUNDED-TOP BOTTOM SHEET MODAL                                      */}
       {/* =================================================================== */}
-      <Modal visible={sheetMounted} transparent animationType="none" onRequestClose={closeBottomSheet}>
+      <Modal
+        visible={sheetMounted}
+        transparent
+        animationType="none"
+        onRequestClose={() => {
+          if (plannerSettingsOpen && plannerSettingsFromPopup) {
+            closePlannerSettings();
+            return;
+          }
+          closeBottomSheet();
+        }}
+      >
         <KeyboardAvoidingView
           behavior={Platform.OS === 'ios' ? 'padding' : Platform.OS === 'android' ? 'height' : undefined}
           style={[
@@ -4616,28 +4652,28 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
             </View>
 
             {renderBottomSheetContent()}
-          </Animated.View>
 
-          {plannerSettingsOpen && plannerSettingsFromPopup && (
-            <View style={[StyleSheet.absoluteFill, { zIndex: 40 }]}>
-              <PlannerSettingsView
-                activeSubScreen={plannerSettingsSubScreen}
-                onChangeSubScreen={setPlannerSettingsSubScreen}
-                openedFromPopup
-                onClose={closePlannerSettings}
-                subjects={plannerSubjects}
-                onAddSubject={handleAddSubject}
-                onDeleteSubject={handleDeleteSubject}
-                timeframes={plannerTimeframes}
-                onCreateTimeframe={handleCreateTimeframe}
-                onUpdateTimeframe={handleUpdateTimeframe}
-                onDeleteTimeframe={handleDeleteTimeframe}
-                defaultReminder={defaultReminder}
-                onChangeDefaultReminder={handleChangeDefaultReminder}
-                isDark={isDark}
-              />
-            </View>
-          )}
+            {plannerSettingsOpen && plannerSettingsFromPopup && (
+              <View style={[StyleSheet.absoluteFill, { zIndex: 40 }]}>
+                <PlannerSettingsView
+                  activeSubScreen={plannerSettingsSubScreen}
+                  onChangeSubScreen={setPlannerSettingsSubScreen}
+                  openedFromPopup
+                  onClose={closePlannerSettings}
+                  subjects={plannerSubjects}
+                  onAddSubject={handleAddSubject}
+                  onDeleteSubject={handleDeleteSubject}
+                  timeframes={plannerTimeframes}
+                  onCreateTimeframe={handleCreateTimeframe}
+                  onUpdateTimeframe={handleUpdateTimeframe}
+                  onDeleteTimeframe={handleDeleteTimeframe}
+                  defaultReminder={defaultReminder}
+                  onChangeDefaultReminder={handleChangeDefaultReminder}
+                  isDark={isDark}
+                />
+              </View>
+            )}
+          </Animated.View>
         </KeyboardAvoidingView>
       </Modal>
 

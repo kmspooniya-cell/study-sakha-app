@@ -46,6 +46,15 @@ function withFocusLockSources(config) {
       fs.writeFileSync(path.join(kotlinDestination, fileName), renderedKotlin, 'utf8');
     }
 
+    const adminSource = path.join(sourceRoot, 'java', 'com', 'anonymous', 'agonpreview', 'admin', 'UninstallProtectionModule.kt');
+    const adminDestination = path.join(kotlinDestination, 'admin');
+    fs.mkdirSync(adminDestination, { recursive: true });
+    const rawAdmin = fs.readFileSync(adminSource, 'utf8');
+    const renderedAdmin = rawAdmin
+      .replace(/^package com\.anonymous\.agonpreview\.admin/m, `package ${packageName}.admin`)
+      .replace(/com\.anonymous\.agonpreview/g, packageName);
+    fs.writeFileSync(path.join(adminDestination, 'UninstallProtectionModule.kt'), renderedAdmin, 'utf8');
+
     const resourceDestination = path.join(destinationRoot, 'res', 'xml');
     fs.mkdirSync(resourceDestination, { recursive: true });
     const rawXml = fs.readFileSync(path.join(sourceRoot, 'res', 'xml', 'focus_lock_service.xml'), 'utf8');
@@ -53,6 +62,18 @@ function withFocusLockSources(config) {
       ? rawXml
       : rawXml.replace(/com\.anonymous\.agonpreview\.MainActivity/g, `${packageName}.MainActivity`);
     fs.writeFileSync(path.join(resourceDestination, 'focus_lock_service.xml'), renderedXml, 'utf8');
+    for (const fileName of ['device_admin.xml', 'accessibility_service_config.xml']) {
+      fs.copyFileSync(path.join(sourceRoot, 'res', 'xml', fileName), path.join(resourceDestination, fileName));
+    }
+
+    const appGradlePath = path.join(modConfig.modRequest.platformProjectRoot, 'app', 'build.gradle');
+    if (fs.existsSync(appGradlePath)) {
+      let appGradle = fs.readFileSync(appGradlePath, 'utf8');
+      if (!appGradle.includes('androidx.security:security-crypto')) {
+        appGradle = appGradle.replace(/dependencies\s*\{/, 'dependencies {\n    implementation("androidx.security:security-crypto:1.1.0-alpha06")');
+      }
+      fs.writeFileSync(appGradlePath, appGradle, 'utf8');
+    }
     return modConfig;
   }]);
 }
@@ -60,12 +81,29 @@ function withFocusLockSources(config) {
 function withFocusLockRegistration(config) {
   return withMainApplication(config, (mod) => {
     const contents = mod.modResults.contents;
-    if (contents.includes('add(FocusLockPackage())')) return mod;
-    const marker = 'PackageList(this).packages.apply {';
-    if (!contents.includes(marker)) {
-      throw new Error('Focus Lock could not register: the generated MainApplication package list was not found.');
+    const packageName = mod.modRequest.projectRoot
+      ? (config.android?.package || 'com.anonymous.agonpreview')
+      : 'com.anonymous.agonpreview';
+    const uninstallImport = `import ${packageName}.admin.UninstallProtectionPackage`;
+    if (!mod.modResults.contents.includes(uninstallImport)) {
+      mod.modResults.contents = mod.modResults.contents.replace(
+        /(package [^\n]+\n)/,
+        `$1\n${uninstallImport}\n`
+      );
     }
-    mod.modResults.contents = contents.replace(marker, `${marker}\n          add(FocusLockPackage())`);
+    if (!contents.includes('add(FocusLockPackage())')) {
+      const marker = 'PackageList(this).packages.apply {';
+      if (!contents.includes(marker)) {
+        throw new Error('Focus Lock could not register: the generated MainApplication package list was not found.');
+      }
+      mod.modResults.contents = mod.modResults.contents.replace(marker, `${marker}\n          add(FocusLockPackage())`);
+    }
+    if (!mod.modResults.contents.includes('add(UninstallProtectionPackage())')) {
+      mod.modResults.contents = mod.modResults.contents.replace(
+        /(add\(FocusLockPackage\(\)\))/,
+        '$1\n          add(UninstallProtectionPackage())'
+      );
+    }
     return mod;
   });
 }
@@ -85,6 +123,12 @@ module.exports = function withFocusLock(config) {
         _: 'Study Sakha uses foreground app changes to show a focus reminder for the apps you selected. It does not read or store screen content.',
       });
     }
+    if (!strings.some((item) => item.$?.name === 'accessibility_guard_description')) {
+      strings.push({
+        $: { name: 'accessibility_guard_description' },
+        _: 'Study Sakha uses Accessibility to detect Settings, Device Admin, App Info, and Package Installer screens when uninstall protection is active, then redirects tampering attempts and shows an in-app lock overlay. It does not read or store messages, passwords, or private screen content.',
+      });
+    }
     mod.modResults.resources = { ...resources, string: strings };
     return mod;
   });
@@ -96,6 +140,14 @@ module.exports = function withFocusLock(config) {
     }
     if (!permissions.some((item) => item.$?.['android:name'] === 'android.permission.RECEIVE_BOOT_COMPLETED')) {
       permissions.push({ $: { 'android:name': 'android.permission.RECEIVE_BOOT_COMPLETED' } });
+    }
+    for (const permission of [
+      'android.permission.SYSTEM_ALERT_WINDOW',
+      'android.permission.FOREGROUND_SERVICE_SPECIAL_USE',
+    ]) {
+      if (!permissions.some((item) => item.$?.['android:name'] === permission)) {
+        permissions.push({ $: { 'android:name': permission } });
+      }
     }
     if (!permissions.some((item) => item.$?.['android:name'] === 'android.permission.SCHEDULE_EXACT_ALARM')) {
       permissions.push({ $: { 'android:name': 'android.permission.SCHEDULE_EXACT_ALARM' } });
@@ -138,6 +190,20 @@ module.exports = function withFocusLock(config) {
       $: { 'android:name': '.StudySakhaNotificationListener', 'android:label': 'Study Sakha Notification Access', 'android:permission': 'android.permission.BIND_NOTIFICATION_LISTENER_SERVICE', 'android:exported': 'true' },
       'intent-filter': [{ action: [{ $: { 'android:name': 'android.service.notification.NotificationListenerService' } }] }],
     }, '.StudySakhaNotificationListener');
+    addUnique(application.service, {
+      $: { 'android:name': '.admin.FocusAccessibilityGuard', 'android:permission': 'android.permission.BIND_ACCESSIBILITY_SERVICE', 'android:exported': 'false' },
+      'intent-filter': [{ action: [{ $: { 'android:name': 'android.accessibilityservice.AccessibilityService' } }] }],
+      'meta-data': [{ $: { 'android:name': 'android.accessibilityservice', 'android:resource': '@xml/accessibility_service_config' } }],
+    }, '.admin.FocusAccessibilityGuard');
+    addUnique(application.service, {
+      $: { 'android:name': '.admin.UsageWatchdogService', 'android:exported': 'false', 'android:foregroundServiceType': 'specialUse' },
+      property: [{ $: { 'android:name': 'android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE', 'android:value': 'Study Sakha focus and uninstall protection monitor' } }],
+    }, '.admin.UsageWatchdogService');
+    application.activity = application.activity ?? [];
+    addUnique(application.activity, {
+      $: { 'android:name': '.admin.TamperLockOverlayActivity', 'android:exported': 'true', 'android:excludeFromRecents': 'true', 'android:launchMode': 'singleInstance' },
+      'intent-filter': [{ action: [{ $: { 'android:name': `${manifest.manifest.$?.package || 'com.anonymous.agonpreview'}.ACTION_SHOW_TAMPER_LOCK` } }] }],
+    }, '.admin.TamperLockOverlayActivity');
     addUnique(application.activity ??= [], {
       $: {
         'android:name': '.FocusLockBlockingActivity',
@@ -160,6 +226,18 @@ module.exports = function withFocusLock(config) {
           { $: { 'android:name': 'android.intent.action.TIMEZONE_CHANGED' } },
         ] }],
       }, '.FocusLockBootReceiver');
+    addUnique(application.receiver ?? [], {
+      $: { 'android:name': '.admin.StudySakhaAdminReceiver', 'android:permission': 'android.permission.BIND_DEVICE_ADMIN', 'android:exported': 'true' },
+      'meta-data': [{ $: { 'android:name': 'android.app.device_admin', 'android:resource': '@xml/device_admin' } }],
+      'intent-filter': [{ action: [
+        { $: { 'android:name': 'android.app.action.DEVICE_ADMIN_ENABLED' } },
+        { $: { 'android:name': 'android.app.action.DEVICE_ADMIN_DISABLE_REQUESTED' } },
+      ] }],
+    }, '.admin.StudySakhaAdminReceiver');
+    addUnique(receivers, {
+      $: { 'android:name': '.admin.BootCompletedReceiver', 'android:exported': 'true' },
+      'intent-filter': [{ action: [{ $: { 'android:name': 'android.intent.action.BOOT_COMPLETED' } }] }],
+    }, '.admin.BootCompletedReceiver');
     application.receiver = receivers;
     return mod;
   });

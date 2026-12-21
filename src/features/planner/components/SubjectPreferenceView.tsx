@@ -67,6 +67,7 @@ export const SubjectPreferenceView: React.FC<SubjectPreferenceViewProps> = ({
       style={styles.scroll}
       contentContainerStyle={styles.scrollContent}
       keyboardShouldPersistTaps="handled"
+      nestedScrollEnabled
       showsVerticalScrollIndicator={false}
     >
       <View style={[styles.card, { backgroundColor: cardBg, borderColor: cardBorder }]}>

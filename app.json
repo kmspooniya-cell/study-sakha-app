@@ -23,9 +23,6 @@
         "android.permission.POST_NOTIFICATIONS"
       ],
       "allowBackup": false,
-      "blockedPermissions": [
-        "android.permission.SYSTEM_ALERT_WINDOW"
-      ],
       "package": "com.anonymous.agonpreview"
     },
     "web": {

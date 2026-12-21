@@ -76,7 +76,6 @@ module.exports = ({ config }) => {
     android: {
       ...config.android,
       allowBackup: false,
-      blockedPermissions: ['android.permission.SYSTEM_ALERT_WINDOW'],
       ...(intentFilters.length > 0 ? { intentFilters } : {}),
     },
   };

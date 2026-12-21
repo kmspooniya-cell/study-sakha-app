@@ -92,8 +92,15 @@ import {
   type ReminderSuspensionInfo,
 } from '../lib/focusLockNative';
 import { getAccessibilityServiceHealth } from '../lib/focusLockHealth';
+import { supabase } from '../lib/supabase';
+import {
+  BlockStudySakhaUninstall,
+  type NativeUninstallProtectionStatus,
+  type SupabaseLikeClient,
+} from '../components/focus-lock/BlockStudySakhaUninstall';
 import {
   APP_DAILY_LIMIT_PRESETS_MINS,
+  formatUsageDuration,
 } from '../lib/focusLockUsageLimits';
 import {
   buildPredefinedProfiles,
@@ -200,11 +207,6 @@ export interface StrictConfig {
 
 export interface ContentRules {
   websiteBlocking: boolean;
-  ytShorts: boolean;
-  igReels: boolean;
-  igStories: boolean;
-  snapSpotlight: boolean;
-  adultFilter: boolean;
   customUrls: string[];
   keywords: string[];
 }
@@ -1354,11 +1356,6 @@ export default function FocusLockScreen() {
   // Content & Website Blocking State
   const [contentRules, setContentRules] = useState<ContentRules>({
     websiteBlocking: false,
-    ytShorts: false,
-    igReels: false,
-    igStories: false,
-    snapSpotlight: false,
-    adultFilter: false,
     customUrls: [],
     keywords: [],
   });
@@ -1367,6 +1364,34 @@ export default function FocusLockScreen() {
 
   // Analytics State
   const [analyticsRange, setAnalyticsRange] = useState<AnalyticsRange>('Weekly');
+  const [uninstallProtectionLayers, setUninstallProtectionLayers] = useState(0);
+  const [trustedControlLocked, setTrustedControlLocked] = useState<boolean | null>(null);
+  const handleUninstallStatusChange = useCallback(
+    (_status: NativeUninstallProtectionStatus, activeLayers: number) => {
+      setUninstallProtectionLayers(activeLayers);
+    },
+    []
+  );
+
+  useEffect(() => {
+    if (!focusLockUserId) {
+      setTrustedControlLocked(true);
+      return;
+    }
+    let active = true;
+    void supabase
+      .from('trusted_control_authorizations')
+      .select('student_user_id,status')
+      .eq('student_user_id', focusLockUserId)
+      .in('status', ['ACTIVE', 'CONTROLLER_OFFLINE', 'SYNC_PENDING'])
+      .then(({ data, error }) => {
+        if (!active) return;
+        setTrustedControlLocked(error ? true : Boolean(data?.length));
+      });
+    return () => {
+      active = false;
+    };
+  }, [focusLockUserId]);
 
   // Permissions & Device Controls State
   const [permissions] = useState<PermissionItem[]>(() => PermissionService.getInitialPermissions());
@@ -1456,7 +1481,7 @@ export default function FocusLockScreen() {
           strictLevel: number; strictConfig: Partial<StrictConfig>;
           dailyIntention: string; focusPoints: number;
           scheduledProtectionEnabled: boolean;
-          contentRules: ContentRules; notifSettings: NotifSettings; blockedAttemptsToday: number;
+          contentRules: Partial<ContentRules>; notifSettings: NotifSettings; blockedAttemptsToday: number;
         }>;
         const migrated = resolveMigratedFocusLockPermissions(saved);
         setNormalBlockedApps(migrated.normalBlockedApps);
@@ -1492,7 +1517,17 @@ export default function FocusLockScreen() {
         if (typeof saved.dailyIntention === 'string') setDailyIntention(saved.dailyIntention);
         if (typeof saved.focusPoints === 'number' && Number.isFinite(saved.focusPoints)) setFocusPoints(saved.focusPoints);
         if (typeof saved.scheduledProtectionEnabled === 'boolean') setScheduledProtectionEnabled(saved.scheduledProtectionEnabled);
-        if (saved.contentRules) setContentRules(saved.contentRules);
+        if (saved.contentRules) {
+          setContentRules((prev) => ({
+            websiteBlocking: typeof saved.contentRules?.websiteBlocking === 'boolean' ? saved.contentRules.websiteBlocking : prev.websiteBlocking,
+            customUrls: Array.isArray(saved.contentRules?.customUrls)
+              ? saved.contentRules.customUrls.filter((url): url is string => typeof url === 'string')
+              : prev.customUrls,
+            keywords: Array.isArray(saved.contentRules?.keywords)
+              ? saved.contentRules.keywords.filter((keyword): keyword is string => typeof keyword === 'string')
+              : prev.keywords,
+          }));
+        }
         if (saved.notifSettings) setNotifSettings(saved.notifSettings);
         if (typeof saved.blockedAttemptsToday === 'number' && Number.isFinite(saved.blockedAttemptsToday)) setBlockedAttemptsToday(saved.blockedAttemptsToday);
       } catch { /* recover with safe defaults */ }
@@ -1850,8 +1885,8 @@ export default function FocusLockScreen() {
     if (!hydrated || hydratedUserId !== (focusLockUserId ?? null) || Platform.OS !== 'android' || !focusLockNative?.setManualProtection) return;
     let active = true;
     void (async () => {
-      await focusLockNative.setActiveUser?.(focusLockUserId ?? 'local-user');
-      await focusLockNative.setManualProtection({
+      await focusLockNative?.setActiveUser?.(focusLockUserId ?? 'local-user');
+      await focusLockNative?.setManualProtection?.({
         userId: focusLockUserId ?? 'local-user',
         enabled: configuredBlockedPackages.length > 0,
         strategy: 'block',
@@ -2012,6 +2047,8 @@ export default function FocusLockScreen() {
   const readinessPct = permissionItems.length > 0
     ? Math.round((grantedPermsCount / permissionItems.length) * 100)
     : 0;
+  const uninstallReadinessPct = Math.round((uninstallProtectionLayers / 3) * 100);
+  const combinedReadinessPct = Math.round((readinessPct + uninstallReadinessPct) / 2);
 
   const handleAndroidBack = useCallback((): boolean => {
     if (showPinSetupModal) {
@@ -2141,6 +2178,18 @@ export default function FocusLockScreen() {
                 </View>
               </View>
 
+              <BlockStudySakhaUninstall
+                studentUserId={focusLockUserId || ''}
+                supabase={supabase as unknown as SupabaseLikeClient}
+                trustedControl={{
+                  locked: trustedControlLocked !== false,
+                  controllerName: trustedControlLocked === null ? 'Trusted Control status unavailable' : 'Trusted Controller',
+                }}
+                themeMode={state.settings.themeMode}
+                isOffline={false}
+                onStatusChange={handleUninstallStatusChange}
+              />
+
               {/* L. PERMISSION HEALTH QUICK BAR */}
               <SSDSCard
                 interactive
@@ -2148,19 +2197,19 @@ export default function FocusLockScreen() {
                 style={[styles.cardRounded2xl, { backgroundColor: theme.cardBg, borderColor: theme.border, gap: 12 }]}
               >
                 <View style={[styles.rowGap10, { flex: 1 }]}>
-                  <Cpu size={18} color={readinessPct === 100 ? theme.emerald : theme.amber} />
+                  <Cpu size={18} color={combinedReadinessPct === 100 ? theme.emerald : theme.amber} />
                   <View style={styles.flex1}>
                     <SSDSText variant="CardTitle" style={{ color: theme.textPrimary }}>Android Protection Readiness</SSDSText>
                     <Text style={[styles.text10Muted, { color: theme.textMuted, marginTop: 1 }]}>
-                      {grantedPermsCount}/{permissions.length} permissions ready • DND & Background Service
+                      {grantedPermsCount}/{permissions.length} permissions ready • Uninstall {uninstallProtectionLayers}/3 layers
                     </Text>
                   </View>
                 </View>
-                <Text style={[styles.textXsExtraBold, { color: readinessPct === 100 ? theme.emerald : theme.amber }]}>
-                  {readinessPct}%
+                <Text style={[styles.textXsExtraBold, { color: combinedReadinessPct === 100 ? theme.emerald : theme.amber }]}>
+                  {combinedReadinessPct}%
                 </Text>
                 <View style={[styles.progressTrack, { backgroundColor: theme.surfaceElevated }]}>
-                  <View style={[styles.progressFill, { width: `${readinessPct}%`, backgroundColor: readinessPct === 100 ? theme.emerald : theme.amber }]} />
+                  <View style={[styles.progressFill, { width: `${combinedReadinessPct}%`, backgroundColor: combinedReadinessPct === 100 ? theme.emerald : theme.amber }]} />
                 </View>
               </SSDSCard>
             </ScrollView>
@@ -2440,38 +2489,22 @@ export default function FocusLockScreen() {
       case 'content':
         return (
           <View style={styles.flex1}>
-            {renderSubHeader('Content & Web Filtering', 'Short-form feeds, URLs & keyword guards')}
+            {renderSubHeader('Content & Web Filtering', 'Browser, URLs & keyword guards')}
             <ScrollView contentContainerStyle={styles.scrollBody}>
-              <View style={[styles.safetyBanner, { backgroundColor: theme.amberSoft, borderColor: 'rgba(245,158,11,0.28)' }]}>
-                <Info size={16} color={theme.amber} />
-                <Text style={[styles.text11Relaxed, { color: theme.amber, flex: 1 }]}>
-                  <Text style={{ fontWeight: '700' }}>App-Level Browser Shielding Only: </Text>
-                  Browser Blocking shields installed browser apps (Chrome, Brave, Samsung Internet, Firefox) during Blocklist sessions. Per-URL, keyword, and in-app Shorts/Reels filtering are not supported without a local VPN or window-content service.
-                </Text>
-              </View>
-
               <SSDSCard variant="outlined" style={[styles.cardRounded2xl, { backgroundColor: theme.cardBg, borderColor: theme.border, padding: 16, gap: 12 }]}>
                 <Text style={[styles.textXsExtraBold, { color: theme.textPrimary }]}>Browser & Short-Form Controls</Text>
-                {([
-                  { key: 'websiteBlocking', label: 'Browser App Blocking (Active)', sub: 'Blocks installed browser apps during Blocklist sessions' },
-                  { key: 'ytShorts', label: 'YouTube Shorts (Unsupported)', sub: 'Requires window-content inspection; block YouTube app instead' },
-                  { key: 'igReels', label: 'Instagram Reels (Unsupported)', sub: 'Requires window-content inspection; block Instagram app instead' },
-                  { key: 'igStories', label: 'Instagram Stories (Unsupported)', sub: 'Requires window-content inspection; not active in this build' },
-                  { key: 'snapSpotlight', label: 'Snapchat Spotlight (Unsupported)', sub: 'Requires window-content inspection; not active in this build' },
-                  { key: 'adultFilter', label: 'Adult & Explicit Filter (Unsupported)', sub: 'Requires local DNS/VPN service; not active in this build' },
-                ] as const).map((item) => (
-                  <View key={item.key} style={styles.rowBetween}>
-                    <View style={[styles.flex1, { paddingRight: 10 }]}>
-                      <Text style={[styles.textXsSemi, { color: theme.textPrimary }]}>{item.label}</Text>
-                      <Text style={[styles.text10Muted, { color: theme.textMuted }]}>{item.sub}</Text>
-                    </View>
-                    <PillToggle
-                      value={contentRules[item.key]}
-                      onToggle={() => setContentRules((c) => ({ ...c, [item.key]: !c[item.key] }))}
-                      isDark={theme.isDark}
-                    />
+                <View style={styles.rowBetween}>
+                  <View style={[styles.flex1, { paddingRight: 10 }]}>
+                    <Text style={[styles.textXsSemi, { color: theme.textPrimary }]}>Browser App Blocking</Text>
+                    <Text style={[styles.text10Muted, { color: theme.textMuted }]}>Blocks installed browser apps during Blocklist sessions</Text>
                   </View>
-                ))}
+                  <PillToggle
+                    value={contentRules.websiteBlocking}
+                    onToggle={() => setContentRules((c) => ({ ...c, websiteBlocking: !c.websiteBlocking }))}
+                    isDark={theme.isDark}
+                    accessibilityLabel="Browser App Blocking"
+                  />
+                </View>
               </SSDSCard>
 
               {/* Custom Blocked URLs */}

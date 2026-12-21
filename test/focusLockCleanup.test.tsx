@@ -109,7 +109,7 @@ describe('FocusLockScreen UI cleanup & feature removal', () => {
 
     expect(view.getByText('Lock Mode & Strictness')).toBeTruthy();
     expect(view.getByText('App Selection')).toBeTruthy();
-    expect(view.getByText('Focus Analytics')).toBeTruthy();
+    expect(view.getByText('Usage Analytics')).toBeTruthy();
     expect(view.getByText('Web & Shorts')).toBeTruthy();
     expect(view.getByText('Android Protection Readiness')).toBeTruthy();
     expect(view.queryByText('Focus Timer Lock')).toBeNull();
@@ -135,12 +135,37 @@ describe('FocusLockScreen UI cleanup & feature removal', () => {
     expect(view.getByText('App Management')).toBeTruthy();
     fireEvent.press(view.getByLabelText('Go back'));
 
-    fireEvent.press(view.getByText('Focus Analytics'));
-    expect(view.getByText('Actual usage vs blocked attempts kept separate')).toBeTruthy();
-    fireEvent.press(view.getByLabelText('Go back'));
+    fireEvent.press(view.getByText('Usage Analytics'));
+    expect(mockNavigate).toHaveBeenCalledWith('DeviceUsageAnalytics');
 
     fireEvent.press(view.getByText('Web & Shorts'));
-    expect(view.getByText('Content & Web Filtering')).toBeTruthy();
+    await waitFor(() => {
+      expect(view.getByText('Content & Web Filtering')).toBeTruthy();
+      expect(view.getByText('Browser & Short-Form Controls')).toBeTruthy();
+      expect(view.getByText('Browser App Blocking')).toBeTruthy();
+      expect(view.getByText('Custom Blocked URLs')).toBeTruthy();
+      expect(view.getByText('Keyword Website Filters')).toBeTruthy();
+      expect(view.queryByText('App-Level Browser Shielding Only')).toBeNull();
+      expect(view.queryByText(/Unsupported/)).toBeNull();
+      expect(view.queryByText('Adult & Explicit Filter')).toBeNull();
+    });
+
+    fireEvent.press(view.getByLabelText('Browser App Blocking'));
+    fireEvent.changeText(view.getByPlaceholderText('e.g., twitter.com'), 'example.com');
+    fireEvent.press(view.getAllByText('Add')[0]);
+    expect(view.getByText('example.com')).toBeTruthy();
+    fireEvent.changeText(view.getByPlaceholderText('Add distracting keyword...'), 'exam');
+    fireEvent.press(view.getAllByText('Add')[1]);
+    expect(view.getByText('#exam')).toBeTruthy();
+    await waitFor(() => {
+      const setItem = require('@react-native-async-storage/async-storage').setItem as jest.Mock;
+      expect(setItem.mock.calls.some(([, raw]: [string, string]) => {
+        const parsed = JSON.parse(raw);
+        return parsed.contentRules?.websiteBlocking === true
+          && parsed.contentRules.customUrls.includes('example.com')
+          && parsed.contentRules.keywords.includes('exam');
+      })).toBe(true);
+    });
 
     mockScheme = 'dark';
     const darkView = renderWithSSDS(<FocusLockScreen />);
