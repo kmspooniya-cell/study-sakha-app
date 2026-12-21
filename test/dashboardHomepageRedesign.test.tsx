@@ -50,6 +50,9 @@ jest.mock('../lib/store', () => ({
       settings: {
         themeMode: mockThemeMode,
         dailyGoalMin: 120,
+        primaryExamName: 'NEET UG 2027',
+        primaryExamDate: '2027-05-02',
+        primaryExamPrepStartDate: null,
         focusDurationMinutes: 25,
         language: 'en',
         dashboardWidgets: { streakCard: true, dailyGoalRing: true },
@@ -123,14 +126,19 @@ describe('DashboardScreen Gemini Homepage', () => {
     const view = renderDashboard('light');
 
     expect(view.getByText('Aarav')).toBeTruthy();
-    expect(view.getByText('79%')).toBeTruthy();
-    expect(view.getByText('GOAL')).toBeTruthy();
+    expect(view.getByText('1 task left today')).toBeTruthy();
+    expect(view.getByText('EXAM IN')).toBeTruthy();
+    expect(view.getByText('DAYS')).toBeTruthy();
+    expect(view.getByText('Primary exam countdown.\nTap circle to edit.')).toBeTruthy();
     expect(view.getByText('1h 35m')).toBeTruthy();
+    expect(view.getByText(/79%/)).toBeTruthy();
+    expect(view.getByText('Studied today')).toBeTruthy();
     expect(view.getByText('5 days')).toBeTruthy();
+    expect(view.getByText('Study streak')).toBeTruthy();
 
-    expect(view.getByText('Study Planner')).toBeTruthy();
-    expect(view.getByText('Your daily study companion')).toBeTruthy();
-    expect(view.getByText('Tap Owl or orb')).toBeTruthy();
+    expect(view.queryByText('Study Planner')).toBeNull();
+    expect(view.queryByText('Your daily study companion')).toBeNull();
+    expect(view.queryByText('Tap Owl or orb')).toBeNull();
     expect(view.getByText('Add Task')).toBeTruthy();
     expect(view.getByLabelText('Add Task')).toBeTruthy();
     expect(view.getByText('Focus Lock')).toBeTruthy();
@@ -160,6 +168,46 @@ describe('DashboardScreen Gemini Homepage', () => {
     expect(view.getByText('Groups')).toBeTruthy();
     expect(view.getByText('Sakha AI')).toBeTruthy();
     expect(view.getByText('Profile')).toBeTruthy();
+  });
+
+  it('connects hero tasks pill, countdown editor, stats row, and orbit navigation', () => {
+    const view = renderDashboard('light');
+
+    fireEvent.press(view.getByTestId('hero-tasks-pill'));
+    expect(mockNavigate).toHaveBeenCalledWith('StudyPlanner');
+
+    mockNavigate.mockClear();
+    fireEvent.press(view.getByTestId('stats-streak-button'));
+    expect(mockNavigate).toHaveBeenCalledWith('Statistics');
+
+    fireEvent.press(view.getByTestId('stats-studied-today-button'));
+    expect(view.getByTestId('focus-setup-modal')).toBeTruthy();
+    fireEvent.press(view.getByTestId('focus-setup-continue'));
+    expect(mockNavigate).toHaveBeenCalledWith('FocusCenter', {
+      focusSession: { mode: 'timer', durationMinutes: 25, selection: null, tag: '', task: null },
+    });
+
+    fireEvent.press(view.getByTestId('primary-exam-countdown-circle'));
+    expect(view.getByText('Primary Exam Countdown')).toBeTruthy();
+    expect(view.getByText('LIVE REMAINING TIME')).toBeTruthy();
+    expect(view.getByTestId('live-remaining-time-value')).toBeTruthy();
+    fireEvent.press(view.getByText('UPSC CSE'));
+    fireEvent.changeText(view.getByLabelText('Primary exam date input'), '2027-06-15');
+    fireEvent.changeText(view.getByLabelText('Prep start date input'), '2026-10-01');
+    fireEvent.press(view.getByTestId('save-primary-exam-date'));
+    expect(mockDispatch).toHaveBeenCalledWith({
+      type: 'settings',
+      patch: {
+        primaryExamName: 'UPSC CSE',
+        primaryExamDate: '2027-06-15',
+        primaryExamPrepStartDate: '2026-10-01',
+      },
+    });
+
+    // Re-open and dismiss via close button
+    fireEvent.press(view.getByTestId('primary-exam-countdown-circle'));
+    expect(view.getByTestId('primary-exam-bottom-sheet')).toBeTruthy();
+    fireEvent.press(view.getByTestId('close-primary-exam-sheet'));
   });
 
   it('connects Boost and Journal navigation', () => {

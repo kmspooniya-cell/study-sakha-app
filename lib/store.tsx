@@ -123,6 +123,9 @@ export type State = {
     themeMode: ThemeMode;
     language: 'en' | 'hi';
     dailyGoalMin: number;
+    primaryExamName: string;
+    primaryExamDate: string;
+    primaryExamPrepStartDate: string | null;
     textScale: number;
     notifications: boolean;
     accentColor: string;
@@ -410,6 +413,15 @@ function normalizeSettings(value: unknown): State['settings'] {
     themeMode,
     language,
     dailyGoalMin: bounded(saved.dailyGoalMin, initialState.settings.dailyGoalMin, 1, 1440),
+    primaryExamName: typeof saved.primaryExamName === 'string' && saved.primaryExamName.trim()
+      ? saved.primaryExamName.trim().slice(0, 80)
+      : initialState.settings.primaryExamName,
+    primaryExamDate: typeof saved.primaryExamDate === 'string' && isPlannerDate(saved.primaryExamDate)
+      ? saved.primaryExamDate
+      : initialState.settings.primaryExamDate,
+    primaryExamPrepStartDate: typeof saved.primaryExamPrepStartDate === 'string' && isPlannerDate(saved.primaryExamPrepStartDate)
+      ? saved.primaryExamPrepStartDate
+      : null,
     textScale: bounded(saved.textScale, initialState.settings.textScale, 0.8, 1.4),
     notifications: saved.notifications !== false,
     accentColor: typeof saved.accentColor === 'string' ? saved.accentColor : initialState.settings.accentColor,
@@ -476,7 +488,7 @@ const initialState: State = {
   authStatus: 'session_restoring',
   user: null,
   settings: {
-    themeMode: 'system', language: 'en', dailyGoalMin: 180, textScale: 1, notifications: true,
+    themeMode: 'system', language: 'en', dailyGoalMin: 180, primaryExamName: 'NEET UG 2027', primaryExamDate: '2027-05-02', primaryExamPrepStartDate: null, textScale: 1, notifications: true,
     accentColor: 'indigo', customAccentHex: null, highContrast: false, reduceMotion: false,
     animationIntensity: 'balanced', displayScaling: 100, layoutDensity: 'comfortable',
     backgroundId: 'none', backgroundOpacity: 100, overlayIntensity: 0,

@@ -247,7 +247,7 @@ describe('Bottom navigation layout, Dashboard Focus Lock cleanup, and Settings b
     const view = render(withProviders(<DashboardScreen />));
 
     expect(view.queryByLabelText('Open Focus Lock')).toBeNull();
-    expect(view.getByText('Study Planner')).toBeTruthy();
+    expect(view.queryByText('Study Planner')).toBeNull();
     expect(view.getByText('Add Task')).toBeTruthy();
     expect(view.getAllByText('Focus Lock')).toHaveLength(1);
     expect(view.getByText('Focus Timer')).toBeTruthy();

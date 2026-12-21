@@ -3,144 +3,78 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   AppState,
   AppStateStatus,
-  Animated,
   BackHandler,
-  Easing,
   Platform,
-  Pressable,
   ScrollView,
   StyleSheet,
   ToastAndroid,
   View,
 } from 'react-native';
-import Svg, { Circle, G } from 'react-native-svg';
-import { Clock, Flame } from 'lucide-react-native';
 
 import { FocusSessionSetupModal } from '../components/FocusSessionSetupModal';
+import type { FocusSessionSetup } from '../components/FocusSessionSetupModal';
 import {
   HOMEPAGE_THEMES,
   StudyPlannerOrbit,
   type OrbitActionId,
   type OwlMood,
 } from '../components/HomepageStudyOrbit';
-import type { FocusSessionSetup } from '../components/FocusSessionSetupModal';
+import { MaterialDatePickerModal } from '../components/MaterialSchedulePickers';
+import {
+  PrimaryExamBottomSheet,
+  type ExamBottomSheetColors,
+  type PrimaryExamPayload,
+} from '../components/home/PrimaryExamBottomSheet';
+import {
+  PrimaryExamHeroCard,
+  type HomeThemeColors,
+} from '../components/home/PrimaryExamHeroCard';
+import { StudyStatsHairlineRow } from '../components/home/StudyStatsHairlineRow';
 import { Shell } from '../components/Shell';
 import { useOptionalFocusSession } from '../lib/focusSession';
-import { translateLabel } from '../lib/i18n';
 import type { AppNavigation } from '../lib/navigation';
 import { dayKey, getDisplayName, useStore } from '../lib/store';
 import { useTheme } from '../lib/theme';
 import { SSDSText } from '../lib/ssds';
 
-const DIAL_SIZE = 66;
-const DIAL_STROKE = 5;
-const DIAL_RADIUS = (DIAL_SIZE - DIAL_STROKE) / 2;
-const DIAL_CIRCUMFERENCE = 2 * Math.PI * DIAL_RADIUS;
-const AnimatedCircle = Animated.createAnimatedComponent(Circle);
-
-function getTimeBasedGreeting(): string {
-  const hour = new Date().getHours();
-  if (hour < 12) return 'Good morning,';
-  if (hour < 17) return 'Good afternoon,';
-  return 'Good evening,';
+function parseIsoDateForPicker(iso: string): Date {
+  if (/^\d{4}-\d{2}-\d{2}$/.test(iso)) {
+    const parsed = new Date(`${iso}T09:00:00`);
+    if (!Number.isNaN(parsed.getTime())) return parsed;
+  }
+  const fallback = new Date();
+  fallback.setDate(fallback.getDate() + 90);
+  return fallback;
 }
 
-function formatStudiedDuration(totalMinutes: number): string {
-  const safeMinutes = Math.max(0, Math.floor(totalMinutes));
-  if (safeMinutes < 60) return `${safeMinutes} min`;
-  const hours = Math.floor(safeMinutes / 60);
-  const remMinutes = safeMinutes % 60;
-  return remMinutes === 0 ? `${hours} hr` : `${hours}h ${remMinutes}m`;
-}
-
-function formatStreakLabel(days: number): string {
-  const safeDays = Math.max(0, Math.floor(days));
-  return `${safeDays} ${safeDays === 1 ? 'day' : 'days'}`;
-}
-
-interface GoalDialProps {
-  percent: number;
-  isLive: boolean;
-  theme: (typeof HOMEPAGE_THEMES)['light'];
-  onPress: () => void;
-}
-
-function GoalDial({ percent, isLive, theme, onPress }: GoalDialProps) {
-  const clamped = Math.max(0, Math.min(100, Math.round(percent)));
-  const targetOffset = DIAL_CIRCUMFERENCE - (clamped / 100) * DIAL_CIRCUMFERENCE;
-  const animatedOffset = useRef(new Animated.Value(targetOffset)).current;
-
-  useEffect(() => {
-    Animated.timing(animatedOffset, {
-      toValue: targetOffset,
-      duration: 500,
-      easing: Easing.out(Easing.ease),
-      useNativeDriver: false,
-    }).start();
-  }, [targetOffset, animatedOffset]);
-
-  return (
-    <Pressable
-      onPress={onPress}
-      accessibilityRole="button"
-      accessibilityLabel={`Daily study goal ${clamped} percent${isLive ? ', session active' : ''}`}
-      style={({ pressed }) => [styles.dialContainer, pressed && styles.pressedScaleSm]}
-    >
-      <Svg width={DIAL_SIZE} height={DIAL_SIZE}>
-        <G rotation={-90} originX={DIAL_SIZE / 2} originY={DIAL_SIZE / 2}>
-          <Circle
-            cx={DIAL_SIZE / 2}
-            cy={DIAL_SIZE / 2}
-            r={DIAL_RADIUS + 1.5}
-            fill="none"
-            stroke={theme.border}
-            strokeWidth={1}
-            strokeDasharray={[2, 3]}
-          />
-          <Circle
-            cx={DIAL_SIZE / 2}
-            cy={DIAL_SIZE / 2}
-            r={DIAL_RADIUS}
-            fill="none"
-            stroke={theme.surfaceSubtle}
-            strokeWidth={DIAL_STROKE}
-          />
-          <AnimatedCircle
-            cx={DIAL_SIZE / 2}
-            cy={DIAL_SIZE / 2}
-            r={DIAL_RADIUS}
-            fill="none"
-            stroke={clamped >= 100 ? theme.success : theme.secondary}
-            strokeWidth={DIAL_STROKE}
-            strokeLinecap="round"
-            strokeDasharray={DIAL_CIRCUMFERENCE}
-            strokeDashoffset={animatedOffset}
-          />
-        </G>
-      </Svg>
-      <View style={[StyleSheet.absoluteFill, styles.dialCenterOverlay]} pointerEvents="none">
-        <SSDSText style={[styles.dialPercentText, { color: theme.textPrimary }]}>
-          {clamped}%
-        </SSDSText>
-        <SSDSText style={[styles.dialSubLabel, { color: theme.textMuted }]}>
-          {isLive ? 'LIVE' : 'GOAL'}
-        </SSDSText>
-      </View>
-    </Pressable>
-  );
+function toIsoDate(date: Date): string {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
 }
 
 export default function DashboardScreen() {
   const { scheme } = useTheme();
   const nav = useNavigation<AppNavigation>();
-  const { state, streak, todayMinutes } = useStore();
+  const { state, streak, todayMinutes, dispatch } = useStore();
   const focusSession = useOptionalFocusSession();
   const theme = HOMEPAGE_THEMES[scheme === 'dark' ? 'dark' : 'light'];
-  const dashboardWidgets = state.settings.dashboardWidgets ?? { streakCard: true, dailyGoalRing: true };
-  const language = state.settings.language;
   const lastBackPress = useRef(0);
 
   const [focusSetupVisible, setFocusSetupVisible] = useState(false);
+  const [examDateModalVisible, setExamDateModalVisible] = useState(false);
+  const [datePickerState, setDatePickerState] = useState<{
+    visible: boolean;
+    field: 'targetDate' | 'prepStartDate';
+    value: Date;
+    onSelect: ((isoDate: string) => void) | null;
+  }>({
+    visible: false,
+    field: 'targetDate',
+    value: new Date(),
+    onSelect: null,
+  });
   const [focusSetup, setFocusSetup] = useState<FocusSessionSetup>({
     mode: 'timer',
     durationMinutes: state.settings.focusDurationMinutes,
@@ -153,23 +87,69 @@ export default function DashboardScreen() {
   const [isAppActive, setIsAppActive] = useState(AppState.currentState === 'active');
   const moodTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
+  const mappedHomeThemeColors = useMemo<HomeThemeColors>(
+    () => ({
+      surfaceCard: theme.surface,
+      surfaceCardBorder: theme.border,
+      surfaceSubtle: theme.surfaceSubtle,
+      ink: theme.textPrimary,
+      muted: theme.textSecondary,
+      subtleMuted: theme.textMuted,
+      primaryTeal: theme.secondary,
+      primaryTealLight: theme.mode === 'dark' ? '#6FD1CC' : '#3B8D88',
+      accentBlue: theme.primary,
+      accentAmber: theme.accent,
+      accentAmberSoft: theme.accentLight,
+      ringTrack: theme.surfaceSubtle,
+      ringDash: theme.border,
+      divider: theme.border,
+    }),
+    [theme],
+  );
+
+  const examBottomSheetColors = useMemo<ExamBottomSheetColors>(
+    () => ({
+      sheetBg: theme.surface,
+      sheetBorder: theme.border,
+      dragHandle: theme.mode === 'dark' ? '#475569' : '#CBD5E1',
+      ink: theme.textPrimary,
+      muted: theme.textSecondary,
+      inputBg: theme.surfaceSubtle,
+      inputBorder: theme.border,
+      chipBorder: theme.border,
+      closeBtnBg: theme.surfaceSubtle,
+      primaryTeal: theme.secondary,
+      primaryTealSoftBg: theme.secondaryLight,
+      primaryTealSoftBorder:
+        theme.mode === 'dark'
+          ? 'rgba(79, 179, 174, 0.32)'
+          : 'rgba(46, 111, 107, 0.22)',
+    }),
+    [theme],
+  );
+
   const openFocusSetup = useCallback(() => {
-    setFocusSetup((current) => ({ ...current, durationMinutes: state.settings.focusDurationMinutes }));
+    setFocusSetup((current) => ({
+      ...current,
+      durationMinutes: state.settings.focusDurationMinutes,
+    }));
     setFocusSetupVisible(true);
   }, [state.settings.focusDurationMinutes]);
+
   const dailyGoalMinutes = Math.max(1, Number(state.settings.dailyGoalMin) || 1);
   const safeTodayMinutes = Math.max(0, Number(todayMinutes) || 0);
-  const goalPercent = useMemo(
-    () => Math.min(100, Math.round((safeTodayMinutes / dailyGoalMinutes) * 100)),
-    [safeTodayMinutes, dailyGoalMinutes],
-  );
+  const safeStreakDays = Math.max(0, Math.floor(Number(streak) || 0));
   const firstName = getDisplayName(state.user).split(/\s+/)[0] || 'Learner';
-  const greetingPrefix = getTimeBasedGreeting();
-  const studiedText = useMemo(() => formatStudiedDuration(safeTodayMinutes), [safeTodayMinutes]);
-  const streakText = useMemo(() => formatStreakLabel(streak), [streak]);
   const isFocusSessionActive = Boolean(focusSession?.session);
+  const primaryExamName = state.settings.primaryExamName || 'NEET UG 2027';
+  const primaryExamDate = state.settings.primaryExamDate || '2027-05-02';
+  const prepStartDate = state.settings.primaryExamPrepStartDate ?? null;
+
   const pendingTaskCount = useMemo(
-    () => state.plannerTasks.filter((task) => task.targetDate === dayKey(new Date()) && !task.completed).length,
+    () =>
+      state.plannerTasks.filter(
+        (task) => task.targetDate === dayKey(new Date()) && !task.completed,
+      ).length,
     [state.plannerTasks],
   );
 
@@ -215,7 +195,45 @@ export default function DashboardScreen() {
     }, 2400);
   }, [isFocusSessionActive]);
 
-  const handleOpenGoalDial = useCallback(() => {
+  const handleOpenTasks = useCallback(() => {
+    nav.navigate('StudyPlanner');
+  }, [nav]);
+
+  const handleOpenPrimaryExamEditor = useCallback(() => {
+    setExamDateModalVisible(true);
+  }, []);
+
+  const handleSavePrimaryExam = useCallback(
+    (payload: PrimaryExamPayload) => {
+      dispatch({
+        type: 'settings',
+        patch: {
+          primaryExamName: payload.examName,
+          primaryExamDate: payload.targetDate,
+          primaryExamPrepStartDate: payload.prepStartDate,
+        },
+      });
+    },
+    [dispatch],
+  );
+
+  const handleOpenNativeDatePicker = useCallback(
+    (
+      field: 'targetDate' | 'prepStartDate',
+      currentValue: string,
+      onSelect: (isoDate: string) => void,
+    ) => {
+      setDatePickerState({
+        visible: true,
+        field,
+        value: parseIsoDateForPicker(currentValue),
+        onSelect,
+      });
+    },
+    [],
+  );
+
+  const handleOpenDailyGoalModal = useCallback(() => {
     if (focusSession?.session) {
       nav.navigate('FocusCenter');
       return;
@@ -223,122 +241,79 @@ export default function DashboardScreen() {
     openFocusSetup();
   }, [focusSession?.session, nav, openFocusSetup]);
 
-  const handleSelectAction = useCallback((id: OrbitActionId) => {
-    switch (id) {
-      case 'alarm':
-        nav.navigate('Alarm');
-        break;
-      case 'add-task':
-        nav.navigate('StudyPlanner');
-        break;
-      case 'focus-lock':
-        nav.navigate('FocusLock');
-        break;
-      case 'focus-timer':
-        openFocusSetup();
-        break;
-      case 'boost':
-        nav.navigate('Boost');
-        break;
-      case 'journal':
-        nav.navigate('StudyJournal');
-        break;
-    }
-  }, [nav, openFocusSetup]);
+  const handleOpenStreakDetails = useCallback(() => {
+    nav.navigate('Statistics');
+  }, [nav]);
+
+  const handleSelectAction = useCallback(
+    (id: OrbitActionId) => {
+      switch (id) {
+        case 'alarm':
+          nav.navigate('Alarm');
+          break;
+        case 'add-task':
+          nav.navigate('StudyPlanner');
+          break;
+        case 'focus-lock':
+          nav.navigate('FocusLock');
+          break;
+        case 'focus-timer':
+          openFocusSetup();
+          break;
+        case 'boost':
+          nav.navigate('Boost');
+          break;
+        case 'journal':
+          nav.navigate('StudyJournal');
+          break;
+      }
+    },
+    [nav, openFocusSetup],
+  );
 
   return (
     <Shell active="Dashboard" title="" subtitle="" scroll={false} contentPadding={0}>
       <ScrollView
         style={[styles.scrollContainer, { backgroundColor: theme.bg }]}
-        contentContainerStyle={styles.scrollContent}
+        contentContainerStyle={styles.homeScrollContent}
         showsVerticalScrollIndicator={false}
+        bounces={false}
       >
         <View style={styles.contentWidth}>
-          <View style={styles.greetingRow}>
-            <View style={styles.greetingTextWrap}>
-              <SSDSText style={[styles.greetingPrefix, { color: theme.textSecondary }]} numberOfLines={1}>
-                {greetingPrefix}
-              </SSDSText>
-              <SSDSText
-                style={[styles.greetingName, { color: theme.textPrimary }]}
-                numberOfLines={1}
-                ellipsizeMode="tail"
-              >
-                {firstName}
-              </SSDSText>
-            </View>
-            {dashboardWidgets.dailyGoalRing ? (
-              <GoalDial
-                percent={goalPercent}
-                isLive={isFocusSessionActive}
-                theme={theme}
-                onPress={handleOpenGoalDial}
-              />
-            ) : null}
+          {/* TOP SECTION: Hero Card + Flat Hairline Stats Row */}
+          <View style={styles.upperSection}>
+            <PrimaryExamHeroCard
+              studentName={firstName}
+              pendingTasksCount={pendingTaskCount}
+              primaryExamDate={primaryExamDate}
+              prepStartDate={prepStartDate}
+              colors={mappedHomeThemeColors}
+              onPressTasks={handleOpenTasks}
+              onPressCountdown={handleOpenPrimaryExamEditor}
+            />
+
+            <StudyStatsHairlineRow
+              studiedMinutes={safeTodayMinutes}
+              dailyGoalMinutes={dailyGoalMinutes}
+              streakDays={safeStreakDays}
+              colors={mappedHomeThemeColors}
+              onPressStudiedToday={handleOpenDailyGoalModal}
+              onPressStreak={handleOpenStreakDetails}
+            />
           </View>
 
-          <View
-            style={[
-              styles.statsStrip,
-              { borderTopColor: theme.border, borderBottomColor: theme.border },
-            ]}
-          >
-            <View style={[styles.statColumnLeft, { borderRightColor: theme.border }]}>
-              <View style={[styles.statIconCircle, { backgroundColor: theme.surfaceSubtle }]}>
-                <Clock size={17} strokeWidth={2} color={theme.textSecondary} />
-              </View>
-              <View style={styles.statTextGroup}>
-                <SSDSText style={[styles.statValue, { color: theme.textPrimary }]} numberOfLines={1}>
-                  {studiedText}
+          {/* LOWER HUB: Existing Owl & Surrounding 6 Orbs Component (UNCHANGED DESIGN & COLORS) */}
+          <View style={styles.owlHubLowerContainer}>
+            {owlSpeech ? (
+              <View style={[styles.owlSpeechWrap, { backgroundColor: theme.secondaryLight }]}>
+                <SSDSText
+                  numberOfLines={1}
+                  style={[styles.owlSpeech, { color: theme.secondary }]}
+                >
+                  {owlSpeech}
                 </SSDSText>
-                <SSDSText style={[styles.statLabel, { color: theme.textMuted }]} numberOfLines={1}>
-                  {translateLabel('Studied today', language)}
-                </SSDSText>
-              </View>
-            </View>
-
-            {dashboardWidgets.streakCard ? (
-              <View style={styles.statColumnRight}>
-                <View style={[styles.statIconCircle, { backgroundColor: theme.accentLight }]}>
-                  <Flame size={17} strokeWidth={2} color={theme.accent} />
-                </View>
-                <View style={styles.statTextGroup}>
-                  <SSDSText style={[styles.statValue, { color: theme.textPrimary }]} numberOfLines={1}>
-                    {streakText}
-                  </SSDSText>
-                  <SSDSText style={[styles.statLabel, { color: theme.textMuted }]} numberOfLines={1}>
-                    {translateLabel('Study streak', language)}
-                  </SSDSText>
-                </View>
               </View>
             ) : null}
-          </View>
-
-          <View style={styles.plannerSection}>
-            <View style={styles.sectionHeaderRow}>
-              <View>
-                <SSDSText style={[styles.sectionTitle, { color: theme.textPrimary }]}>
-                  Study Planner
-                </SSDSText>
-                <SSDSText style={[styles.sectionSubtitle, { color: theme.textMuted }]}>
-                  Your daily study companion
-                </SSDSText>
-              </View>
-              {owlSpeech ? (
-                <View style={[styles.owlSpeechWrap, { backgroundColor: theme.secondaryLight }]}>
-                  <SSDSText
-                    numberOfLines={1}
-                    style={[styles.owlSpeech, { color: theme.secondary }]}
-                  >
-                    {owlSpeech}
-                  </SSDSText>
-                </View>
-              ) : (
-                <SSDSText style={[styles.owlHint, { color: theme.textMuted }]}>
-                  Tap Owl or orb
-                </SSDSText>
-              )}
-            </View>
 
             <StudyPlannerOrbit
               theme={theme}
@@ -365,6 +340,30 @@ export default function DashboardScreen() {
           nav.navigate('FocusCenter', { focusSession: setup });
         }}
       />
+
+      <PrimaryExamBottomSheet
+        visible={examDateModalVisible}
+        initialExamName={primaryExamName}
+        initialTargetDate={primaryExamDate}
+        initialPrepStartDate={prepStartDate}
+        colors={examBottomSheetColors}
+        onClose={() => setExamDateModalVisible(false)}
+        onSave={handleSavePrimaryExam}
+        onOpenNativeDatePicker={handleOpenNativeDatePicker}
+      />
+
+      <MaterialDatePickerModal
+        visible={datePickerState.visible}
+        target={datePickerState.field === 'prepStartDate' ? 'start' : 'end'}
+        value={datePickerState.value}
+        onCancel={() =>
+          setDatePickerState((prev) => ({ ...prev, visible: false, onSelect: null }))
+        }
+        onConfirm={(picked) => {
+          datePickerState.onSelect?.(toIsoDate(picked));
+          setDatePickerState((prev) => ({ ...prev, visible: false, onSelect: null }));
+        }}
+      />
     </Shell>
   );
 }
@@ -373,134 +372,40 @@ const styles = StyleSheet.create({
   scrollContainer: {
     flex: 1,
   },
-  scrollContent: {
+  homeScrollContent: {
+    flexGrow: 1,
+    justifyContent: 'space-between',
     paddingHorizontal: 16,
-    paddingTop: 16,
-    paddingBottom: 24,
+    paddingTop: 10,
+    paddingBottom: 6,
   },
   contentWidth: {
     width: '100%',
     maxWidth: 430,
     alignSelf: 'center',
-    gap: 16,
-  },
-  greetingRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
+    flexGrow: 1,
     justifyContent: 'space-between',
-    gap: 12,
   },
-  greetingTextWrap: {
+  upperSection: {
+    flexShrink: 0,
+  },
+  owlHubLowerContainer: {
     flex: 1,
-    minWidth: 0,
-  },
-  greetingPrefix: {
-    fontSize: 22,
-    lineHeight: 27,
-    fontWeight: '400',
-    letterSpacing: -0.3,
-  },
-  greetingName: {
-    fontSize: 26,
-    lineHeight: 31,
-    fontWeight: '800',
-    letterSpacing: -0.4,
-  },
-  dialContainer: {
-    width: DIAL_SIZE,
-    height: DIAL_SIZE,
+    justifyContent: 'flex-end',
     alignItems: 'center',
-    justifyContent: 'center',
-  },
-  dialCenterOverlay: {
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  dialPercentText: {
-    fontSize: 13,
-    fontWeight: '700',
-    fontVariant: ['tabular-nums'],
-  },
-  dialSubLabel: {
-    fontSize: 8.5,
-    fontWeight: '600',
-    letterSpacing: 0.7,
-    marginTop: 1,
-  },
-  statsStrip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingVertical: 12,
-    borderTopWidth: 1,
-    borderBottomWidth: 1,
-  },
-  statColumnLeft: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    paddingRight: 12,
-    borderRightWidth: 1,
-  },
-  statColumnRight: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    paddingLeft: 16,
-  },
-  statIconCircle: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  statTextGroup: {
-    flex: 1,
-    minWidth: 0,
-  },
-  statValue: {
-    fontSize: 15,
-    fontWeight: '700',
-    fontVariant: ['tabular-nums'],
-  },
-  statLabel: {
-    fontSize: 11,
-    marginTop: 1,
-  },
-  plannerSection: {
-    paddingTop: 2,
-  },
-  sectionHeaderRow: {
-    flexDirection: 'row',
-    alignItems: 'baseline',
-    justifyContent: 'space-between',
-    marginBottom: 4,
-  },
-  sectionTitle: {
-    fontSize: 16,
-    fontWeight: '700',
-    letterSpacing: -0.2,
-  },
-  sectionSubtitle: {
-    fontSize: 11.5,
+    paddingTop: 4,
+    paddingBottom: 4,
+    width: '100%',
   },
   owlSpeechWrap: {
     paddingHorizontal: 10,
     paddingVertical: 4,
     borderRadius: 999,
-    maxWidth: 175,
+    maxWidth: 220,
+    marginBottom: 4,
   },
   owlSpeech: {
     fontSize: 10.5,
     fontWeight: '600',
-  },
-  owlHint: {
-    fontSize: 11,
-    fontWeight: '500',
-  },
-  pressedScaleSm: {
-    transform: [{ scale: 0.96 }],
   },
 });
