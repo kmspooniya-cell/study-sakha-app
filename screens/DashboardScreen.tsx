@@ -23,7 +23,6 @@ import { MaterialDatePickerModal } from '../components/MaterialSchedulePickers';
 import {
   PrimaryExamBottomSheet,
   type ExamBottomSheetColors,
-  type PrimaryExamPayload,
 } from '../components/home/PrimaryExamBottomSheet';
 import {
   PrimaryExamHeroCard,
@@ -33,7 +32,8 @@ import { StudyStatsHairlineRow } from '../components/home/StudyStatsHairlineRow'
 import { Shell } from '../components/Shell';
 import { useOptionalFocusSession } from '../lib/focusSession';
 import type { AppNavigation } from '../lib/navigation';
-import { dayKey, getDisplayName, useStore } from '../lib/store';
+import { getFocusScheduleItems, getPlannerScheduleOccurrences } from '../lib/planner';
+import { dayKey, getDisplayName, useStore, type ExamEntry } from '../lib/store';
 import { useTheme } from '../lib/theme';
 import { SSDSText } from '../lib/ssds';
 
@@ -85,6 +85,7 @@ export default function DashboardScreen() {
   const [owlMood, setOwlMood] = useState<OwlMood>('IDLE');
   const [owlSpeech, setOwlSpeech] = useState<string | null>(null);
   const [isAppActive, setIsAppActive] = useState(AppState.currentState === 'active');
+  const [today, setToday] = useState<string>(() => dayKey(new Date()));
   const moodTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const mappedHomeThemeColors = useMemo<HomeThemeColors>(
@@ -141,20 +142,67 @@ export default function DashboardScreen() {
   const safeStreakDays = Math.max(0, Math.floor(Number(streak) || 0));
   const firstName = getDisplayName(state.user).split(/\s+/)[0] || 'Learner';
   const isFocusSessionActive = Boolean(focusSession?.session);
-  const primaryExamName = state.settings.primaryExamName || 'NEET UG 2027';
-  const primaryExamDate = state.settings.primaryExamDate || '2027-05-02';
-  const prepStartDate = state.settings.primaryExamPrepStartDate ?? null;
 
-  const pendingTaskCount = useMemo(
-    () =>
-      state.plannerTasks.filter(
-        (task) => task.targetDate === dayKey(new Date()) && !task.completed,
-      ).length,
-    [state.plannerTasks],
-  );
+  const { exams, primaryExamId, activePrimaryExam } = useMemo(() => {
+    const rawExams = Array.isArray(state.settings.exams)
+      ? state.settings.exams
+      : state.settings.primaryExamDate
+        ? [
+            {
+              id: 'exam-primary-migrated',
+              name: state.settings.primaryExamName || 'NEET UG 2027',
+              targetDate: state.settings.primaryExamDate,
+              prepStartDate: state.settings.primaryExamPrepStartDate ?? null,
+            },
+          ]
+        : [];
+    const resolvedPrimaryId =
+      rawExams.length > 0
+        ? (rawExams.find((exam) => exam.id === state.settings.primaryExamId)?.id ?? rawExams[0].id)
+        : null;
+    const active = resolvedPrimaryId
+      ? (rawExams.find((exam) => exam.id === resolvedPrimaryId) ?? null)
+      : null;
+    return {
+      exams: rawExams,
+      primaryExamId: resolvedPrimaryId,
+      activePrimaryExam: active,
+    };
+  }, [
+    state.settings.exams,
+    state.settings.primaryExamId,
+    state.settings.primaryExamName,
+    state.settings.primaryExamDate,
+    state.settings.primaryExamPrepStartDate,
+  ]);
+
+  const primaryExamDate = activePrimaryExam?.targetDate ?? null;
+  const prepStartDate = activePrimaryExam?.prepStartDate ?? null;
+
+  const { pendingTaskCount, totalTodayTasksCount } = useMemo(() => {
+    const scheduleItems = getFocusScheduleItems(state);
+    const occurrences = getPlannerScheduleOccurrences(
+      {
+        ...state,
+        plannerScheduleItems: scheduleItems,
+        plannerScheduleCompletions: state.plannerScheduleCompletions ?? {},
+        plannerTaskStudySeconds: state.plannerTaskStudySeconds ?? {},
+      },
+      today,
+      today,
+      today,
+    );
+    const pending = occurrences.filter((item) => item.status !== 'completed').length;
+    return {
+      pendingTaskCount: pending,
+      totalTodayTasksCount: occurrences.length,
+    };
+  }, [state, today]);
 
   useFocusEffect(
     useCallback(() => {
+      const nextToday = dayKey(new Date());
+      setToday((prev) => (prev === nextToday ? prev : nextToday));
       if (Platform.OS !== 'android') return undefined;
       const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
         const now = Date.now();
@@ -170,8 +218,20 @@ export default function DashboardScreen() {
   useEffect(() => {
     const subscription = AppState.addEventListener('change', (nextState: AppStateStatus) => {
       setIsAppActive(nextState === 'active');
+      if (nextState === 'active') {
+        const nextToday = dayKey(new Date());
+        setToday((prev) => (prev === nextToday ? prev : nextToday));
+      }
     });
     return () => subscription.remove();
+  }, []);
+
+  useEffect(() => {
+    const interval = setInterval(() => {
+      const nextToday = dayKey(new Date());
+      setToday((prev) => (prev === nextToday ? prev : nextToday));
+    }, 30000);
+    return () => clearInterval(interval);
   }, []);
 
   useEffect(() => {
@@ -203,14 +263,19 @@ export default function DashboardScreen() {
     setExamDateModalVisible(true);
   }, []);
 
-  const handleSavePrimaryExam = useCallback(
-    (payload: PrimaryExamPayload) => {
+  const handleChangeExams = useCallback(
+    (nextExams: ExamEntry[], nextPrimaryExamId: string | null) => {
+      const active = nextPrimaryExamId
+        ? (nextExams.find((exam) => exam.id === nextPrimaryExamId) ?? nextExams[0] ?? null)
+        : (nextExams[0] ?? null);
       dispatch({
         type: 'settings',
         patch: {
-          primaryExamName: payload.examName,
-          primaryExamDate: payload.targetDate,
-          primaryExamPrepStartDate: payload.prepStartDate,
+          exams: nextExams,
+          primaryExamId: active ? active.id : null,
+          primaryExamName: active ? active.name : '',
+          primaryExamDate: active ? active.targetDate : '',
+          primaryExamPrepStartDate: active ? active.prepStartDate : null,
         },
       });
     },
@@ -285,6 +350,7 @@ export default function DashboardScreen() {
             <PrimaryExamHeroCard
               studentName={firstName}
               pendingTasksCount={pendingTaskCount}
+              totalTasksCount={totalTodayTasksCount}
               primaryExamDate={primaryExamDate}
               prepStartDate={prepStartDate}
               colors={mappedHomeThemeColors}
@@ -343,12 +409,11 @@ export default function DashboardScreen() {
 
       <PrimaryExamBottomSheet
         visible={examDateModalVisible}
-        initialExamName={primaryExamName}
-        initialTargetDate={primaryExamDate}
-        initialPrepStartDate={prepStartDate}
+        exams={exams}
+        primaryExamId={primaryExamId}
         colors={examBottomSheetColors}
         onClose={() => setExamDateModalVisible(false)}
-        onSave={handleSavePrimaryExam}
+        onChangeExams={handleChangeExams}
         onOpenNativeDatePicker={handleOpenNativeDatePicker}
       />
 

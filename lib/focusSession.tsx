@@ -1022,20 +1022,14 @@ export function FocusSessionProvider({
       endRequested: true,
     };
     commitSession(frozen);
+    setEndConfirmationVisible(true);
+    setResumeAfterEndConfirmation(wasRunning);
     setSaveError('');
     if (wasRunning) publishRoomUpdate(frozen, 'paused', 'pause', now);
-    void persistSession(frozen).then(
-      () => {
-        setEndConfirmationVisible(true);
-        setResumeAfterEndConfirmation(wasRunning);
-      },
-      (error: unknown) => {
-        console.error('Focus session state could not be saved:', error);
-        setSaveError(error instanceof Error ? error.message : 'Focus session state could not be saved.');
-        setEndConfirmationVisible(true);
-        setResumeAfterEndConfirmation(wasRunning);
-      },
-    );
+    void persistSession(frozen).catch((error: unknown) => {
+      console.error('Focus session state could not be saved:', error);
+      setSaveError(error instanceof Error ? error.message : 'Focus session state could not be saved.');
+    });
   }, [commitSession, completeSession, persistSession, publishRoomUpdate]);
 
   const startSession = useCallback((

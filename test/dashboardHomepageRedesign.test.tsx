@@ -36,6 +36,15 @@ jest.mock('react-native-safe-area-context', () => ({
 }));
 
 let mockThemeMode: 'light' | 'dark' = 'light';
+let mockPlannerScheduleItems: Array<Record<string, unknown>> = [];
+let mockPlannerScheduleCompletions: Record<string, string> = {};
+let mockPlannerTasks: Array<Record<string, unknown>> = [
+  { id: 't1', label: 'Revise Laxmikanth Ch 4', minutes: 45, category: 'Polity', taskType: 'Revision', priority: 'High', targetDate: '2026-11-28', scope: 'daily', periodKey: '2026-11-28', completed: false, completedOn: null },
+  { id: 't2', label: 'CSAT Practice', minutes: 30, category: 'CSAT', taskType: 'PYQ', priority: 'Medium', targetDate: '2026-11-29', scope: 'daily', periodKey: '2026-11-29', completed: false, completedOn: null },
+];
+let mockExams: Array<{ id: string; name: string; targetDate: string; prepStartDate: string | null }> | undefined;
+let mockPrimaryExamId: string | null | undefined;
+
 jest.mock('../lib/store', () => ({
   dayKey: () => '2026-11-28',
   getDisplayName: (user: { name?: string } | null) => user?.name || 'Aarav',
@@ -43,16 +52,18 @@ jest.mock('../lib/store', () => ({
     state: {
       user: { id: 'u1', name: 'Aarav Sharma', email: 'aarav@example.com' },
       studyLog: { '2026-11-28': 95 },
-      plannerTasks: [
-        { id: 't1', label: 'Revise Laxmikanth Ch 4', minutes: 45, category: 'Polity', taskType: 'Revision', priority: 'High', targetDate: '2026-11-28', scope: 'daily', periodKey: '2026-11-28', completed: false, completedOn: null },
-        { id: 't2', label: 'CSAT Practice', minutes: 30, category: 'CSAT', taskType: 'PYQ', priority: 'Medium', targetDate: '2026-11-29', scope: 'daily', periodKey: '2026-11-29', completed: false, completedOn: null },
-      ],
+      plannerTasks: mockPlannerTasks,
+      plannerScheduleItems: mockPlannerScheduleItems,
+      plannerScheduleCompletions: mockPlannerScheduleCompletions,
+      plannerTaskStudySeconds: {},
       settings: {
         themeMode: mockThemeMode,
         dailyGoalMin: 120,
         primaryExamName: 'NEET UG 2027',
         primaryExamDate: '2027-05-02',
         primaryExamPrepStartDate: null,
+        ...(mockExams !== undefined ? { exams: mockExams } : {}),
+        ...(mockPrimaryExamId !== undefined ? { primaryExamId: mockPrimaryExamId } : {}),
         focusDurationMinutes: 25,
         language: 'en',
         dashboardWidgets: { streakCard: true, dailyGoalRing: true },
@@ -65,6 +76,40 @@ jest.mock('../lib/store', () => ({
     dispatch: mockDispatch,
   }),
 }));
+
+jest.mock('../components/MaterialSchedulePickers', () => {
+  const ReactModule = require('react');
+  const { Pressable, Text, View } = require('react-native');
+  return {
+    MaterialDatePickerModal: ({
+      visible,
+      target,
+      onConfirm,
+      onCancel,
+    }: {
+      visible: boolean;
+      target: 'start' | 'end';
+      onConfirm: (date: Date) => void;
+      onCancel: () => void;
+    }) =>
+      visible ? (
+        <View testID="material-date-picker-modal">
+          <Text>{target === 'start' ? 'Pick Start Date' : 'Pick Target Date'}</Text>
+          <Pressable
+            testID="confirm-mock-date"
+            onPress={() =>
+              onConfirm(new Date(target === 'start' ? '2026-10-01T09:00:00' : '2027-06-15T09:00:00'))
+            }
+          >
+            <Text>Confirm Mock Date</Text>
+          </Pressable>
+          <Pressable testID="cancel-mock-date" onPress={onCancel}>
+            <Text>Cancel Mock Date</Text>
+          </Pressable>
+        </View>
+      ) : null,
+  };
+});
 
 jest.mock('../components/FocusSessionSetupModal', () => {
   const ReactModule = require('react');
@@ -120,13 +165,21 @@ function renderDashboard(mode: 'light' | 'dark' = 'light') {
 describe('DashboardScreen Gemini Homepage', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    mockPlannerScheduleItems = [];
+    mockPlannerScheduleCompletions = {};
+    mockPlannerTasks = [
+      { id: 't1', label: 'Revise Laxmikanth Ch 4', minutes: 45, category: 'Polity', taskType: 'Revision', priority: 'High', targetDate: '2026-11-28', scope: 'daily', periodKey: '2026-11-28', completed: false, completedOn: null },
+      { id: 't2', label: 'CSAT Practice', minutes: 30, category: 'CSAT', taskType: 'PYQ', priority: 'Medium', targetDate: '2026-11-29', scope: 'daily', periodKey: '2026-11-29', completed: false, completedOn: null },
+    ];
+    mockExams = undefined;
+    mockPrimaryExamId = undefined;
   });
 
   it('renders production greeting, stats, the six-action orbit, and Shell navigation', () => {
     const view = renderDashboard('light');
 
     expect(view.getByText('Aarav')).toBeTruthy();
-    expect(view.getByText('1 task left today')).toBeTruthy();
+    expect(view.getByText('1 task remaining today')).toBeTruthy();
     expect(view.getByText('EXAM IN')).toBeTruthy();
     expect(view.getByText('DAYS')).toBeTruthy();
     expect(view.getByText('Primary exam countdown.\nTap circle to edit.')).toBeTruthy();
@@ -189,25 +242,83 @@ describe('DashboardScreen Gemini Homepage', () => {
 
     fireEvent.press(view.getByTestId('primary-exam-countdown-circle'));
     expect(view.getByText('Primary Exam Countdown')).toBeTruthy();
-    expect(view.getByText('LIVE REMAINING TIME')).toBeTruthy();
+    expect(view.getByText('LIVE REMAINING TIME • NEET UG 2027')).toBeTruthy();
     expect(view.getByTestId('live-remaining-time-value')).toBeTruthy();
-    fireEvent.press(view.getByText('UPSC CSE'));
-    fireEvent.changeText(view.getByLabelText('Primary exam date input'), '2027-06-15');
-    fireEvent.changeText(view.getByLabelText('Prep start date input'), '2026-10-01');
-    fireEvent.press(view.getByTestId('save-primary-exam-date'));
+    expect(view.queryByText('Quick Exam Presets')).toBeNull();
+    expect(view.getByText('Your Exams')).toBeTruthy();
+
+    fireEvent.changeText(view.getByTestId('exam-name-input'), 'UPSC CSE');
+    fireEvent.press(view.getByTestId('exam-date-field'));
+    expect(view.getByTestId('material-date-picker-modal')).toBeTruthy();
+    fireEvent.press(view.getByTestId('confirm-mock-date'));
+
+    fireEvent.press(view.getByTestId('prep-start-date-field'));
+    expect(view.getByTestId('material-date-picker-modal')).toBeTruthy();
+    fireEvent.press(view.getByTestId('confirm-mock-date'));
+
+    fireEvent.press(view.getByTestId('add-exam-button'));
+    expect(mockDispatch).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: 'settings',
+        patch: expect.objectContaining({
+          primaryExamName: 'NEET UG 2027',
+          exams: expect.arrayContaining([
+            expect.objectContaining({ name: 'NEET UG 2027', targetDate: '2027-05-02' }),
+            expect.objectContaining({
+              name: 'UPSC CSE',
+              targetDate: '2027-06-15',
+              prepStartDate: '2026-10-01',
+            }),
+          ]),
+        }),
+      }),
+    );
+
+    // Dismiss via close button
+    fireEvent.press(view.getByTestId('close-primary-exam-sheet'));
+  });
+
+  it('connects Study Planner today task status for completed, empty, and tomorrow-only states', () => {
+    mockPlannerTasks = [];
+    mockPlannerScheduleItems = [
+      { id: 's1', category: 'task', title: 'Polity Revision', date: '2026-11-28', completed: false },
+      { id: 's2', category: 'task', title: 'Tomorrow Mock', date: '2026-11-29', completed: false },
+    ];
+    mockPlannerScheduleCompletions = { 's1::2026-11-28': '2026-11-28T10:00:00Z' };
+
+    const completedView = renderDashboard('light');
+    expect(completedView.getByText('All tasks completed!')).toBeTruthy();
+    completedView.unmount();
+
+    mockPlannerScheduleItems = [
+      { id: 's2', category: 'task', title: 'Tomorrow Mock', date: '2026-11-29', completed: false },
+    ];
+    mockPlannerScheduleCompletions = {};
+    const emptyTodayView = renderDashboard('light');
+    expect(emptyTodayView.getByText('No tasks planned today')).toBeTruthy();
+  });
+
+  it('switches Primary Exam immediately when another exam is selected under Your Exams', () => {
+    mockExams = [
+      { id: 'e1', name: 'NEET UG 2027', targetDate: '2027-05-02', prepStartDate: null },
+      { id: 'e2', name: 'JEE Main', targetDate: '2027-01-24', prepStartDate: '2026-09-01' },
+    ];
+    mockPrimaryExamId = 'e1';
+
+    const view = renderDashboard('light');
+    fireEvent.press(view.getByTestId('primary-exam-countdown-circle'));
+    fireEvent.press(view.getByTestId('exam-item-e2'));
+
     expect(mockDispatch).toHaveBeenCalledWith({
       type: 'settings',
       patch: {
-        primaryExamName: 'UPSC CSE',
-        primaryExamDate: '2027-06-15',
-        primaryExamPrepStartDate: '2026-10-01',
+        exams: mockExams,
+        primaryExamId: 'e2',
+        primaryExamName: 'JEE Main',
+        primaryExamDate: '2027-01-24',
+        primaryExamPrepStartDate: '2026-09-01',
       },
     });
-
-    // Re-open and dismiss via close button
-    fireEvent.press(view.getByTestId('primary-exam-countdown-circle'));
-    expect(view.getByTestId('primary-exam-bottom-sheet')).toBeTruthy();
-    fireEvent.press(view.getByTestId('close-primary-exam-sheet'));
   });
 
   it('connects Boost and Journal navigation', () => {

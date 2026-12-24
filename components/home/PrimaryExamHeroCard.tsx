@@ -29,8 +29,9 @@ export interface HomeThemeColors {
 interface PrimaryExamHeroCardProps {
   studentName: string;
   pendingTasksCount: number;
+  totalTasksCount?: number;
   /** ISO date string e.g. '2027-05-02' or Date */
-  primaryExamDate: string | Date;
+  primaryExamDate?: string | Date | null;
   /** Optional prep start date for accurate progress arc calculation */
   prepStartDate?: string | Date | null;
   colors: HomeThemeColors;
@@ -73,6 +74,7 @@ function parseTargetExamDate(input: string | Date): Date {
 export const PrimaryExamHeroCard: React.FC<PrimaryExamHeroCardProps> = ({
   studentName,
   pendingTasksCount,
+  totalTasksCount,
   primaryExamDate,
   prepStartDate,
   colors,
@@ -90,6 +92,20 @@ export const PrimaryExamHeroCard: React.FC<PrimaryExamHeroCardProps> = ({
   }, []);
 
   const countdown = useMemo(() => {
+    const hasExam =
+      primaryExamDate instanceof Date
+        ? !Number.isNaN(primaryExamDate.getTime())
+        : typeof primaryExamDate === 'string' && primaryExamDate.trim().length > 0;
+
+    if (!hasExam || !primaryExamDate) {
+      return {
+        hasExam: false,
+        days: '--' as string | number,
+        hoursMinutes: 'Tap to add',
+        strokeDashoffset: CIRCUMFERENCE * 0.88,
+      };
+    }
+
     const target = parseTargetExamDate(primaryExamDate);
     const diffMs = Math.max(0, target.getTime() - now.getTime());
 
@@ -110,6 +126,7 @@ export const PrimaryExamHeroCard: React.FC<PrimaryExamHeroCardProps> = ({
     const strokeDashoffset = CIRCUMFERENCE * (1 - ratio);
 
     return {
+      hasExam: true,
       days,
       hoursMinutes: `${pad(hours)}h ${pad(minutes)}m`,
       strokeDashoffset,
@@ -120,8 +137,10 @@ export const PrimaryExamHeroCard: React.FC<PrimaryExamHeroCardProps> = ({
   const dateEyebrow = formatEyebrowDate(now);
   const tasksLabel =
     pendingTasksCount > 0
-      ? `${pendingTasksCount} ${pendingTasksCount === 1 ? 'task' : 'tasks'} left today`
-      : 'All tasks completed!';
+      ? `${pendingTasksCount} ${pendingTasksCount === 1 ? 'task' : 'tasks'} remaining today`
+      : totalTasksCount === 0
+        ? 'No tasks planned today'
+        : 'All tasks completed!';
 
   return (
     <View
@@ -259,12 +278,14 @@ export const PrimaryExamHeroCard: React.FC<PrimaryExamHeroCardProps> = ({
           {/* Center Readout: Strictly "EXAM IN" (no exam name inside circle) */}
           <View style={styles.circleCenterOverlay} pointerEvents="none">
             <Text style={[styles.examInLabel, { color: colors.primaryTeal }]}>
-              EXAM IN
+              {countdown.hasExam ? 'EXAM IN' : 'NO EXAM'}
             </Text>
             <Text style={[styles.daysValue, { color: colors.ink }]}>
               {countdown.days}
             </Text>
-            <Text style={[styles.daysLabel, { color: colors.muted }]}>DAYS</Text>
+            <Text style={[styles.daysLabel, { color: colors.muted }]}>
+              {countdown.hasExam ? 'DAYS' : 'SET'}
+            </Text>
             <View
               style={[
                 styles.liveTimePill,
@@ -281,7 +302,9 @@ export const PrimaryExamHeroCard: React.FC<PrimaryExamHeroCardProps> = ({
         {/* Caption directly below the countdown circle */}
         <Pressable onPress={onPressCountdown} hitSlop={6}>
           <Text style={[styles.captionText, { color: colors.subtleMuted }]}>
-            {'Primary exam countdown.\nTap circle to edit.'}
+            {countdown.hasExam
+              ? 'Primary exam countdown.\nTap circle to edit.'
+              : 'No primary exam set.\nTap circle to add one.'}
           </Text>
         </Pressable>
       </View>

@@ -7,6 +7,24 @@ const mockAsyncStorageStore = new Map<string, string>();
 
 const mockGetPermissionState = jest.fn<() => Promise<{ usageAccess: boolean; notificationAccess: boolean; android: boolean }>>();
 const mockGetSnapshot = jest.fn<(period: string) => Promise<NativeAnalyticsSnapshot>>();
+let mockActiveFocusCleanups: Array<(() => void) | void> = [];
+let mockActiveFocusCallbacks: Array<() => void | (() => void)> = [];
+
+jest.mock('@react-navigation/native', () => {
+  const ReactActual = require('react');
+  return {
+    useFocusEffect: (callback: () => void | (() => void)) => {
+      ReactActual.useEffect(() => {
+        mockActiveFocusCallbacks.push(callback);
+        const cleanup = callback();
+        mockActiveFocusCleanups.push(cleanup);
+        return () => {
+          if (typeof cleanup === 'function') cleanup();
+        };
+      }, [callback]);
+    },
+  };
+});
 
 jest.mock('lucide-react-native', () => new Proxy({}, { get: () => () => null }));
 
@@ -163,14 +181,16 @@ function setupDefaultSnapshots(multiplier = 1) {
   });
 }
 
-describe('DeviceUsageAnalyticsScreen caching and coordinated loading', () => {
+describe('DeviceUsageAnalyticsScreen session-based loading and lifecycle', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     mockAsyncStorageStore.clear();
     clearDeviceUsageAnalyticsMemoryCache();
+    mockActiveFocusCleanups = [];
+    mockActiveFocusCallbacks = [];
   });
 
-  it('loads all 4 periods once, switches periods/tabs/app-detail without extra native fetches, and reuses cache on remount', async () => {
+  it('fetches fresh data once per screen entry, keeps data stable across filters/tabs/rerenders, and reloads fresh data when reopened', async () => {
     setupDefaultSnapshots(1);
 
     const screen = render(<DeviceUsageAnalyticsScreen />);
@@ -208,13 +228,15 @@ describe('DeviceUsageAnalyticsScreen caching and coordinated loading', () => {
     expect(screen.getAllByText('45m').length).toBeGreaterThan(0);
     expect(mockGetSnapshot).toHaveBeenCalledTimes(4);
 
-    // 3. Switch tabs: Overview -> Apps -> Alerts -> Unlocks -> Overview: zero additional fetches
+    // 3. Switch tabs and re-render: zero additional fetches
     fireEvent.press(screen.getAllByText('Apps')[0]);
     expect(screen.getByText('Study Sakha Today')).toBeTruthy();
     fireEvent.press(screen.getAllByText('Alerts')[0]);
     fireEvent.press(screen.getAllByText('Unlocks')[0]);
     fireEvent.press(screen.getAllByText('Overview')[0]);
     expect(screen.getByText('Today Range')).toBeTruthy();
+
+    screen.rerender(<DeviceUsageAnalyticsScreen />);
     expect(mockGetSnapshot).toHaveBeenCalledTimes(4);
 
     // 4. Open individual app details from Apps tab and return: zero additional fetches
@@ -225,35 +247,167 @@ describe('DeviceUsageAnalyticsScreen caching and coordinated loading', () => {
     expect(screen.getByText('Today Range')).toBeTruthy();
     expect(mockGetSnapshot).toHaveBeenCalledTimes(4);
 
-    // 5. Navigate away (unmount) and reopen Analytics (remount): reuse in-memory cache
-    screen.unmount();
-    const reopened = render(<DeviceUsageAnalyticsScreen />);
-    expect(reopened.getByText('Today Range')).toBeTruthy();
-    expect(reopened.getAllByText('45m').length).toBeGreaterThan(0);
-    expect(mockGetSnapshot).toHaveBeenCalledTimes(4);
-    reopened.unmount();
-
-    // 5b. Clear in-memory cache only (simulating cold restart with AsyncStorage intact): hydrate from AsyncStorage
-    clearDeviceUsageAnalyticsMemoryCache();
-    const coldReopened = render(<DeviceUsageAnalyticsScreen />);
-    await waitFor(() => {
-      expect(coldReopened.getByText('Today Range')).toBeTruthy();
-      expect(coldReopened.getAllByText('45m').length).toBeGreaterThan(0);
+    // 5. Simulate blur -> refocus (navigating away and returning while mounted): fetches fresh data
+    setupDefaultSnapshots(2); // updated values: Today 45m -> 1h 30m
+    await act(async () => {
+      const cleanup = mockActiveFocusCleanups[mockActiveFocusCleanups.length - 1];
+      if (typeof cleanup === 'function') cleanup();
+      const cb = mockActiveFocusCallbacks[mockActiveFocusCallbacks.length - 1];
+      if (cb) {
+        const nextCleanup = cb();
+        mockActiveFocusCleanups.push(nextCleanup);
+      }
     });
-    expect(mockGetSnapshot).toHaveBeenCalledTimes(4);
-    coldReopened.unmount();
+
+    await waitFor(() => {
+      expect(screen.getAllByText('1h 30m').length).toBeGreaterThan(0);
+    });
+    expect(mockGetSnapshot).toHaveBeenCalledTimes(8);
+
+    // 6. Unmount and reopen (remount): fetches fresh data again
+    screen.unmount();
+    setupDefaultSnapshots(3); // updated values: Today 45m * 3 = 2h 15m
+    const reopened = render(<DeviceUsageAnalyticsScreen />);
+    await waitFor(() => {
+      expect(reopened.getByText('Today Range')).toBeTruthy();
+      expect(reopened.getAllByText('2h 15m').length).toBeGreaterThan(0);
+    });
+    expect(mockGetSnapshot).toHaveBeenCalledTimes(12);
+    reopened.unmount();
   });
 
-  it('refreshes all 4 periods on manual refresh, deduplicates concurrent refreshes, and retains previous valid cache on failure', async () => {
+  it('handles React StrictMode double-invocation without duplicate native fetches', async () => {
     setupDefaultSnapshots(1);
+
+    const screen = render(
+      <React.StrictMode>
+        <DeviceUsageAnalyticsScreen />
+      </React.StrictMode>
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText('Today Range')).toBeTruthy();
+      expect(screen.getAllByText('45m').length).toBeGreaterThan(0);
+    });
+
+    expect(mockGetPermissionState).toHaveBeenCalledTimes(1);
+    expect(mockGetSnapshot).toHaveBeenCalledTimes(4);
+    screen.unmount();
+  });
+
+  it('ignores stale async responses from an ended session and does not overwrite newer session data', async () => {
+    mockGetPermissionState.mockResolvedValue({
+      usageAccess: true,
+      notificationAccess: true,
+      android: true,
+    });
+
+    const staleResolvers: Array<(val: NativeAnalyticsSnapshot) => void> = [];
+    mockGetSnapshot.mockImplementation((period: string) => {
+      return new Promise<NativeAnalyticsSnapshot>((resolve) => {
+        staleResolvers.push((val) => resolve(val));
+      });
+    });
 
     const screen = render(<DeviceUsageAnalyticsScreen />);
     await waitFor(() => {
+      expect(mockGetSnapshot).toHaveBeenCalledTimes(4);
+    });
+
+    // End session 1 (blur) and start session 2 (focus) with fresh data
+    setupDefaultSnapshots(2); // 1h 30m
+    await act(async () => {
+      const cleanup = mockActiveFocusCleanups[mockActiveFocusCleanups.length - 1];
+      if (typeof cleanup === 'function') cleanup();
+      clearDeviceUsageAnalyticsMemoryCache();
+      const cb = mockActiveFocusCallbacks[mockActiveFocusCallbacks.length - 1];
+      if (cb) {
+        const nextCleanup = cb();
+        mockActiveFocusCleanups.push(nextCleanup);
+      }
+    });
+
+    await waitFor(() => {
+      expect(screen.getAllByText('1h 30m').length).toBeGreaterThan(0);
+    });
+
+    // Now resolve the stale session 1 promises with 45m — must be ignored!
+    await act(async () => {
+      const stalePeriods = ['today', 'yesterday', '7days', '30days'];
+      staleResolvers.forEach((resolve, idx) => {
+        const periodKey = stalePeriods[idx] ?? 'today';
+        resolve({
+          android: true,
+          usageAccess: true,
+          notificationAccess: true,
+          isHistoryPartial: false,
+          current: makePeriod(periodKey, 45, 5, 'Stale', 'Stale App'),
+        });
+      });
+    });
+
+    expect(screen.getAllByText('1h 30m').length).toBeGreaterThan(0);
+    expect(screen.queryByText('Stale App')).toBeNull();
+    screen.unmount();
+  });
+
+  it('shows error state with deduplicated retry on initial failure, and retains data on refresh failure', async () => {
+    mockGetPermissionState.mockResolvedValue({
+      usageAccess: true,
+      notificationAccess: true,
+      android: true,
+    });
+    mockGetSnapshot.mockRejectedValue(new Error('Native query failed'));
+
+    const screen = render(<DeviceUsageAnalyticsScreen />);
+
+    await waitFor(() => {
+      expect(screen.getByText('Unable to Load Usage Analytics')).toBeTruthy();
+      expect(screen.getByText('Retry')).toBeTruthy();
+    });
+
+    // Setup pending promise for retry to verify duplicate taps don't fire duplicate requests
+    let resolveRetry: ((val: NativeAnalyticsSnapshot) => void) | null = null;
+    mockGetSnapshot.mockImplementation((period: string) => {
+      if (period === 'today') {
+        return new Promise<NativeAnalyticsSnapshot>((resolve) => {
+          resolveRetry = resolve;
+        });
+      }
+      return Promise.resolve({
+        android: true,
+        usageAccess: true,
+        notificationAccess: true,
+        isHistoryPartial: false,
+        current: makePeriod(period, 45, 5, period, `App ${period}`),
+      });
+    });
+
+    const callsBeforeRetry = mockGetSnapshot.mock.calls.length;
+    const retryBtn = screen.getByText('Retry');
+    fireEvent.press(retryBtn);
+    // Pressing Retry immediately transitions to loading state so the button cannot be double-tapped
+    expect(screen.queryByText('Retry')).toBeNull();
+
+    await waitFor(() => {
+      expect(mockGetSnapshot).toHaveBeenCalledTimes(callsBeforeRetry + 4);
+    });
+
+    await act(async () => {
+      resolveRetry?.({
+        android: true,
+        usageAccess: true,
+        notificationAccess: true,
+        isHistoryPartial: false,
+        current: makePeriod('today', 45, 5, 'Today', 'Study Sakha Today'),
+      });
+    });
+
+    await waitFor(() => {
       expect(screen.getAllByText('45m').length).toBeGreaterThan(0);
     });
-    expect(mockGetSnapshot).toHaveBeenCalledTimes(4);
 
-    // 6. Manual refresh updates all 4 periods together and prevents simultaneous refresh calls
+    // Manual refresh deduplicates concurrent refreshes
     let resolveFirstRefresh: ((value: NativeAnalyticsSnapshot) => void) | null = null;
     mockGetSnapshot.mockImplementation((period: string) => {
       if (period === 'today') {
@@ -270,12 +424,13 @@ describe('DeviceUsageAnalyticsScreen caching and coordinated loading', () => {
       });
     });
 
+    const callsBeforeRefresh = mockGetSnapshot.mock.calls.length;
     const refreshBtn = screen.getByLabelText('Refresh analytics data');
     fireEvent.press(refreshBtn);
-    fireEvent.press(refreshBtn); // rapid second press while first refresh is in flight
+    fireEvent.press(refreshBtn);
 
     await waitFor(() => {
-      expect(mockGetSnapshot).toHaveBeenCalledTimes(8); // +4 only, NOT +8
+      expect(mockGetSnapshot).toHaveBeenCalledTimes(callsBeforeRefresh + 4);
     });
 
     await act(async () => {
@@ -292,7 +447,7 @@ describe('DeviceUsageAnalyticsScreen caching and coordinated loading', () => {
       expect(screen.getAllByText('3h 20m').length).toBeGreaterThan(0);
     });
 
-    // 8. Refresh failure retains previous valid data
+    // Refresh failure retains previous valid data for the session
     mockGetSnapshot.mockRejectedValueOnce(new Error('Native query failed'));
     fireEvent.press(refreshBtn);
 

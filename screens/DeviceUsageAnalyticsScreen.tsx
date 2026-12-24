@@ -36,6 +36,7 @@ import {
   Image,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useFocusEffect } from '@react-navigation/native';
 import Svg, {
   Circle,
   Path,
@@ -101,7 +102,6 @@ import {
 import { deviceUsageAnalytics, type NativeAnalyticsPeriod } from '../src/services/deviceUsageAnalytics';
 import {
   ensureDeviceUsageAnalyticsLoaded,
-  getCachedDeviceUsageAnalytics,
   refreshDeviceUsageAnalytics,
   type AnalyticsLoadResult,
   type DeviceUsageAnalyticsCacheData,
@@ -455,6 +455,15 @@ function mapNativePeriod(native: NativeAnalyticsPeriod, partial: boolean): Perio
       iconBase64: app.iconBase64,
     })),
     isHistoryPartial: partial,
+  };
+}
+
+function createEmptyPeriodData(): Record<PeriodKey, PeriodDataset> {
+  return {
+    today: emptyPeriodDataset('today'),
+    yesterday: emptyPeriodDataset('yesterday'),
+    '7days': emptyPeriodDataset('7days'),
+    '30days': emptyPeriodDataset('30days'),
   };
 }
 
@@ -1310,34 +1319,22 @@ export const DeviceUsageAnalyticsScreen: React.FC<DeviceUsageAnalyticsScreenProp
   // Notifications Chart Mode
   const [notifChartMode, setNotifChartMode] = useState<NotifChartMode>('trend');
 
-  // Live native state and honest edge states
-  const [isInitialLoading, setIsInitialLoading] = useState<boolean>(
-    () => !getCachedDeviceUsageAnalytics(state.user?.id)
-  );
-  const [permissions, setPermissions] = useState(() => {
-    const cached = getCachedDeviceUsageAnalytics(state.user?.id);
-    return cached ? cached.permissions : { usageAccess: false, notifAccess: false };
-  });
+  // Live native state and honest edge states (session-scoped per screen entry)
+  const [isInitialLoading, setIsInitialLoading] = useState<boolean>(true);
+  const [hasSessionData, setHasSessionData] = useState<boolean>(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [permissions, setPermissions] = useState({ usageAccess: false, notifAccess: false });
   const [customCategories, setCustomCategories] = useState<Partial<Record<AppId, CategoryName>>>({});
   const [restrictedPackages, setRestrictedPackages] = useState<string[]>([]);
-  const [periodData, setPeriodData] = useState<Record<PeriodKey, PeriodDataset>>(() => {
-    const cached = getCachedDeviceUsageAnalytics(state.user?.id);
-    return cached
-      ? mapCachedDataToPeriodDatasets(cached)
-      : {
-          today: emptyPeriodDataset('today'),
-          yesterday: emptyPeriodDataset('yesterday'),
-          '7days': emptyPeriodDataset('7days'),
-          '30days': emptyPeriodDataset('30days'),
-        };
-  });
-  const edgeMode: 'normal' | 'loading' | 'no-usage-access' | 'no-data' = useMemo(() => {
+  const [periodData, setPeriodData] = useState<Record<PeriodKey, PeriodDataset>>(createEmptyPeriodData);
+  const edgeMode: 'normal' | 'loading' | 'error' | 'no-usage-access' | 'no-data' = useMemo(() => {
     if (isInitialLoading) return 'loading';
+    if (loadError && !hasSessionData) return 'error';
     if (!permissions.usageAccess) return 'no-usage-access';
     const current = periodData[period];
     const hasUsage = Object.values(current.apps).some((app) => app.mins > 0);
     return hasUsage ? 'normal' : 'no-data';
-  }, [isInitialLoading, permissions.usageAccess, periodData, period]);
+  }, [isInitialLoading, loadError, hasSessionData, permissions.usageAccess, periodData, period]);
   // Modals & Popovers
   const [moreMenuOpen, setMoreMenuOpen] = useState<boolean>(false);
   const [categoryModalOpen, setCategoryModalOpen] = useState<boolean>(false);
@@ -1352,6 +1349,10 @@ export const DeviceUsageAnalyticsScreen: React.FC<DeviceUsageAnalyticsScreenProp
   const mainScrollRef = useRef<ScrollView>(null);
   const permissionsRef = useRef(permissions);
   const isRefreshingRef = useRef(false);
+  const sessionIdRef = useRef(0);
+  const activeSessionRef = useRef<number | null>(null);
+  const loadingSessionIdRef = useRef<number | null>(null);
+  const hasSessionDataRef = useRef(false);
 
   useEffect(() => {
     permissionsRef.current = permissions;
@@ -1386,11 +1387,14 @@ export const DeviceUsageAnalyticsScreen: React.FC<DeviceUsageAnalyticsScreenProp
   const applyLoadResult = useCallback(
     (
       result: AnalyticsLoadResult,
-      options?: { showErrorToast?: boolean; showSuccessToast?: boolean }
+      options?: { showErrorToast?: boolean; showSuccessToast?: boolean; isInitialSessionLoad?: boolean }
     ) => {
       if (result.status === 'ok') {
         setPermissions(result.data.permissions);
         setPeriodData(mapCachedDataToPeriodDatasets(result.data));
+        hasSessionDataRef.current = true;
+        setHasSessionData(true);
+        setLoadError(null);
         setIsInitialLoading(false);
         if (options?.showSuccessToast) {
           showToast('Analytics refreshed', 'success');
@@ -1400,11 +1404,17 @@ export const DeviceUsageAnalyticsScreen: React.FC<DeviceUsageAnalyticsScreenProp
 
       if (result.status === 'no-usage-access') {
         setPermissions(result.permissions);
+        hasSessionDataRef.current = false;
+        setHasSessionData(false);
+        setLoadError(null);
         setIsInitialLoading(false);
         return;
       }
 
       setIsInitialLoading(false);
+      if (options?.isInitialSessionLoad || !hasSessionDataRef.current) {
+        setLoadError('Device usage data could not be loaded. Please try again.');
+      }
       if (options?.showErrorToast) {
         showToast('Device usage data could not be refreshed', 'warning');
       }
@@ -1412,77 +1422,106 @@ export const DeviceUsageAnalyticsScreen: React.FC<DeviceUsageAnalyticsScreenProp
     [showToast]
   );
 
+  const startSessionLoad = useCallback(
+    (sessionId: number, userId?: string | null) => {
+      if (loadingSessionIdRef.current === sessionId) return;
+      loadingSessionIdRef.current = sessionId;
+      setLoadError(null);
+      setIsInitialLoading(true);
+
+      void ensureDeviceUsageAnalyticsLoaded(userId)
+        .then((result) => {
+          if (activeSessionRef.current !== sessionId) return;
+          applyLoadResult(result, {
+            showErrorToast: true,
+            isInitialSessionLoad: true,
+          });
+        })
+        .finally(() => {
+          if (loadingSessionIdRef.current === sessionId) {
+            loadingSessionIdRef.current = null;
+          }
+        });
+    },
+    [applyLoadResult]
+  );
+
+  useFocusEffect(
+    useCallback(() => {
+      const userId = state.user?.id;
+      sessionIdRef.current += 1;
+      const sessionId = sessionIdRef.current;
+      activeSessionRef.current = sessionId;
+      hasSessionDataRef.current = false;
+      setHasSessionData(false);
+      setPeriodData(createEmptyPeriodData());
+      startSessionLoad(sessionId, userId);
+
+      const subscription = AppState.addEventListener('change', (nextState) => {
+        if (nextState !== 'active' || activeSessionRef.current !== sessionId) return;
+        const prevPerm = permissionsRef.current;
+        if (prevPerm.usageAccess && prevPerm.notifAccess) return;
+        void deviceUsageAnalytics.getPermissionState().then((nextPerm) => {
+          if (activeSessionRef.current !== sessionId) return;
+          if (!prevPerm.usageAccess && nextPerm.usageAccess) {
+            startSessionLoad(sessionId, userId);
+          } else if (!prevPerm.notifAccess && nextPerm.notificationAccess) {
+            void refreshDeviceUsageAnalytics(userId).then((result) => {
+              if (activeSessionRef.current === sessionId) applyLoadResult(result);
+            });
+          } else {
+            setPermissions({
+              usageAccess: Boolean(nextPerm.usageAccess),
+              notifAccess: Boolean(nextPerm.notificationAccess),
+            });
+          }
+        });
+      });
+
+      return () => {
+        activeSessionRef.current = null;
+        loadingSessionIdRef.current = null;
+        isRefreshingRef.current = false;
+        subscription.remove();
+      };
+    }, [state.user?.id, startSessionLoad, applyLoadResult])
+  );
+
   useEffect(() => {
     let active = true;
-    const userId = state.user?.id;
-    const cached = getCachedDeviceUsageAnalytics(userId);
-    if (cached) {
-      setPermissions(cached.permissions);
-      setPeriodData(mapCachedDataToPeriodDatasets(cached));
-      setIsInitialLoading(false);
-    } else {
-      setIsInitialLoading(true);
-      void ensureDeviceUsageAnalyticsLoaded(userId).then((result) => {
-        if (!active) return;
-        applyLoadResult(result, { showErrorToast: true });
-      });
-    }
+    const focusLockKey = getUserScopedStorageKey(FOCUS_LOCK_STORAGE_KEY, state.user?.id);
+    const categoryKey = getUserScopedStorageKey('study-sakha-app-category-overrides-v1', state.user?.id);
 
-    const subscription = AppState.addEventListener('change', (nextState) => {
-      if (nextState !== 'active') return;
-      const prevPerm = permissionsRef.current;
-      if (prevPerm.usageAccess && prevPerm.notifAccess) return;
-      void deviceUsageAnalytics.getPermissionState().then((nextPerm) => {
-        if (!active) return;
-        if (!prevPerm.usageAccess && nextPerm.usageAccess) {
-          void ensureDeviceUsageAnalyticsLoaded(userId).then((result) => {
-            if (active) applyLoadResult(result);
+    void Promise.all([
+      AsyncStorage.getItem(focusLockKey),
+      AsyncStorage.getItem(categoryKey),
+    ]).then(([focusLockRaw, categoryRaw]) => {
+      if (!active) return;
+
+      if (focusLockRaw) {
+        try {
+          const saved = JSON.parse(focusLockRaw) as { normalBlockedApps?: unknown; focusAllowedApps?: unknown };
+          const blocked = Array.isArray(saved.normalBlockedApps) ? saved.normalBlockedApps.filter((value): value is string => typeof value === 'string') : [];
+          const allowed = Array.isArray(saved.focusAllowedApps) ? saved.focusAllowedApps.filter((value): value is string => typeof value === 'string') : [];
+          setRestrictedPackages([...new Set([...blocked, ...allowed])]);
+        } catch { /* ignore malformed Focus Lock preferences */ }
+      }
+
+      if (categoryRaw) {
+        try {
+          const parsed = JSON.parse(categoryRaw) as Record<string, unknown>;
+          const clean: Partial<Record<AppId, CategoryName>> = {};
+          Object.entries(parsed).forEach(([appId, category]) => {
+            if (typeof category === 'string' && CATEGORY_ORDER.includes(category as CategoryName)) clean[appId] = category as CategoryName;
           });
-        } else if (!prevPerm.notifAccess && nextPerm.notificationAccess) {
-          void refreshDeviceUsageAnalytics(userId).then((result) => {
-            if (active) applyLoadResult(result);
-          });
-        } else {
-          setPermissions({
-            usageAccess: Boolean(nextPerm.usageAccess),
-            notifAccess: Boolean(nextPerm.notificationAccess),
-          });
-        }
-      });
+          setCustomCategories(clean);
+        } catch { /* ignore malformed category overrides */ }
+      }
     });
 
     return () => {
       active = false;
-      subscription.remove();
     };
-  }, [state.user?.id, applyLoadResult]);
-
-  useEffect(() => {
-    const storageKey = getUserScopedStorageKey(FOCUS_LOCK_STORAGE_KEY, state.user?.id);
-    void AsyncStorage.getItem(storageKey).then((raw) => {
-      if (!raw) return;
-      try {
-        const saved = JSON.parse(raw) as { normalBlockedApps?: unknown; focusAllowedApps?: unknown };
-        const blocked = Array.isArray(saved.normalBlockedApps) ? saved.normalBlockedApps.filter((value): value is string => typeof value === 'string') : [];
-        const allowed = Array.isArray(saved.focusAllowedApps) ? saved.focusAllowedApps.filter((value): value is string => typeof value === 'string') : [];
-        setRestrictedPackages([...new Set([...blocked, ...allowed])]);
-      } catch { /* ignore malformed Focus Lock preferences */ }
-    });
-  }, [state.user?.id]);
-
-  useEffect(() => {
-    const key = getUserScopedStorageKey('study-sakha-app-category-overrides-v1', state.user?.id);
-    void AsyncStorage.getItem(key).then((raw) => {
-      if (!raw) return;
-      try {
-        const parsed = JSON.parse(raw) as Record<string, unknown>;
-        const clean: Partial<Record<AppId, CategoryName>> = {};
-        Object.entries(parsed).forEach(([appId, category]) => {
-          if (typeof category === 'string' && CATEGORY_ORDER.includes(category as CategoryName)) clean[appId] = category as CategoryName;
-        });
-        setCustomCategories(clean);
-      } catch { /* ignore malformed category overrides */ }
-    });
   }, [state.user?.id]);
 
   const getAppCategory = useCallback(
@@ -1689,7 +1728,10 @@ export const DeviceUsageAnalyticsScreen: React.FC<DeviceUsageAnalyticsScreenProp
   }, [handleBackPress]);
 
   const triggerLiveRefresh = useCallback(() => {
-    if (isRefreshingRef.current) return;
+    const sessionId = activeSessionRef.current;
+    if (sessionId === null || isRefreshingRef.current || loadingSessionIdRef.current === sessionId) {
+      return;
+    }
     isRefreshingRef.current = true;
     spinAnim.setValue(0);
     Animated.timing(spinAnim, {
@@ -1701,12 +1743,19 @@ export const DeviceUsageAnalyticsScreen: React.FC<DeviceUsageAnalyticsScreenProp
 
     void refreshDeviceUsageAnalytics(state.user?.id)
       .then((result) => {
+        if (activeSessionRef.current !== sessionId) return;
         applyLoadResult(result, { showSuccessToast: true, showErrorToast: true });
       })
       .finally(() => {
         isRefreshingRef.current = false;
       });
   }, [spinAnim, state.user?.id, applyLoadResult]);
+
+  const retrySessionLoad = useCallback(() => {
+    const sessionId = activeSessionRef.current;
+    if (sessionId === null || isRefreshingRef.current) return;
+    startSessionLoad(sessionId, state.user?.id);
+  }, [startSessionLoad, state.user?.id]);
 
   const handleCopySummary = useCallback(async () => {
     const topApp = [...model.appsList].sort((a, b) => b.mins - a.mins)[0] || EMPTY_COMPUTED_APP;
@@ -1977,6 +2026,49 @@ export const DeviceUsageAnalyticsScreen: React.FC<DeviceUsageAnalyticsScreenProp
           <View style={[cardStyle, { gap: 12 }]}>
             <SkeletonBlock width={170} height={16} borderRadius={8} pulseAnim={skeletonPulse} theme={theme} />
             <SkeletonBlock width="100%" height={180} borderRadius={16} pulseAnim={skeletonPulse} theme={theme} />
+          </View>
+        </View>
+      );
+    }
+
+    if (edgeMode === 'error') {
+      return (
+        <View style={[cardStyle, { alignItems: 'center', paddingVertical: 28, paddingHorizontal: 22, marginVertical: 12 }]}>
+          <View
+            style={{
+              width: 64,
+              height: 64,
+              borderRadius: 22,
+              backgroundColor: theme.warningSoftBg,
+              alignItems: 'center',
+              justifyContent: 'center',
+              marginBottom: 14,
+            }}
+          >
+            <ShieldAlert size={30} color={theme.warningText} />
+          </View>
+          <Text style={{ fontSize: 17, fontWeight: '700', color: theme.text, textAlign: 'center' }}>
+            Unable to Load Usage Analytics
+          </Text>
+          <Text
+            style={{
+              fontSize: 13,
+              color: theme.textMuted,
+              textAlign: 'center',
+              marginTop: 8,
+              lineHeight: 19,
+            }}
+          >
+            {loadError || 'Device usage data could not be loaded. Please try again.'}
+          </Text>
+          <View style={{ width: '100%', gap: 10, marginTop: 20 }}>
+            <TouchableOpacity
+              activeOpacity={0.85}
+              onPress={retrySessionLoad}
+              style={[styles.primaryBtn, { backgroundColor: theme.primary }]}
+            >
+              <Text style={styles.primaryBtnText}>Retry</Text>
+            </TouchableOpacity>
           </View>
         </View>
       );

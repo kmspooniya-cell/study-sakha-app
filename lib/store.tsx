@@ -112,6 +112,14 @@ export type PlannerSettings = {
 
 export type { PlannerRecoveryEntry, PlannerScheduleCategory, PlannerScheduleItem };
 
+export type ExamEntry = {
+  id: string;
+  name: string;
+  targetDate: string;
+  prepStartDate: string | null;
+  createdAt?: string;
+};
+
 export type State = {
   plannerDataVersion?: number;
   hydrated: boolean;
@@ -126,6 +134,8 @@ export type State = {
     primaryExamName: string;
     primaryExamDate: string;
     primaryExamPrepStartDate: string | null;
+    exams: ExamEntry[];
+    primaryExamId: string | null;
     textScale: number;
     notifications: boolean;
     accentColor: string;
@@ -407,21 +417,65 @@ function normalizeSettings(value: unknown): State['settings'] {
   const length = saved.aiResponseLength === 'Concise' || saved.aiResponseLength === 'Detailed'
     ? saved.aiResponseLength
     : 'Balanced';
+  const legacyPrimaryName = typeof saved.primaryExamName === 'string' && saved.primaryExamName.trim()
+    ? saved.primaryExamName.trim().slice(0, 80)
+    : initialState.settings.primaryExamName;
+  const legacyPrimaryDate = typeof saved.primaryExamDate === 'string' && isPlannerDate(saved.primaryExamDate)
+    ? saved.primaryExamDate
+    : initialState.settings.primaryExamDate;
+  const legacyPrepStartDate = typeof saved.primaryExamPrepStartDate === 'string' && isPlannerDate(saved.primaryExamPrepStartDate)
+    ? saved.primaryExamPrepStartDate
+    : null;
+
+  let exams: ExamEntry[];
+  if (Array.isArray(saved.exams)) {
+    const seenIds = new Set<string>();
+    exams = [];
+    for (const raw of saved.exams) {
+      if (!raw || typeof raw !== 'object') continue;
+      const candidate = raw as Record<string, unknown>;
+      const id = typeof candidate.id === 'string' && candidate.id.trim() ? candidate.id.trim().slice(0, 80) : '';
+      const name = typeof candidate.name === 'string' && candidate.name.trim() ? candidate.name.trim().slice(0, 80) : '';
+      const targetDate = typeof candidate.targetDate === 'string' && isPlannerDate(candidate.targetDate)
+        ? candidate.targetDate
+        : '';
+      if (!id || !name || !targetDate || seenIds.has(id)) continue;
+      seenIds.add(id);
+      const prepStartDate = typeof candidate.prepStartDate === 'string' && isPlannerDate(candidate.prepStartDate)
+        ? candidate.prepStartDate
+        : null;
+      const createdAt = typeof candidate.createdAt === 'string' ? candidate.createdAt : undefined;
+      exams.push({ id, name, targetDate, prepStartDate, ...(createdAt ? { createdAt } : {}) });
+    }
+  } else {
+    exams = [
+      {
+        id: 'exam-primary-migrated',
+        name: legacyPrimaryName,
+        targetDate: legacyPrimaryDate,
+        prepStartDate: legacyPrepStartDate,
+      },
+    ];
+  }
+
+  const savedPrimaryId = typeof saved.primaryExamId === 'string' && saved.primaryExamId.trim()
+    ? saved.primaryExamId.trim()
+    : null;
+  const activePrimaryExam = exams.length > 0
+    ? (exams.find((exam) => exam.id === savedPrimaryId) ?? exams[0])
+    : null;
+
   return {
     ...initialState.settings,
     ...saved,
     themeMode,
     language,
     dailyGoalMin: bounded(saved.dailyGoalMin, initialState.settings.dailyGoalMin, 1, 1440),
-    primaryExamName: typeof saved.primaryExamName === 'string' && saved.primaryExamName.trim()
-      ? saved.primaryExamName.trim().slice(0, 80)
-      : initialState.settings.primaryExamName,
-    primaryExamDate: typeof saved.primaryExamDate === 'string' && isPlannerDate(saved.primaryExamDate)
-      ? saved.primaryExamDate
-      : initialState.settings.primaryExamDate,
-    primaryExamPrepStartDate: typeof saved.primaryExamPrepStartDate === 'string' && isPlannerDate(saved.primaryExamPrepStartDate)
-      ? saved.primaryExamPrepStartDate
-      : null,
+    exams,
+    primaryExamId: activePrimaryExam ? activePrimaryExam.id : null,
+    primaryExamName: activePrimaryExam ? activePrimaryExam.name : '',
+    primaryExamDate: activePrimaryExam ? activePrimaryExam.targetDate : '',
+    primaryExamPrepStartDate: activePrimaryExam ? activePrimaryExam.prepStartDate : null,
     textScale: bounded(saved.textScale, initialState.settings.textScale, 0.8, 1.4),
     notifications: saved.notifications !== false,
     accentColor: typeof saved.accentColor === 'string' ? saved.accentColor : initialState.settings.accentColor,
@@ -488,7 +542,10 @@ const initialState: State = {
   authStatus: 'session_restoring',
   user: null,
   settings: {
-    themeMode: 'system', language: 'en', dailyGoalMin: 180, primaryExamName: 'NEET UG 2027', primaryExamDate: '2027-05-02', primaryExamPrepStartDate: null, textScale: 1, notifications: true,
+    themeMode: 'system', language: 'en', dailyGoalMin: 180, primaryExamName: 'NEET UG 2027', primaryExamDate: '2027-05-02', primaryExamPrepStartDate: null,
+    exams: [{ id: 'exam-default-1', name: 'NEET UG 2027', targetDate: '2027-05-02', prepStartDate: null }],
+    primaryExamId: 'exam-default-1',
+    textScale: 1, notifications: true,
     accentColor: 'indigo', customAccentHex: null, highContrast: false, reduceMotion: false,
     animationIntensity: 'balanced', displayScaling: 100, layoutDensity: 'comfortable',
     backgroundId: 'none', backgroundOpacity: 100, overlayIntensity: 0,

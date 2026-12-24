@@ -128,6 +128,7 @@ function FocusCenterContent({ focus }: { focus: FocusSessionContextValue }) {
 
   const navigatingAwayRef = useRef(false);
   const leaveInFlightRef = useRef(false);
+  const isScreenFocusedRef = useRef(true);
 
   const navigateToSessionOrigin = useCallback((value: { groupId?: string | null }) => {
     if (navigatingAwayRef.current) return;
@@ -141,18 +142,22 @@ function FocusCenterContent({ focus }: { focus: FocusSessionContextValue }) {
     if (navigatingAwayRef.current) return;
     navigatingAwayRef.current = true;
     returningToOrigin.current = true;
-    if (route.params?.roomFocus) {
-      navigation.setParams({ roomFocus: undefined });
-    }
     navigation.replace('FocusCompletion', payload);
-  }, [navigation, route.params?.roomFocus]);
+  }, [navigation]);
 
-  useEffect(() => {
+  useFocusEffect(useCallback(() => {
+    isScreenFocusedRef.current = true;
+    navigatingAwayRef.current = false;
+    leaveInFlightRef.current = false;
+    if (sessionRef.current || route.params?.focusSession) {
+      returningToOrigin.current = false;
+    }
     registerCompletionHandler(navigateToCompletion);
     return () => {
+      isScreenFocusedRef.current = false;
       registerCompletionHandler(null);
     };
-  }, [navigateToCompletion, registerCompletionHandler]);
+  }, [navigateToCompletion, registerCompletionHandler, route.params?.focusSession, sessionRef]));
 
   useFocusEffect(useCallback(() => {
     refreshJoinedGroups();
@@ -217,10 +222,12 @@ function FocusCenterContent({ focus }: { focus: FocusSessionContextValue }) {
   useEffect(() => {
     if (
       !sessionStorageReady ||
+      !isScreenFocusedRef.current ||
       sessionRef.current ||
       route.params?.focusSession ||
       isFinalizing ||
-      returningToOrigin.current
+      returningToOrigin.current ||
+      navigatingAwayRef.current
     ) return;
     navigation.popTo(route.params?.roomFocus ? 'Groups' : sessionOrigin.current);
   }, [isFinalizing, navigation, route.params?.focusSession, route.params?.roomFocus, session, sessionRef, sessionStorageReady]);
