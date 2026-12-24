@@ -1,6 +1,20 @@
 import { NativeModules, Platform } from 'react-native';
 
-export type NativeCategoryName = 'Education' | 'Productivity' | 'Social & Entertainment' | 'Other';
+export type NativeCategoryName =
+  | 'Education'
+  | 'Productivity'
+  | 'Communication'
+  | 'Social'
+  | 'Entertainment'
+  | 'Social & Entertainment'
+  | 'Games'
+  | 'Utilities'
+  | 'Lifestyle'
+  | 'Finance'
+  | 'Health'
+  | 'Tools'
+  | 'Other'
+  | (string & {});
 
 export type NativeAnalyticsApp = {
   id: string;

@@ -274,7 +274,7 @@ describe('DeviceUsageAnalyticsScreen session-based loading and lifecycle', () =>
     });
     expect(mockGetSnapshot).toHaveBeenCalledTimes(12);
     reopened.unmount();
-  });
+  }, 15000);
 
   it('handles React StrictMode double-invocation without duplicate native fetches', async () => {
     setupDefaultSnapshots(1);

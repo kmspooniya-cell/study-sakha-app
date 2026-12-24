@@ -83,7 +83,7 @@ class DeviceUsageAnalyticsModule(private val reactContext: ReactApplicationConte
     val nowMs = System.currentTimeMillis()
     val currentWindow = periodWindow(period, false, nowMs)
     val previousWindow = periodWindow(period, true, nowMs)
-    val weeklyStartMs = startOfDay(nowMs) - 6L * DAY_MS
+    val weeklyStartMs = startOfDayOffset(nowMs, -6)
     val excludedPackages = excludedPackages()
 
     val current: UsageAggregate
@@ -245,10 +245,10 @@ class DeviceUsageAnalyticsModule(private val reactContext: ReactApplicationConte
         val clampedEnd = minOf(atMs, agg.endMs)
         if (clampedEnd > clampedStart) {
           agg.add(pkg, clampedStart, clampedEnd)
+          agg.lastActivityMs = maxOf(agg.lastActivityMs, clampedEnd)
           if (opened < startMs) {
             if (agg.firstEventMs == 0L) agg.firstEventMs = clampedStart
             agg.firstActivityMs = if (agg.firstActivityMs == 0L) clampedStart else minOf(agg.firstActivityMs, clampedStart)
-            agg.lastActivityMs = maxOf(agg.lastActivityMs, clampedEnd)
             if (agg.sessions == 0) agg.sessions = 1
             agg.lastForegroundMs = maxOf(agg.lastForegroundMs, clampedEnd)
           }
@@ -341,8 +341,7 @@ class DeviceUsageAnalyticsModule(private val reactContext: ReactApplicationConte
             val agg = targets[i]
             if (timestamp >= agg.startMs && timestamp <= agg.endMs) {
               agg.unlocks++
-              val bucket = if (agg.endMs - agg.startMs <= 2L * DAY_MS) ((timestamp - agg.startMs) / (2L * HOUR_MS)).toInt() else ((timestamp - agg.startMs) / DAY_MS).toInt()
-              agg.unlockBuckets[bucket] = (agg.unlockBuckets[bucket] ?: 0) + 1
+              agg.recordUnlock(timestamp)
             }
           }
         }
@@ -352,8 +351,10 @@ class DeviceUsageAnalyticsModule(private val reactContext: ReactApplicationConte
     for (i in targets.indices) {
       val agg = targets[i]
       if (agg.endMs - agg.startMs >= 6L * DAY_MS && (agg.firstEventMs == 0L || agg.firstEventMs > agg.startMs + DAY_MS)) {
-        val fillEnd = if (agg.firstEventMs > 0L) minOf(agg.endMs, agg.firstEventMs) else agg.endMs
-        fillHistoricalUsage(agg, agg.startMs, fillEnd, excludedPackages)
+        val fillEnd = if (agg.firstEventMs > 0L) minOf(agg.endMs, startOfDay(agg.firstEventMs)) else agg.endMs
+        if (fillEnd > agg.startMs) {
+          fillHistoricalUsage(agg, agg.startMs, fillEnd, excludedPackages)
+        }
       }
       agg.finishSessions()
     }
@@ -363,6 +364,7 @@ class DeviceUsageAnalyticsModule(private val reactContext: ReactApplicationConte
     val manager = reactContext.getSystemService(Context.USAGE_STATS_SERVICE) as UsageStatsManager
     manager.queryUsageStats(UsageStatsManager.INTERVAL_DAILY, startMs, endMs).orEmpty().forEach { stat ->
       if (stat.packageName in excludedPackages || stat.totalTimeInForeground <= 0L) return@forEach
+      if (stat.lastTimeStamp <= startMs || stat.firstTimeStamp >= endMs) return@forEach
       val anchor = maxOf(startMs, stat.firstTimeStamp)
       val duration = minOf(stat.totalTimeInForeground, maxOf(0L, endMs - anchor))
       if (duration > 0L) aggregate.add(stat.packageName, anchor, anchor + duration)
@@ -449,10 +451,98 @@ class DeviceUsageAnalyticsModule(private val reactContext: ReactApplicationConte
   }
 
   private fun classify(info: ApplicationInfo, label: String): String {
-    val text = (info.packageName + " " + label).lowercase(Locale.getDefault())
-    if (info.packageName == reactContext.packageName || listOf("unacademy", "physicswallah", "pw", "allen", "testbook", "adda247", "byju", "khanacademy", "anki", "duolingo", "coursera", "udemy", "scholar", "wikipedia").any { text.contains(it) }) return "Education"
-    if (listOf("instagram", "youtube", "whatsapp", "telegram", "snapchat", "facebook", "twitter", "reddit", "threads", "netflix", "spotify", "saavn", "bgmi", "freefire", "game").any { text.contains(it) }) return "Social & Entertainment"
-    if (info.category == ApplicationInfo.CATEGORY_PRODUCTIVITY || listOf("chatgpt", "gemini", "claude", "notion", "chrome", "google", "docs", "drive", "sheets", "acrobat", "camscanner", "office", "forest", "obsidian", "calculator", "calendar").any { text.contains(it) }) return "Productivity"
+    val pkg = info.packageName.lowercase(Locale.getDefault())
+    val lbl = label.lowercase(Locale.getDefault())
+    val text = "$pkg $lbl"
+
+    if (info.packageName == reactContext.packageName || listOf(
+        "unacademy", "physicswallah", "com.physicswallah", "allen", "testbook",
+        "adda247", "byju", "khanacademy", "anki", "duolingo", "coursera", "udemy",
+        "scholar", "wikipedia", "vedantu", "toppr", "embibe", "oliveboard",
+        "gradeup", "quizlet", "brainscape", "brilliant", "doubtnut", "studyiq",
+        "drishti", "nextias", "visionias"
+      ).any { text.contains(it) }) {
+      return "Education"
+    }
+
+    val isGameFlag = (info.flags and ApplicationInfo.FLAG_IS_GAME) != 0 ||
+      (Build.VERSION.SDK_INT >= 26 && info.category == ApplicationInfo.CATEGORY_GAME)
+    if (isGameFlag || listOf(
+        "bgmi", "pubg", "freefire", "garena", "supercell", "clashofclans",
+        "clashroyale", "codm", "roblox", "minecraft", "dream11", "ludo"
+      ).any { text.contains(it) }) {
+      return "Games"
+    }
+
+    if ((Build.VERSION.SDK_INT >= 26 && info.category == ApplicationInfo.CATEGORY_SOCIAL) || listOf(
+        "instagram", "facebook", "snapchat", "twitter", "com.twitter", "reddit",
+        "threads", "linkedin", "pinterest", "tumblr", "quora", "sharechat", "moj", "josh", "tiktok"
+      ).any { text.contains(it) }) {
+      return "Social"
+    }
+
+    if ((Build.VERSION.SDK_INT >= 26 && (info.category == ApplicationInfo.CATEGORY_VIDEO || info.category == ApplicationInfo.CATEGORY_AUDIO)) || listOf(
+        "youtube", "netflix", "primevideo", "hotstar", "disney", "jiocinema",
+        "sonyliv", "zee5", "spotify", "jiosaavn", "saavn", "gaana", "wynk",
+        "mxplayer", "vlc", "twitch"
+      ).any { text.contains(it) }) {
+      return "Entertainment"
+    }
+
+    if (listOf(
+        "whatsapp", "telegram", "signal", "messenger", "gmail", "outlook",
+        "yahoo.mail", "zoom", "teams", "tachyon", "slack", "discord", "skype",
+        "dialer", "incallui", "contacts", "messaging", "truecaller", "com.android.mms"
+      ).any { text.contains(it) }) {
+      return "Communication"
+    }
+
+    if (listOf(
+        "gpay", "paisa", "phonepe", "paytm", "bhim", "cred", "zerodha", "kite",
+        "groww", "upstox", "sbi", "hdfc", "icici", "axis", "kotak", "paypal",
+        "razorpay", "yono", "imobile", "bharatpe"
+      ).any { text.contains(it) }) {
+      return "Finance"
+    }
+
+    if (listOf(
+        "strava", "myfitnesspal", "calm", "headspace", "cult.fit", "healthifyme",
+        "aarogya", "practo", "1mg", "pharmeasy", "fitness", "health"
+      ).any { text.contains(it) }) {
+      return "Health"
+    }
+
+    if ((Build.VERSION.SDK_INT >= 26 && info.category == ApplicationInfo.CATEGORY_PRODUCTIVITY) || listOf(
+        "chatgpt", "openai", "gemini", "claude", "notion", "obsidian", "chrome",
+        "firefox", "opera", "brave", "edge", "docs", "sheets", "slides", "drive",
+        "acrobat", "camscanner", "microsoft.office", "office", "forest", "todoist",
+        "ticktick", "evernote", "keep", "calendar", "trello", "asana"
+      ).any { text.contains(it) }) {
+      return "Productivity"
+    }
+
+    if ((Build.VERSION.SDK_INT >= 26 && (info.category == ApplicationInfo.CATEGORY_NEWS || info.category == ApplicationInfo.CATEGORY_MAPS)) || listOf(
+        "amazon", "flipkart", "myntra", "meesho", "ajio", "zomato", "swiggy",
+        "uber", "ola", "rapido", "makemytrip", "irctc", "bookmyshow", "inshorts",
+        "dailyhunt", "kindle", "maps"
+      ).any { text.contains(it) }) {
+      return "Lifestyle"
+    }
+
+    if (listOf(
+        "authenticator", "1password", "bitwarden", "vpn", "termux", "github",
+        "speedtest", "shareit", "scanner", "compass", "flashlight"
+      ).any { text.contains(it) }) {
+      return "Tools"
+    }
+
+    if ((Build.VERSION.SDK_INT >= 26 && (info.category == ApplicationInfo.CATEGORY_IMAGE || info.category == ApplicationInfo.CATEGORY_ACCESSIBILITY)) || listOf(
+        "calculator", "clock", "alarm", "camera", "gallery", "photos", "files",
+        "filemanager", "settings", "recorder", "weather", "vending"
+      ).any { text.contains(it) }) {
+      return "Utilities"
+    }
+
     return "Other"
   }
 
@@ -477,29 +567,60 @@ class DeviceUsageAnalyticsModule(private val reactContext: ReactApplicationConte
   }
 
   private fun periodWindow(period: String, previous: Boolean, nowMs: Long = System.currentTimeMillis()): Pair<Long, Long> {
-    val calendar = Calendar.getInstance().apply { timeInMillis = nowMs; set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0) }
-    val days = if (period == "today" || period == "yesterday") 1 else if (period == "7days") 7 else 30
-    val offset = if (period == "yesterday") 1 else 0
-    calendar.add(Calendar.DAY_OF_YEAR, -(offset + if (previous) days else 0))
+    val days = when (period) {
+      "today", "yesterday" -> 1
+      "7days" -> 7
+      else -> 30
+    }
+    val currentOffsetDays = when (period) {
+      "today" -> 0
+      "yesterday" -> 1
+      "7days" -> 6
+      else -> 29
+    }
+    val calendar = Calendar.getInstance().apply {
+      timeInMillis = nowMs
+      set(Calendar.HOUR_OF_DAY, 0)
+      set(Calendar.MINUTE, 0)
+      set(Calendar.SECOND, 0)
+      set(Calendar.MILLISECOND, 0)
+      add(Calendar.DAY_OF_YEAR, -(currentOffsetDays + if (previous) days else 0))
+    }
     val start = calendar.timeInMillis
+    if (!previous && period != "yesterday") {
+      return start to nowMs
+    }
     calendar.add(Calendar.DAY_OF_YEAR, days)
-    return start to if (!previous && period != "yesterday") nowMs else calendar.timeInMillis
+    return start to calendar.timeInMillis
   }
 
   private fun minutes(ms: Long) = (ms / 60000.0).roundToInt()
   private fun signed(value: Int) = if (value >= 0) "+$value" else value.toString()
   private fun formatDuration(ms: Long) = "${ms / 60000}m ${((ms % 60000) / 1000).toString().padStart(2, '0')}s"
   private fun formatActivityTime(ms: Long, period: String): String = if (ms == 0L) "—" else SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date(ms))
-  private fun dateRange(start: Long, end: Long, period: String): String = if (period == "today" || period == "yesterday") SimpleDateFormat("EEE, MMM d, yyyy", Locale.getDefault()).format(Date(start)) else SimpleDateFormat("MMM d", Locale.getDefault()).format(Date(start)) + " – " + SimpleDateFormat("MMM d, yyyy", Locale.getDefault()).format(Date(end - 1))
+  private fun dateRange(start: Long, end: Long, period: String): String {
+    if (period == "today" || period == "yesterday") {
+      return SimpleDateFormat("EEE, MMM d, yyyy", Locale.getDefault()).format(Date(start))
+    }
+    val endDisplayMs = maxOf(start, end - 1L)
+    val startCal = Calendar.getInstance().apply { timeInMillis = start }
+    val endCal = Calendar.getInstance().apply { timeInMillis = endDisplayMs }
+    val startPattern = if (startCal.get(Calendar.YEAR) != endCal.get(Calendar.YEAR)) "MMM d, yyyy" else "MMM d"
+    return SimpleDateFormat(startPattern, Locale.getDefault()).format(Date(start)) +
+      " – " +
+      SimpleDateFormat("MMM d, yyyy", Locale.getDefault()).format(Date(endDisplayMs))
+  }
 
   private fun timeline(aggregate: UsageAggregate, start: Long, end: Long, period: String, unlocks: Boolean = false): Pair<WritableArray, WritableArray> {
     val labels = Arguments.createArray(); val values = Arguments.createArray()
     val count = if (period == "today" || period == "yesterday") 12 else if (period == "7days") 7 else 30
-    val bucket = if (count == 12) 2L * HOUR_MS else DAY_MS
-    val formatter = SimpleDateFormat(if (count == 12) "h a" else if (count == 7) "EEE" else "MMM d", Locale.getDefault())
+    val isHourly = count == 12
+    val formatter = SimpleDateFormat(if (isHourly) "h a" else if (count == 7) "EEE" else "MMM d", Locale.getDefault())
+    val cal = Calendar.getInstance()
     repeat(count) { index ->
-      val bucketStart = start + index * bucket
-      labels.pushString(formatter.format(Date(bucketStart)))
+      cal.timeInMillis = start
+      if (isHourly) cal.add(Calendar.HOUR_OF_DAY, index * 2) else cal.add(Calendar.DAY_OF_YEAR, index)
+      labels.pushString(formatter.format(cal.time))
       values.pushInt(if (unlocks) aggregate.unlockBuckets[index] ?: 0 else minutes(aggregate.timeBuckets[index] ?: 0L))
     }
     return labels to values
@@ -508,14 +629,19 @@ class DeviceUsageAnalyticsModule(private val reactContext: ReactApplicationConte
   private fun notificationTimeline(counts: Map<Long, Int>, start: Long, end: Long, period: String): Pair<WritableArray, WritableArray> {
     val labels = Arguments.createArray(); val values = Arguments.createArray()
     val count = if (period == "today" || period == "yesterday") 12 else if (period == "7days") 7 else 30
-    val bucket = if (count == 12) 2L * HOUR_MS else DAY_MS
-    val formatter = SimpleDateFormat(if (count == 12) "h a" else if (count == 7) "EEE" else "MMM d", Locale.getDefault())
+    val isHourly = count == 12
+    val formatter = SimpleDateFormat(if (isHourly) "h a" else if (count == 7) "EEE" else "MMM d", Locale.getDefault())
+    val cal = Calendar.getInstance()
     repeat(count) { index ->
-      val at = start + index * bucket
-      labels.pushString(formatter.format(Date(at)))
+      cal.timeInMillis = start
+      if (isHourly) cal.add(Calendar.HOUR_OF_DAY, index * 2) else cal.add(Calendar.DAY_OF_YEAR, index)
+      val bucketStartMs = cal.timeInMillis
+      labels.pushString(formatter.format(cal.time))
+      if (isHourly) cal.add(Calendar.HOUR_OF_DAY, 2) else cal.add(Calendar.DAY_OF_YEAR, 1)
+      val bucketEndMs = cal.timeInMillis
       var sum = 0
-      val startHour = at / HOUR_MS
-      val endHour = (at + bucket) / HOUR_MS
+      val startHour = bucketStartMs / HOUR_MS
+      val endHour = bucketEndMs / HOUR_MS
       var h = startHour
       while (h < endHour) {
         sum += counts[h] ?: 0
@@ -537,7 +663,9 @@ class DeviceUsageAnalyticsModule(private val reactContext: ReactApplicationConte
     val appMs = mutableMapOf<String, Long>(); val timeBuckets = mutableMapOf<Int, Long>(); val unlockBuckets = mutableMapOf<Int, Int>(); val appHours = mutableMapOf<String, MutableMap<Int, Long>>(); val appDaily = mutableMapOf<String, MutableMap<Int, Long>>(); var totalMs = 0L; var firstEventMs = 0L; var firstActivityMs = 0L; var lastActivityMs = 0L; var unlocks = 0; var sessions = 0; var sessionDurationMs = 0L
     private val workCal = Calendar.getInstance()
     private val dayCal = Calendar.getInstance()
+    private val startDayStartMs = startOfDayFast(startMs)
     private val endDayStartMs = startOfDayFast(endMs)
+    private val isHourlyPeriod = endMs - startMs <= 2L * DAY_MS
 
     private fun startOfDayFast(timestamp: Long): Long {
       dayCal.timeInMillis = timestamp
@@ -557,6 +685,16 @@ class DeviceUsageAnalyticsModule(private val reactContext: ReactApplicationConte
       return workCal.timeInMillis
     }
 
+    fun recordUnlock(timestamp: Long) {
+      val bucket = if (isHourlyPeriod) {
+        workCal.timeInMillis = timestamp
+        (workCal.get(Calendar.HOUR_OF_DAY) / 2).coerceIn(0, 11)
+      } else {
+        ((startOfDayFast(timestamp) - startDayStartMs).toDouble() / DAY_MS).roundToInt().coerceAtLeast(0)
+      }
+      unlockBuckets[bucket] = (unlockBuckets[bucket] ?: 0) + 1
+    }
+
     fun add(packageName: String, opened: Long, closed: Long) {
       if (closed <= opened) return
       val duration = closed - opened
@@ -566,12 +704,16 @@ class DeviceUsageAnalyticsModule(private val reactContext: ReactApplicationConte
       while (cursor < closed) {
         val next = minOf(closed, nextHourBoundary(cursor))
         val slice = next - cursor
-        val index = if (endMs - startMs <= 2L * DAY_MS) (((cursor - startMs) / (2L * HOUR_MS)).toInt()).coerceAtLeast(0) else ((cursor - startMs) / DAY_MS).toInt()
-        timeBuckets[index] = (timeBuckets[index] ?: 0L) + slice
         workCal.timeInMillis = cursor
         val hour = workCal.get(Calendar.HOUR_OF_DAY)
+        val index = if (isHourlyPeriod) {
+          (hour / 2).coerceIn(0, 11)
+        } else {
+          ((startOfDayFast(cursor) - startDayStartMs).toDouble() / DAY_MS).roundToInt().coerceAtLeast(0)
+        }
+        timeBuckets[index] = (timeBuckets[index] ?: 0L) + slice
         appHours.getOrPut(packageName) { mutableMapOf() }[hour] = (appHours[packageName]?.get(hour) ?: 0L) + slice
-        val day = ((startOfDayFast(cursor) - endDayStartMs) / DAY_MS).toInt() + 6
+        val day = ((startOfDayFast(cursor) - endDayStartMs).toDouble() / DAY_MS).roundToInt() + 6
         if (day in 0..6) appDaily.getOrPut(packageName) { mutableMapOf() }[day] = (appDaily[packageName]?.get(day) ?: 0L) + slice
         cursor = next
       }
@@ -594,5 +736,13 @@ class DeviceUsageAnalyticsModule(private val reactContext: ReactApplicationConte
       "com.google.android.packageinstaller",
     )
     private fun startOfDay(timestamp: Long): Long = Calendar.getInstance().apply { timeInMillis = timestamp; set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0) }.timeInMillis
+    private fun startOfDayOffset(timestamp: Long, daysOffset: Int): Long = Calendar.getInstance().apply {
+      timeInMillis = timestamp
+      set(Calendar.HOUR_OF_DAY, 0)
+      set(Calendar.MINUTE, 0)
+      set(Calendar.SECOND, 0)
+      set(Calendar.MILLISECOND, 0)
+      add(Calendar.DAY_OF_YEAR, daysOffset)
+    }.timeInMillis
   }
 }

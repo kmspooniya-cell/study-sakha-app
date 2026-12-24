@@ -141,8 +141,18 @@ async function copyTextSafe(text: string): Promise<'copied' | 'shared' | 'failed
 export type CategoryName =
   | 'Education'
   | 'Productivity'
+  | 'Communication'
+  | 'Social'
+  | 'Entertainment'
   | 'Social & Entertainment'
-  | 'Other';
+  | 'Games'
+  | 'Utilities'
+  | 'Lifestyle'
+  | 'Finance'
+  | 'Health'
+  | 'Tools'
+  | 'Other'
+  | (string & {});
 
 export type AppId = string;
 
@@ -238,8 +248,9 @@ interface AnalyticsModel {
   appsList: ComputedApp[];
   totalMins: number;
   totalNotifs: number;
-  categoryTotals: Record<CategoryName, number>;
-  categoryNotifs: Record<CategoryName, number>;
+  categoryTotals: Record<string, number>;
+  categoryNotifs: Record<string, number>;
+  activeCategories: CategoryName[];
   studyMins: number;
   distractionMins: number;
   neutralMins: number;
@@ -380,17 +391,53 @@ const DARK_THEME: ThemePalette = {
 /* 3. CATEGORIES & LIVE DATA ADAPTER                                         */
 /* ========================================================================= */
 
-const CATEGORIES: Record<CategoryName, CategoryConfig> = {
+const CATEGORIES: Record<string, CategoryConfig> = {
   Education: { color: '#2E6F6B', lightBg: '#E7F3F2', group: 'study' },
   Productivity: { color: '#2B4C7E', lightBg: '#EBF1FA', group: 'study' },
+  Communication: { color: '#0284C7', lightBg: '#E0F2FE', group: 'neutral' },
+  Social: { color: '#C63636', lightBg: '#FDECEC', group: 'distraction' },
+  Entertainment: { color: '#D97706', lightBg: '#FEF3C7', group: 'distraction' },
   'Social & Entertainment': { color: '#C63636', lightBg: '#FDECEC', group: 'distraction' },
+  Games: { color: '#9333EA', lightBg: '#F3E8FF', group: 'distraction' },
+  Utilities: { color: '#475569', lightBg: '#F1F5F9', group: 'neutral' },
+  Lifestyle: { color: '#DB2777', lightBg: '#FCE7F3', group: 'neutral' },
+  Finance: { color: '#059669', lightBg: '#ECFDF5', group: 'neutral' },
+  Health: { color: '#16A34A', lightBg: '#DCFCE7', group: 'neutral' },
+  Tools: { color: '#4F46E5', lightBg: '#EEF2FF', group: 'neutral' },
   Other: { color: '#64748B', lightBg: '#F1F5F9', group: 'neutral' },
 };
 
-const CATEGORY_ORDER: CategoryName[] = [
+const FALLBACK_CATEGORY_COLORS = ['#0D9488', '#7C3AED', '#EA580C', '#0891B2', '#65A30D'];
+
+function normalizeCategoryName(rawCategory?: string | null): CategoryName {
+  const trimmed = (rawCategory ?? '').trim();
+  if (!trimmed || trimmed.toLowerCase() === 'uncategorized') return 'Other';
+  return trimmed;
+}
+
+function getCategoryConfig(category: string): CategoryConfig {
+  const known = CATEGORIES[category];
+  if (known) return known;
+  let hash = 0;
+  for (let i = 0; i < category.length; i++) {
+    hash = (hash * 31 + category.charCodeAt(i)) | 0;
+  }
+  const color = FALLBACK_CATEGORY_COLORS[Math.abs(hash) % FALLBACK_CATEGORY_COLORS.length];
+  return { color, lightBg: '#F1F5F9', group: 'neutral' };
+}
+
+const CUSTOMIZABLE_CATEGORIES: CategoryName[] = [
   'Education',
   'Productivity',
-  'Social & Entertainment',
+  'Communication',
+  'Social',
+  'Entertainment',
+  'Games',
+  'Utilities',
+  'Lifestyle',
+  'Finance',
+  'Health',
+  'Tools',
   'Other',
 ];
 
@@ -1535,7 +1582,9 @@ export const DeviceUsageAnalyticsScreen: React.FC<DeviceUsageAnalyticsScreenProp
           const parsed = JSON.parse(categoryRaw) as Record<string, unknown>;
           const clean: Partial<Record<AppId, CategoryName>> = {};
           Object.entries(parsed).forEach(([appId, category]) => {
-            if (typeof category === 'string' && CATEGORY_ORDER.includes(category as CategoryName)) clean[appId] = category as CategoryName;
+            if (typeof category === 'string' && category.trim().length > 0) {
+              clean[appId] = normalizeCategoryName(category);
+            }
           });
           setCustomCategories(clean);
         } catch { /* ignore malformed category overrides */ }
@@ -1550,9 +1599,9 @@ export const DeviceUsageAnalyticsScreen: React.FC<DeviceUsageAnalyticsScreenProp
   const getAppCategory = useCallback(
     (appId: AppId): CategoryName => {
       const custom = customCategories[appId];
-      if (custom && CATEGORIES[custom]) return custom;
+      if (custom) return normalizeCategoryName(custom);
       const meta = periodData[period].appMeta.find((a) => a.id === appId);
-      return meta ? meta.category : 'Other';
+      return meta ? normalizeCategoryName(meta.category) : 'Other';
     },
     [customCategories, period, periodData]
   );
@@ -1597,7 +1646,7 @@ export const DeviceUsageAnalyticsScreen: React.FC<DeviceUsageAnalyticsScreenProp
     const appsList: ComputedApp[] = raw.appMeta.map((meta) => {
       const stats = raw.apps[meta.id] || { mins: 0, notifs: 0, prevMins: 0 };
       const customCategory = customCategories[meta.id];
-      const category = customCategory && CATEGORIES[customCategory] ? customCategory : meta.category;
+      const category = customCategory ? normalizeCategoryName(customCategory) : normalizeCategoryName(meta.category);
       return {
         ...meta,
         restrictedInFocus: restrictedPackages.includes(meta.id),
@@ -1619,42 +1668,35 @@ export const DeviceUsageAnalyticsScreen: React.FC<DeviceUsageAnalyticsScreenProp
         a.prevMins > 0 ? Math.round(((a.mins - a.prevMins) / a.prevMins) * 100) : 0;
     });
 
-    const categoryTotals: Record<CategoryName, number> = {
-      Education: 0,
-      Productivity: 0,
-      'Social & Entertainment': 0,
-      Other: 0,
-    };
-    const categoryNotifs: Record<CategoryName, number> = {
-      Education: 0,
-      Productivity: 0,
-      'Social & Entertainment': 0,
-      Other: 0,
-    };
+    const categoryTotals: Record<string, number> = {};
+    const categoryNotifs: Record<string, number> = {};
 
     appsList.forEach((a) => {
-      const cat = CATEGORIES[a.category] ? a.category : 'Other';
-      categoryTotals[cat] += a.mins;
-      categoryNotifs[cat] += a.notifs;
+      const cat = normalizeCategoryName(a.category);
+      categoryTotals[cat] = (categoryTotals[cat] || 0) + a.mins;
+      categoryNotifs[cat] = (categoryNotifs[cat] || 0) + a.notifs;
     });
+
+    const activeCategories: CategoryName[] = Object.keys(categoryTotals)
+      .filter((cat) => (categoryTotals[cat] || 0) > 0 || (categoryNotifs[cat] || 0) > 0)
+      .sort((a, b) => (categoryTotals[b] || 0) - (categoryTotals[a] || 0));
 
     let studyMins = 0;
     let distractionMins = 0;
     let neutralMins = 0;
-    CATEGORY_ORDER.forEach((c) => {
-      const grp = CATEGORIES[c].group;
-      if (grp === 'study') studyMins += categoryTotals[c];
-      else if (grp === 'distraction') distractionMins += categoryTotals[c];
-      else neutralMins += categoryTotals[c];
+    Object.entries(categoryTotals).forEach(([cat, mins]) => {
+      const grp = getCategoryConfig(cat).group;
+      if (grp === 'study') studyMins += mins;
+      else if (grp === 'distraction') distractionMins += mins;
+      else neutralMins += mins;
     });
 
-    const socialMins = categoryTotals['Social & Entertainment'] || 0;
-    const prevSocialEntMins = appsList
-      .filter((a) => a.category === 'Social & Entertainment')
+    const prevDistractionMins = appsList
+      .filter((a) => getCategoryConfig(a.category).group === 'distraction')
       .reduce((sum, a) => sum + a.prevMins, 0);
     const socialDeltaPct =
-      prevSocialEntMins > 0
-        ? Math.round(((socialMins - prevSocialEntMins) / prevSocialEntMins) * 100)
+      prevDistractionMins > 0
+        ? Math.round(((distractionMins - prevDistractionMins) / prevDistractionMins) * 100)
         : 0;
 
     const deltaMins = totalMins - raw.prevTotalMins;
@@ -1679,6 +1721,7 @@ export const DeviceUsageAnalyticsScreen: React.FC<DeviceUsageAnalyticsScreenProp
       totalNotifs,
       categoryTotals,
       categoryNotifs,
+      activeCategories,
       studyMins,
       distractionMins,
       neutralMins,
@@ -1805,7 +1848,7 @@ export const DeviceUsageAnalyticsScreen: React.FC<DeviceUsageAnalyticsScreenProp
 
   const donutData = useMemo(() => {
     if (distributionMode === 'apps') {
-      const sorted = [...model.appsList].sort((a, b) => b.mins - a.mins);
+      const sorted = [...model.appsList].filter((a) => a.mins > 0).sort((a, b) => b.mins - a.mins);
       const top5 = sorted.slice(0, 5);
       const rest = sorted.slice(5);
       const restMins = rest.reduce((sum, a) => sum + a.mins, 0);
@@ -1821,7 +1864,7 @@ export const DeviceUsageAnalyticsScreen: React.FC<DeviceUsageAnalyticsScreenProp
         label: app.name,
         value: app.mins,
         pct: model.totalMins > 0 ? Math.round((app.mins / model.totalMins) * 100) : 0,
-        color: CATEGORIES[app.category]?.color || '#2B4C7E',
+        color: getCategoryConfig(app.category).color,
       }));
 
       if (restMins > 0) {
@@ -1836,16 +1879,16 @@ export const DeviceUsageAnalyticsScreen: React.FC<DeviceUsageAnalyticsScreenProp
       return items;
     }
 
-    return CATEGORY_ORDER.map((cat) => {
-      const mins = model.categoryTotals[cat] || 0;
-      return {
+    return Object.entries(model.categoryTotals)
+      .filter(([, mins]) => mins > 0)
+      .sort((a, b) => b[1] - a[1])
+      .map(([cat, mins]) => ({
         id: null,
         label: cat,
         value: mins,
         pct: model.totalMins > 0 ? Math.round((mins / model.totalMins) * 100) : 0,
-        color: CATEGORIES[cat].color,
-      };
-    });
+        color: getCategoryConfig(cat).color,
+      }));
   }, [distributionMode, model]);
 
   const filteredAppsState = useMemo(() => {
@@ -1876,7 +1919,7 @@ export const DeviceUsageAnalyticsScreen: React.FC<DeviceUsageAnalyticsScreenProp
     const topNotifApp = sortedByNotifs[0] || { name: 'No notification data', notifs: 0 };
     const studySakha = model.appsList.find((a) => a.id === 'studysakha') || { mins: 0 };
     const eduMins = model.categoryTotals.Education || 0;
-    const socialEntMins = model.categoryTotals['Social & Entertainment'] || 0;
+    const socialEntMins = model.distractionMins || 0;
 
     const socialChangeText =
       model.socialDeltaPct < 0
@@ -2685,7 +2728,7 @@ export const DeviceUsageAnalyticsScreen: React.FC<DeviceUsageAnalyticsScreenProp
           ) : (
             <View style={{ marginTop: 4 }}>
               {filteredAppsState.visible.map((app, idx) => {
-                const catDef = CATEGORIES[app.category] || CATEGORIES.Other;
+                const catDef = getCategoryConfig(app.category);
                 const barWidth = Math.max(4, Math.round((app.mins / maxMins) * 100));
                 const pctLabel = app.pct < 1 ? '<1%' : `${Math.round(app.pct)}%`;
 
@@ -2988,11 +3031,14 @@ export const DeviceUsageAnalyticsScreen: React.FC<DeviceUsageAnalyticsScreenProp
 
           {notifChartMode === 'category' ? (
             <HorizontalCategoryBarChart
-              items={CATEGORY_ORDER.map((c) => ({
-                label: c,
-                value: model.categoryNotifs[c],
-                color: CATEGORIES[c].color,
-              }))}
+              items={Object.entries(model.categoryNotifs)
+                .filter(([, count]) => count > 0)
+                .sort((a, b) => b[1] - a[1])
+                .map(([c, count]) => ({
+                  label: c,
+                  value: count,
+                  color: getCategoryConfig(c).color,
+                }))}
               theme={theme}
             />
           ) : (
@@ -3269,7 +3315,7 @@ export const DeviceUsageAnalyticsScreen: React.FC<DeviceUsageAnalyticsScreenProp
   /* ======================================================================= */
   const renderDistractionsTab = () => {
     const distractingApps = model.appsList
-      .filter((a) => (CATEGORIES[a.category] || CATEGORIES.Other).group === 'distraction')
+      .filter((a) => getCategoryConfig(a.category).group === 'distraction')
       .sort((a, b) => b.mins - a.mins);
     const maxD = Math.max(distractingApps[0]?.mins || 1, 1);
 
@@ -3385,40 +3431,42 @@ export const DeviceUsageAnalyticsScreen: React.FC<DeviceUsageAnalyticsScreenProp
             </Text>
           </View>
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10 }}>
-            {CATEGORY_ORDER.map((cat) => {
-              const mins = model.categoryTotals[cat] || 0;
-              const pct = model.totalMins > 0 ? Math.round((mins / model.totalMins) * 100) : 0;
-              return (
-                <View
-                  key={cat}
-                  style={{
-                    width: '48%',
-                    flexGrow: 1,
-                    borderRadius: 16,
-                    backgroundColor: theme.bg,
-                    borderWidth: 1,
-                    borderColor: theme.borderSubtle,
-                    padding: 12,
-                    gap: 8,
-                  }}
-                >
-                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                    <View style={{ width: 9, height: 9, borderRadius: 5, backgroundColor: CATEGORIES[cat].color }} />
-                    <Text numberOfLines={1} style={{ fontSize: 11.5, fontWeight: '600', color: theme.textSecondary, flex: 1 }}>
-                      {cat}
-                    </Text>
+            {Object.entries(model.categoryTotals)
+              .filter(([, mins]) => mins > 0)
+              .sort((a, b) => b[1] - a[1])
+              .map(([cat, mins]) => {
+                const pct = model.totalMins > 0 ? Math.round((mins / model.totalMins) * 100) : 0;
+                return (
+                  <View
+                    key={cat}
+                    style={{
+                      width: '48%',
+                      flexGrow: 1,
+                      borderRadius: 16,
+                      backgroundColor: theme.bg,
+                      borderWidth: 1,
+                      borderColor: theme.borderSubtle,
+                      padding: 12,
+                      gap: 8,
+                    }}
+                  >
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                      <View style={{ width: 9, height: 9, borderRadius: 5, backgroundColor: getCategoryConfig(cat).color }} />
+                      <Text numberOfLines={1} style={{ fontSize: 11.5, fontWeight: '600', color: theme.textSecondary, flex: 1 }}>
+                        {cat}
+                      </Text>
+                    </View>
+                    <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'baseline' }}>
+                      <Text style={{ fontSize: 14, fontWeight: '800', color: theme.text }}>
+                        {formatMinutesCompact(mins)}
+                      </Text>
+                      <Text style={{ fontSize: 11, fontWeight: '500', color: theme.textMuted }}>
+                        {pct}%
+                      </Text>
+                    </View>
                   </View>
-                  <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'baseline' }}>
-                    <Text style={{ fontSize: 14, fontWeight: '800', color: theme.text }}>
-                      {formatMinutesCompact(mins)}
-                    </Text>
-                    <Text style={{ fontSize: 11, fontWeight: '500', color: theme.textMuted }}>
-                      {pct}%
-                    </Text>
-                  </View>
-                </View>
-              );
-            })}
+                );
+              })}
           </View>
         </View>
 
@@ -4452,7 +4500,7 @@ export const DeviceUsageAnalyticsScreen: React.FC<DeviceUsageAnalyticsScreenProp
                       </Text>
                     </View>
                     <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
-                      {CATEGORY_ORDER.map((cat) => {
+                      {Array.from(new Set([...CUSTOMIZABLE_CATEGORIES, ...model.activeCategories])).map((cat) => {
                         const active = currentCat === cat;
                         return (
                           <TouchableOpacity

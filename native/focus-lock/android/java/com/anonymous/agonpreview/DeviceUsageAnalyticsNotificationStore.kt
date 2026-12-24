@@ -3,6 +3,8 @@ package com.anonymous.agonpreview
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
+import java.util.Calendar
+import kotlin.math.roundToInt
 
 /** Stores only notification package names and timestamps; no notification content is persisted. */
 internal class DeviceUsageAnalyticsNotificationStore(context: Context) : SQLiteOpenHelper(
@@ -55,6 +57,8 @@ internal class DeviceUsageAnalyticsNotificationStore(context: Context) : SQLiteO
 
   fun countAllPackagesByDay(startMs: Long, endMs: Long): Map<String, IntArray> {
     val result = mutableMapOf<String, IntArray>()
+    val cal = Calendar.getInstance()
+    val startDayMs = startOfDay(cal, startMs)
     readableDatabase.query(
       "notification_events",
       arrayOf("package_name", "event_time"),
@@ -67,7 +71,8 @@ internal class DeviceUsageAnalyticsNotificationStore(context: Context) : SQLiteO
       val pkgIndex = cursor.getColumnIndexOrThrow("package_name")
       val timeIndex = cursor.getColumnIndexOrThrow("event_time")
       while (cursor.moveToNext()) {
-        val index = ((cursor.getLong(timeIndex) - startMs) / DAY_MS).toInt()
+        val eventDayMs = startOfDay(cal, cursor.getLong(timeIndex))
+        val index = ((eventDayMs - startDayMs).toDouble() / DAY_MS).roundToInt()
         if (index in 0 until 7) {
           val pkg = cursor.getString(pkgIndex)
           val counts = result.getOrPut(pkg) { IntArray(7) }
@@ -98,6 +103,8 @@ internal class DeviceUsageAnalyticsNotificationStore(context: Context) : SQLiteO
 
   fun countByPackageAndDay(packageName: String, startMs: Long, endMs: Long): List<Int> {
     val result = MutableList(7) { 0 }
+    val cal = Calendar.getInstance()
+    val startDayMs = startOfDay(cal, startMs)
     readableDatabase.query(
       "notification_events",
       arrayOf("event_time"),
@@ -109,7 +116,8 @@ internal class DeviceUsageAnalyticsNotificationStore(context: Context) : SQLiteO
     ).use { cursor ->
       val timeIndex = cursor.getColumnIndexOrThrow("event_time")
       while (cursor.moveToNext()) {
-        val index = ((cursor.getLong(timeIndex) - startMs) / DAY_MS).toInt()
+        val eventDayMs = startOfDay(cal, cursor.getLong(timeIndex))
+        val index = ((eventDayMs - startDayMs).toDouble() / DAY_MS).roundToInt()
         if (index in result.indices) result[index]++
       }
     }
@@ -134,6 +142,15 @@ internal class DeviceUsageAnalyticsNotificationStore(context: Context) : SQLiteO
       }
     }
     return result
+  }
+
+  private fun startOfDay(cal: Calendar, timestamp: Long): Long {
+    cal.timeInMillis = timestamp
+    cal.set(Calendar.HOUR_OF_DAY, 0)
+    cal.set(Calendar.MINUTE, 0)
+    cal.set(Calendar.SECOND, 0)
+    cal.set(Calendar.MILLISECOND, 0)
+    return cal.timeInMillis
   }
 
   companion object {

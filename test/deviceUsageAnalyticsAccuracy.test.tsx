@@ -47,4 +47,48 @@ describe('DeviceUsageAnalyticsModule native accuracy & aggregation contracts', (
     expect(kt).toContain('MAX_ICON_SIZE_PX');
     expect(kt).toContain('appMetaCache');
   });
+
+  it('computes distinct rolling local-calendar windows for today, yesterday, 7days, and 30days', () => {
+    expect(kt).toContain('"7days" -> 6');
+    expect(kt).toContain('else -> 29');
+    expect(kt).toContain('add(Calendar.DAY_OF_YEAR, -(currentOffsetDays + if (previous) days else 0))');
+    expect(kt).toContain('startCal.get(Calendar.YEAR) != endCal.get(Calendar.YEAR)');
+    expect(kt).toContain('startOfDayOffset(nowMs, -6)');
+  });
+
+  it('uses Calendar-based DST-safe timeline and notification bucketing and snaps historical fillEnd to startOfDay', () => {
+    expect(kt).toContain('cal.add(Calendar.DAY_OF_YEAR, index)');
+    expect(kt).toContain('cal.add(Calendar.HOUR_OF_DAY, index * 2)');
+    expect(kt).toContain('startOfDay(agg.firstEventMs)');
+    expect(kt).toContain('if (stat.lastTimeStamp <= startMs || stat.firstTimeStamp >= endMs) return@forEach');
+
+    const storePath = path.resolve(
+      __dirname,
+      '../native/focus-lock/android/java/com/anonymous/agonpreview/DeviceUsageAnalyticsNotificationStore.kt'
+    );
+    const storeKt = fs.readFileSync(storePath, 'utf8');
+    expect(storeKt).toContain('startOfDay(cal, cursor.getLong(timeIndex))');
+    expect(storeKt).toContain('roundToInt()');
+  });
+
+  it('classifies all supported Android app categories with Other fallback and without loose substring matches', () => {
+    for (const cat of [
+      'Education',
+      'Games',
+      'Social',
+      'Entertainment',
+      'Communication',
+      'Finance',
+      'Health',
+      'Productivity',
+      'Lifestyle',
+      'Tools',
+      'Utilities',
+      'Other',
+    ]) {
+      expect(kt).toContain(`return "${cat}"`);
+    }
+    expect(kt).not.toContain('"pw"');
+    expect(kt).not.toContain('"google"');
+  });
 });
