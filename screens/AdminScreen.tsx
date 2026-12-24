@@ -195,7 +195,7 @@ export default function AdminScreen() {
     saveManagedContent,
     deleteManagedContent: removeManagedContent,
   } = useStore();
-  const { isMobile, isDesktop } = useLayout();
+  const { isMobile, isExpandedOrLarger: isDesktop } = useLayout();
   const [tab, setTab] = useState<Tab>('overview');
   const [search, setSearch] = useState('');
   const [contentSearch, setContentSearch] = useState('');

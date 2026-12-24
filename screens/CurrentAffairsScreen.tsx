@@ -35,7 +35,8 @@ export default function CurrentAffairsScreen() {
     () => getCurrentAffairs(state.managedContent),
     [state.managedContent],
   );
-  const { isMobile } = useLayout();
+  const { isMobile, isExpandedOrLarger, gutter } = useLayout();
+  const cols = isExpandedOrLarger ? 2 : 1;
   const [category, setCategory] = useState('all');
   const [exam, setExam] = useState<ExamId | 'all'>('all');
   const [query, setQuery] = useState('');
@@ -163,13 +164,16 @@ export default function CurrentAffairsScreen() {
       scroll={false}
     >
       <FlatList
+        key={`ca-cols-${cols}`}
         data={data}
+        numColumns={cols}
+        columnWrapperStyle={cols > 1 ? { gap: gutter } : undefined}
         keyExtractor={(c) => c.id}
         ListHeaderComponent={header}
         contentContainerStyle={{
           padding: isMobile ? 16 : 24,
           paddingBottom: 24,
-          maxWidth: 960,
+          maxWidth: isExpandedOrLarger ? 1160 : 760,
           width: '100%',
           alignSelf: 'center',
         }}
@@ -192,7 +196,11 @@ export default function CurrentAffairsScreen() {
         renderItem={({ item }) => {
           const expanded = open === item.id;
           return (
-            <SSDSSurface variant="outlined" padding={16} style={{ marginBottom: 12 }}>
+            <SSDSSurface
+              variant="outlined"
+              padding={16}
+              style={{ marginBottom: 12, ...(cols > 1 ? { flex: 1 } : {}) }}
+            >
               <Pressable
                 onPress={() => setOpen(expanded ? null : item.id)}
                 style={({ pressed }) => ({ gap: 10, opacity: pressed ? 0.85 : 1 })}

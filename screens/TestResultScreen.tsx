@@ -41,7 +41,7 @@ export default function TestResultScreen() {
   const route = useRoute<AppRoute<'TestResult'>>();
   const { state } = useStore();
   const tests = useMemo(() => getTests(state.managedContent), [state.managedContent]);
-  const { isMobile, isDesktop } = useLayout();
+  const { isMobile, isExpandedOrLarger } = useLayout();
   const [tab, setTab] = useState<'summary' | 'review'>('summary');
   const headerContext = route.params?.headerBrand
     ? { headerBrand: route.params.headerBrand }
@@ -94,7 +94,7 @@ export default function TestResultScreen() {
   return (
     <SafeAreaView
       style={{ flex: 1, backgroundColor: tokens.colors.background }}
-      edges={['top', 'bottom']}
+      edges={['top', 'bottom', 'left', 'right']}
     >
       <DetailHeader
         title="Test result"
@@ -246,7 +246,7 @@ export default function TestResultScreen() {
         </SSDSRow>
 
         {tab === 'summary' ? (
-          <View style={{ flexDirection: isDesktop ? 'row' : 'column', gap: 16 }}>
+          <View testID="test-result-split-view" style={{ flexDirection: isExpandedOrLarger ? 'row' : 'column', gap: 16, maxWidth: 1160, width: '100%', alignSelf: 'center' }}>
             <SSDSStack gap={16} style={{ flex: 1 }}>
               <SSDSSurface variant="outlined" padding={16}>
                 <SSDSSectionHeader title="Attempt split" icon={PieChart} compact />

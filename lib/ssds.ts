@@ -10,6 +10,15 @@ export {
 } from './ssdsThemeBridge';
 
 export {
+  BREAKPOINTS,
+  getResponsiveLayoutInfo,
+  useResponsiveLayout,
+  type DeviceBreakpoint,
+  type ResponsiveLayoutInfo,
+  type SizeClass,
+} from '../study-sakha-design-system-native/src/theme/tokens/dimensions';
+
+export {
   Text as SSDSText,
   type TextProps as SSDSTextProps,
 } from '../study-sakha-design-system-native/src/components/foundation/Text';

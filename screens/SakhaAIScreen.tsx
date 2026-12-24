@@ -18,7 +18,8 @@ import {
   useWindowDimensions,
 } from 'react-native';
 import { Logo, LogoMark } from '../components/Logo';
-import { Shell, useLayout } from '../components/Shell';
+import { Shell } from '../components/Shell';
+import { useResponsiveLayout } from '../study-sakha-design-system-native/src/theme/tokens/dimensions';
 import { Avatar, InlineBanner, Txt } from '../components/ui';
 import { WhatsAppComposer } from '../components/chat/WhatsAppComposer';
 import { askGemini, GEMINI_MODEL_OPTIONS, type GeminiAttachment } from '../lib/geminiChat';
@@ -48,8 +49,14 @@ export default function SakhaAIScreen() {
   const nav = useNavigation<AppNavigation>();
   const route = useRoute<AppRoute<'SakhaAI'>>();
   const { state, streak, todayMinutes, dispatch } = useStore();
-  const { isMobile } = useLayout();
-  const { width: windowWidth } = useWindowDimensions();
+  const {
+    width: windowWidth,
+    isCompact: isMobile,
+    isTabletOrLarger,
+    isExpandedOrLarger,
+    isLarge,
+    isShortViewport,
+  } = useResponsiveLayout();
 
   const [input, setInput] = useState('');
   const [keyboardOpen, setKeyboardOpen] = useState(false);
@@ -59,6 +66,7 @@ export default function SakhaAIScreen() {
   const [, setErrorMessage] = useState<string | null>(null);
   const [needsKey, setNeedsKey] = useState<boolean>(false);
   const [historyOpen, setHistoryOpen] = useState(false);
+  const [isHistoryRailOpen, setIsHistoryRailOpen] = useState(true);
   const [conversations, setConversations] = useState<SakhaConversation[]>([]);
   const [activeConversationId, setActiveConversationId] = useState<string | null>(null);
   const [pendingImage, setPendingImage] = useState<(GeminiAttachment & { uri: string }) | null>(null);
@@ -77,7 +85,10 @@ export default function SakhaAIScreen() {
   const mounted = useRef(true);
 
   const userId = state.user?.id ?? null;
-  const drawerWidth = Math.min(isMobile ? windowWidth * 0.82 : 420, windowWidth - 36);
+  const drawerWidth = isMobile
+    ? Math.min(windowWidth * 0.84, 340)
+    : Math.min(windowWidth * 0.55, 380);
+  const historyRailWidth = isLarge ? 300 : 268;
 
   const openHistory = useCallback(() => {
     drawerTranslateX.setValue(-drawerWidth);
@@ -655,24 +666,95 @@ export default function SakhaAIScreen() {
     };
   }, []);
 
+  const historyListContent = (
+    <>
+      <Pressable onPress={startNewChat} accessibilityRole="button" accessibilityLabel="New chat" style={({ pressed }) => ({ minHeight: 50, borderRadius: 16, backgroundColor: pressed ? colors.surfaceAlt : colors.tint, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, gap: 10, marginBottom: 16 })}>
+        <Ionicons name="add" size={22} color={colors.blue} />
+        <Txt size={14} weight="800" color={colors.blue}>New chat</Txt>
+      </Pressable>
+      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ gap: 6, paddingBottom: 16 }}>
+        {conversations.length === 0 ? (
+          <Txt size={13} color={colors.textMuted} style={{ paddingVertical: 20 }}>Your conversations will appear here.</Txt>
+        ) : conversations.map((conversation) => (
+          <View key={conversation.id} style={{ flexDirection: 'row', alignItems: 'center', borderRadius: 15, backgroundColor: conversation.id === activeConversationId ? colors.tint : 'transparent' }}>
+            <Pressable onPress={() => selectConversation(conversation)} accessibilityRole="button" accessibilityLabel={`Open conversation ${conversation.title}`} style={({ pressed }) => ({ flex: 1, minHeight: 58, paddingHorizontal: 13, paddingVertical: 9, justifyContent: 'center', opacity: pressed ? 0.7 : 1 })}>
+              <Txt size={13.5} weight={conversation.id === activeConversationId ? '800' : '600'} color={colors.textPrimary} numberOfLines={1}>{conversation.title}</Txt>
+              <Txt size={11} color={colors.textMuted} style={{ marginTop: 3 }}>{relativeTime(conversation.lastActivityAt)}</Txt>
+            </Pressable>
+            <Pressable onPress={() => deleteConversation(conversation)} accessibilityRole="button" accessibilityLabel={`Delete conversation ${conversation.title}`} style={{ width: 46, height: 46, alignItems: 'center', justifyContent: 'center' }}>
+              <Ionicons name="trash-outline" size={17} color={colors.textMuted} />
+            </Pressable>
+          </View>
+        ))}
+      </ScrollView>
+    </>
+  );
+
   return (
-    <Shell active="SakhaAI" title="" scroll={false} hideChrome>
+    <Shell
+      active="SakhaAI"
+      title=""
+      scroll={false}
+      hideChrome={!isTabletOrLarger}
+      tabletSidebarOnly={isTabletOrLarger}
+      preferCollapsedSidebar={isTabletOrLarger}
+    >
       <View
         ref={containerRef}
         style={{
           flex: 1,
           minHeight: 0,
+          flexDirection: isExpandedOrLarger ? 'row' : 'column',
           paddingBottom: Platform.OS === 'android' ? androidKeyboardOverlap : 0,
         }}
       >
+      {isExpandedOrLarger && isHistoryRailOpen ? (
+        <View
+          testID="sakha-history-rail"
+          style={{
+            width: historyRailWidth,
+            backgroundColor: colors.surface,
+            borderRightWidth: 1,
+            borderRightColor: colors.borderSubtle,
+            paddingTop: insets.top + 14,
+            paddingHorizontal: 16,
+            paddingBottom: insets.bottom + 12,
+          }}
+        >
+          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 14 }}>
+            <Txt size={20} weight="800" color={colors.textPrimary}>Chats</Txt>
+            <Pressable
+              onPress={() => setIsHistoryRailOpen(false)}
+              accessibilityRole="button"
+              accessibilityLabel="Collapse chat history"
+              style={{ width: 38, height: 38, alignItems: 'center', justifyContent: 'center' }}
+            >
+              <Ionicons name="chevron-back" size={20} color={colors.textMuted} />
+            </Pressable>
+          </View>
+          {historyListContent}
+        </View>
+      ) : null}
       <KeyboardAvoidingView
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
         keyboardVerticalOffset={Platform.OS === 'ios' ? 90 : 0}
         style={{ flex: 1, minHeight: 0 }}
       >
         <View style={{ paddingTop: insets.top, borderBottomWidth: 1, borderBottomColor: colors.borderSubtle, backgroundColor: colors.surface }}>
-          <View style={{ height: 58, paddingHorizontal: 10, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-            <Pressable onPress={openHistory} accessibilityRole="button" accessibilityLabel="Open chat history" accessibilityState={{ expanded: historyOpen }} style={({ pressed }) => ({ width: 48, height: 48, borderRadius: 16, alignItems: 'center', justifyContent: 'center', backgroundColor: pressed ? colors.surfaceAlt : 'transparent' })}>
+          <View style={{ height: isShortViewport ? 50 : 58, paddingHorizontal: 10, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+            <Pressable
+              onPress={() => {
+                if (isExpandedOrLarger) {
+                  setIsHistoryRailOpen((open) => !open);
+                } else {
+                  openHistory();
+                }
+              }}
+              accessibilityRole="button"
+              accessibilityLabel="Open chat history"
+              accessibilityState={{ expanded: isExpandedOrLarger ? isHistoryRailOpen : historyOpen }}
+              style={({ pressed }) => ({ width: 48, height: 48, borderRadius: 16, alignItems: 'center', justifyContent: 'center', backgroundColor: pressed ? colors.surfaceAlt : 'transparent' })}
+            >
               <Ionicons name="menu-outline" size={25} color={colors.textPrimary} />
             </Pressable>
             <Logo size={30} compact wordmark="Sakha AI" />
@@ -686,38 +768,22 @@ export default function SakhaAIScreen() {
             </View>
           </View>
         </View>
+        {!isExpandedOrLarger ? (
         <Modal visible={historyOpen} transparent animationType="none" onRequestClose={closeHistory} statusBarTranslucent>
           <View style={{ flex: 1, flexDirection: 'row', backgroundColor: 'rgba(0,0,0,0.38)' }}>
-            <Animated.View style={{ width: drawerWidth, backgroundColor: colors.surface, paddingTop: insets.top + 12, paddingHorizontal: 18, paddingBottom: insets.bottom + 12, borderTopRightRadius: 26, borderBottomRightRadius: 26, transform: [{ translateX: drawerTranslateX }] }}>
+            <Animated.View style={{ width: drawerWidth, backgroundColor: colors.surface, paddingTop: insets.top + 12, paddingLeft: Math.max(18, insets.left), paddingRight: 18, paddingBottom: insets.bottom + 12, borderTopRightRadius: 26, borderBottomRightRadius: 26, transform: [{ translateX: drawerTranslateX }] }}>
               <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 18 }}>
                 <Txt size={24} weight="800" color={colors.textPrimary}>Chats</Txt>
                 <Pressable onPress={closeHistory} accessibilityRole="button" accessibilityLabel="Close chat history" style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}>
                   <Ionicons name="close" size={23} color={colors.textMuted} />
                 </Pressable>
               </View>
-              <Pressable onPress={startNewChat} accessibilityRole="button" accessibilityLabel="New chat" style={({ pressed }) => ({ minHeight: 50, borderRadius: 16, backgroundColor: pressed ? colors.surfaceAlt : colors.tint, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, gap: 10, marginBottom: 20 })}>
-                <Ionicons name="add" size={22} color={colors.blue} />
-                <Txt size={14} weight="800" color={colors.blue}>New chat</Txt>
-              </Pressable>
-              <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}>
-                {conversations.length === 0 ? (
-                  <Txt size={13} color={colors.textMuted} style={{ paddingVertical: 20 }}>Your conversations will appear here.</Txt>
-                ) : conversations.map((conversation) => (
-                  <View key={conversation.id} style={{ flexDirection: 'row', alignItems: 'center', borderRadius: 15, backgroundColor: conversation.id === activeConversationId ? colors.tint : 'transparent' }}>
-                    <Pressable onPress={() => selectConversation(conversation)} accessibilityRole="button" accessibilityLabel={`Open conversation ${conversation.title}`} style={({ pressed }) => ({ flex: 1, minHeight: 58, paddingHorizontal: 13, paddingVertical: 9, justifyContent: 'center', opacity: pressed ? 0.7 : 1 })}>
-                      <Txt size={13.5} weight={conversation.id === activeConversationId ? '800' : '600'} color={colors.textPrimary} numberOfLines={1}>{conversation.title}</Txt>
-                      <Txt size={11} color={colors.textMuted} style={{ marginTop: 3 }}>{relativeTime(conversation.lastActivityAt)}</Txt>
-                    </Pressable>
-                    <Pressable onPress={() => deleteConversation(conversation)} accessibilityRole="button" accessibilityLabel={`Delete conversation ${conversation.title}`} style={{ width: 46, height: 46, alignItems: 'center', justifyContent: 'center' }}>
-                      <Ionicons name="trash-outline" size={17} color={colors.textMuted} />
-                    </Pressable>
-                  </View>
-                ))}
-              </ScrollView>
+              {historyListContent}
             </Animated.View>
             <Pressable style={{ flex: 1 }} onPress={closeHistory} accessibilityLabel="Close chat history overlay" />
           </View>
         </Modal>
+        ) : null}
         {needsKey && (
           <View style={{ margin: 14, marginBottom: 0 }}>
             <InlineBanner
@@ -737,6 +803,9 @@ export default function SakhaAIScreen() {
             padding: isMobile ? 14 : 22,
             paddingBottom: isMobile ? 32 : 24,
             gap: 16,
+            width: '100%',
+            maxWidth: 820,
+            alignSelf: 'center',
           }}
           showsVerticalScrollIndicator={false}
         >
@@ -1171,19 +1240,28 @@ export default function SakhaAIScreen() {
         )}
         {/* Input Bar */}
         <View
+          testID="sakha-composer-bar"
           style={{
             borderTopWidth: 1,
             borderTopColor: tokens.colors.border,
             backgroundColor: tokens.colors.surface,
             paddingHorizontal: isMobile ? 12 : 20,
-            paddingTop: 10,
-            paddingBottom: keyboardOpen ? 10 : Math.max(10, insets.bottom + 8),
-            flexDirection: 'row',
-            alignItems: 'flex-end',
-            gap: 8,
+            paddingTop: isShortViewport ? 6 : 10,
+            paddingBottom: keyboardOpen ? (isShortViewport ? 6 : 10) : Math.max(10, insets.bottom + 8),
           }}
         >
-          <WhatsAppComposer
+          <View
+            testID="sakha-composer-inner"
+            style={{
+              width: '100%',
+              maxWidth: 820,
+              alignSelf: 'center',
+              flexDirection: 'row',
+              alignItems: 'flex-end',
+              gap: 8,
+            }}
+          >
+            <WhatsAppComposer
             value={input}
             onTextChange={setInput}
             onSendMessage={(text) => {
@@ -1208,7 +1286,7 @@ export default function SakhaAIScreen() {
             sendAccessibilityLabel="Send message to Sakha AI"
             style={{ flex: 1, paddingHorizontal: 0, paddingVertical: 0 }}
           />
-
+          </View>
         </View>
 
       </KeyboardAvoidingView>

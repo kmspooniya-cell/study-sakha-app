@@ -35,6 +35,8 @@ import {
   View,
 } from 'react-native';
 import { MaterialDatePickerModal } from '../components/MaterialSchedulePickers';
+import { ResponsiveContainer, ResponsiveGrid } from '../components/layout';
+import { useResponsiveLayout } from '../study-sakha-design-system-native/src/theme/tokens/dimensions';
 import Svg, {
   Circle,
   Defs,
@@ -3131,6 +3133,7 @@ export const StatisticsScreen: React.FC<StatisticsScreenProps> = ({
   );
 
   // Core Dataset & Theme
+  const { isTabletOrLarger, isExpandedOrLarger, isShortViewport, height, gutter } = useResponsiveLayout();
   const [dataset, setDataset] = useState<StudyDataset>(() => initialDataset || liveDataset);
   const [isDark, setIsDark] = useState<boolean>(initialDark ?? scheme === 'dark');
   const theme: ThemePalette = isDark ? DARK_THEME : LIGHT_THEME;
@@ -3546,7 +3549,7 @@ export const StatisticsScreen: React.FC<StatisticsScreenProps> = ({
   );
 
   return (
-    <Shell active="Statistics" title="" scroll={false}>
+    <Shell active="Statistics" title="" scroll={false} preferCollapsedSidebar={isExpandedOrLarger}>
       <View style={[screenStyles.safeArea, { backgroundColor: theme.canvas }]}>
         {/* Floating Scroll Context Pill (Reveals past top range selector) */}
         <Animated.View
@@ -3603,6 +3606,7 @@ export const StatisticsScreen: React.FC<StatisticsScreenProps> = ({
         contentContainerStyle={screenStyles.scrollContent}
         showsVerticalScrollIndicator={false}
       >
+        <ResponsiveContainer variant="wide" maxWidth={1200} padded={false} contentStyle={{ gap: 16 }}>
         {/* TOP HORIZONTAL DATE RANGE BAR (100% STATIC ON HERO RING/GOAL TAPS) */}
         <View style={{ gap: 8 }}>
           <GlidingSegmentedControl<RangePreset>
@@ -3897,8 +3901,12 @@ export const StatisticsScreen: React.FC<StatisticsScreenProps> = ({
               </View>
 
               {/* 4 Compact Metric Tiles (Zero Truncation Layout: Sparkline beside big value, full-width subtitle) */}
-              <View style={screenStyles.kpiGrid}>
-                {[
+              <ResponsiveGrid
+                testID="statistics-kpi-grid"
+                columns={{ compact: 2, medium: 2, expanded: 4, large: 4 }}
+                gap={10}
+                keyExtractor={(tile) => tile.label}
+                items={[
                   {
                     label: 'Focus Sessions',
                     val: analytics.hero.totalSessions,
@@ -3963,13 +3971,16 @@ export const StatisticsScreen: React.FC<StatisticsScreenProps> = ({
                       </View>
                     ),
                   },
-                ].map((tile) => (
+                ]}
+                renderItem={(tile) => (
                   <View
-                    key={tile.label}
-                    style={[
-                      screenStyles.kpiTile,
-                      { backgroundColor: theme.subtleBg, borderColor: theme.subtleBorder },
-                    ]}
+                    style={{
+                      padding: 11,
+                      borderRadius: 14,
+                      borderWidth: 1,
+                      backgroundColor: theme.subtleBg,
+                      borderColor: theme.subtleBorder,
+                    }}
                   >
                     <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
                       <Text numberOfLines={1} style={{ fontSize: 11, fontWeight: '600', color: theme.textMuted }}>
@@ -3999,10 +4010,19 @@ export const StatisticsScreen: React.FC<StatisticsScreenProps> = ({
                       {tile.sub}
                     </Text>
                   </View>
-                ))}
-              </View>
+                )}
+              />
             </View>
 
+            <View
+              testID="statistics-bento-grid"
+              style={{
+                flexDirection: isExpandedOrLarger ? 'row' : 'column',
+                gap: isExpandedOrLarger ? gutter : 16,
+                alignItems: isExpandedOrLarger ? 'stretch' : undefined,
+              }}
+            >
+            <View style={isExpandedOrLarger ? { flex: 1, minWidth: 0 } : undefined}>
             {/* ==============================================================
                 2. TIME DISTRIBUTION (SUBJECTS & ACTIVITIES + PERIOD DELTAS + DRILLDOWN)
                ============================================================== */}
@@ -4191,7 +4211,9 @@ export const StatisticsScreen: React.FC<StatisticsScreenProps> = ({
                 </View>
               ),
             })}
+            </View>
 
+            <View style={isExpandedOrLarger ? { flex: 1, minWidth: 0 } : undefined}>
             {/* ==============================================================
                 3. PLANNED VS ACTUAL (SEMI-CIRCULAR GAUGE + STEPHEN FEW BULLET CHART)
                ============================================================== */}
@@ -4556,6 +4578,8 @@ export const StatisticsScreen: React.FC<StatisticsScreenProps> = ({
                 </View>
               ),
             })}
+            </View>
+            </View>
 
             {/* ==============================================================
                 5. CONSISTENCY & HABITS (MON–SUN MATRIX + EXPECTED PACE MARKER)
@@ -5108,6 +5132,14 @@ export const StatisticsScreen: React.FC<StatisticsScreenProps> = ({
               ),
             })}
 
+            <View
+              style={{
+                flexDirection: isExpandedOrLarger ? 'row' : 'column',
+                gap: isExpandedOrLarger ? gutter : 16,
+                alignItems: isExpandedOrLarger ? 'stretch' : undefined,
+              }}
+            >
+            <View style={isExpandedOrLarger ? { flex: 1, minWidth: 0 } : undefined}>
             {/* ==============================================================
                 8. PLANNER EXECUTION (SECOND-LAST CARD! LIVE TASK TOGGLE + LINKED SESSIONS)
                ============================================================== */}
@@ -5364,7 +5396,9 @@ export const StatisticsScreen: React.FC<StatisticsScreenProps> = ({
                 </View>
               ),
             })}
+            </View>
 
+            <View style={isExpandedOrLarger ? { flex: 1, minWidth: 0 } : undefined}>
             {/* ==============================================================
                 9. SMART STUDY SIGNALS (LAST CARD! VERIFIED DATA + MICRO-CTAs)
                ============================================================== */}
@@ -5449,7 +5483,10 @@ export const StatisticsScreen: React.FC<StatisticsScreenProps> = ({
                 </View>
               ),
             })}
+            </View>
+            </View>
           </>
+        </ResponsiveContainer>
       </ScrollView>
 
       {/* ====================================================================
@@ -5462,7 +5499,19 @@ export const StatisticsScreen: React.FC<StatisticsScreenProps> = ({
         onRequestClose={() => setShowAllTasksModal(false)}
       >
         <View style={screenStyles.modalBackdrop}>
-          <View style={[screenStyles.modalCard, { backgroundColor: theme.card, borderColor: theme.cardBorder }]}>
+          <View
+            style={[
+              screenStyles.modalCard,
+              {
+                backgroundColor: theme.card,
+                borderColor: theme.cardBorder,
+                maxWidth: isTabletOrLarger ? 540 : undefined,
+                width: '100%',
+                alignSelf: 'center',
+                maxHeight: Math.round(height * (isShortViewport ? 0.92 : 0.85)),
+              },
+            ]}
+          >
             <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
               <Text style={{ fontSize: 15, fontWeight: '800', color: theme.textPrimary }}>
                 Planner Tasks ({analytics.tasks.total})
@@ -5596,7 +5645,19 @@ export const StatisticsScreen: React.FC<StatisticsScreenProps> = ({
         onRequestClose={() => setShowShareModal(false)}
       >
         <View style={screenStyles.modalBackdrop}>
-          <View style={[screenStyles.modalCard, { backgroundColor: theme.card, borderColor: theme.cardBorder }]}>
+          <View
+            style={[
+              screenStyles.modalCard,
+              {
+                backgroundColor: theme.card,
+                borderColor: theme.cardBorder,
+                maxWidth: isTabletOrLarger ? 540 : undefined,
+                width: '100%',
+                alignSelf: 'center',
+                maxHeight: Math.round(height * (isShortViewport ? 0.92 : 0.85)),
+              },
+            ]}
+          >
             <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
               <Text style={{ fontSize: 15, fontWeight: '800', color: theme.textPrimary }}>
                 Share Study Snapshot

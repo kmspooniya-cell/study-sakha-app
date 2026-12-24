@@ -11,9 +11,9 @@ import {
   Text,
   View,
   ViewStyle,
-  useWindowDimensions,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useResponsiveLayout } from '../study-sakha-design-system-native/src/theme/tokens/dimensions';
 import { radii, shadow, spacing, useTheme } from '../lib/theme';
 
 export type PopupPresentation = 'sheet' | 'center';
@@ -42,10 +42,14 @@ export function Popup({
   scrollable = true,
 }: PopupProps) {
   const { colors } = useTheme();
-  const { height } = useWindowDimensions();
+  const { height, isTabletOrLarger, isShortViewport } = useResponsiveLayout();
   const insets = useSafeAreaInsets();
-  const isSheet = presentation === 'sheet';
+  const isSheet = presentation === 'sheet' && !isTabletOrLarger;
   const usableHeight = Math.max(240, height - insets.top - insets.bottom);
+  const clampedMaxHeight = Math.min(
+    usableHeight * (isSheet ? 0.96 : 0.9),
+    Math.round(height * (isShortViewport ? 0.92 : 0.88)),
+  );
   const content = scrollable ? (
     <ScrollView
       style={styles.bodyScroll}
@@ -66,7 +70,16 @@ export function Popup({
       onRequestClose={onClose}
     >
       <KeyboardAvoidingView
-        style={[styles.root, isSheet ? styles.sheetRoot : styles.centerRoot, { paddingTop: insets.top, paddingBottom: insets.bottom }]}
+        style={[
+          styles.root,
+          isSheet ? styles.sheetRoot : styles.centerRoot,
+          {
+            paddingTop: Math.max(isSheet ? 0 : spacing.md, insets.top),
+            paddingBottom: Math.max(isSheet ? 0 : spacing.md, insets.bottom),
+            paddingLeft: Math.max(isSheet ? 0 : spacing.md, insets.left),
+            paddingRight: Math.max(isSheet ? 0 : spacing.md, insets.right),
+          },
+        ]}
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
       >
         <Pressable
@@ -78,7 +91,8 @@ export function Popup({
         <View
           style={[
             isSheet ? styles.sheetCard : styles.centerCard,
-            { maxHeight: usableHeight * (isSheet ? 0.96 : 0.9) },
+            !isSheet && presentation === 'sheet' && { maxWidth: 560 },
+            { maxHeight: clampedMaxHeight },
             { backgroundColor: colors.surfaceRaised, borderColor: colors.borderSubtle },
             shadow(colors, isSheet ? 3 : 2),
             style,

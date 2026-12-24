@@ -21,6 +21,11 @@ import Reanimated, {
   withTiming,
 } from 'react-native-reanimated';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import {
+  getResponsiveLayoutInfo,
+  useResponsiveLayout,
+} from '../../../../study-sakha-design-system-native/src/theme/tokens/dimensions';
+import { ResponsiveContainer, SplitView } from '../../../../components/layout';
 import Svg, { Path, Rect } from 'react-native-svg';
 import { CelebrationShower, CelebrationShowerHandle } from './CelebrationShower';
 import {
@@ -69,7 +74,8 @@ export function computeCompletionLayoutMetrics({
 
   const testBarReserve = showTestControls ? 82 : 0;
   const usableHeight = Math.max(480, safeScreenHeight - safeInsetTop - safeInsetBottom - testBarReserve);
-  const isTablet = safeScreenWidth >= 600;
+  const responsive = getResponsiveLayoutInfo(safeScreenWidth, safeScreenHeight);
+  const isTablet = responsive.isTabletOrLarger;
   const isCompactHeight = usableHeight < 640;
 
   const horizontalPadding = isTablet
@@ -80,7 +86,7 @@ export function computeCompletionLayoutMetrics({
   const contentMaxWidth = Math.max(
     240,
     isTablet
-      ? Math.min(540, safeScreenWidth - horizontalPadding * 2)
+      ? Math.min(580, safeScreenWidth - horizontalPadding * 2)
       : safeScreenWidth - horizontalPadding * 2,
   );
 
@@ -675,7 +681,14 @@ export const FocusCompletionScreen: React.FC<FocusCompletionScreenProps> = (prop
   const propIsDark = props.isDark ?? routeParams?.isDark;
   const showTestControls = props.showTestControls ?? routeParams?.showTestControls ?? false;
 
-  const { width: rawScreenWidth, height: rawScreenHeight } = useWindowDimensions();
+  const {
+    width: rawScreenWidth,
+    height: rawScreenHeight,
+    isMedium,
+    isLandscape,
+    isExpandedOrLarger,
+  } = useResponsiveLayout();
+  const isTwoPaneCompletion = isExpandedOrLarger || (isMedium && isLandscape);
   const screenWidth = Number.isFinite(rawScreenWidth) && rawScreenWidth > 0 ? rawScreenWidth : 360;
   const screenHeight = Number.isFinite(rawScreenHeight) && rawScreenHeight > 0 ? rawScreenHeight : 780;
   const insets = useSafeAreaInsets();
@@ -1159,7 +1172,7 @@ export const FocusCompletionScreen: React.FC<FocusCompletionScreenProps> = (prop
   return (
     <SafeAreaView
       style={[styles.safeArea, { backgroundColor: palette.bg }]}
-      edges={['top', 'bottom']}
+      edges={['top', 'bottom', 'left', 'right']}
     >
       <StatusBar
         barStyle={isDark ? 'light-content' : 'dark-content'}
@@ -1277,104 +1290,141 @@ export const FocusCompletionScreen: React.FC<FocusCompletionScreenProps> = (prop
           showsVerticalScrollIndicator={false}
           bounces={false}
         >
-          {/* Centered 3D Medallion + Lotus + Overlapping Badge */}
-          <View
-            style={[
-              styles.heroMedallionSlot,
-              {
-                paddingVertical: layoutMetrics.outerRingOverhang,
-                marginBottom: layoutMetrics.heroToGreetingGap,
-              },
-            ]}
-            onLayout={handleMedallionContainerLayout}
-          >
-            <FocusMedallion
-              progressSV={progressSV}
-              roundedCompletion={roundedCompletion}
-              tier={liveTier}
-              isDark={isDark}
-              replayTrigger={replayTrigger}
-              onCircleTap={handleCircleTap}
-              size={layoutMetrics.medallionSize}
-            />
-          </View>
+          {(() => {
+            const medallionNode = (
+              <View
+                style={[
+                  styles.heroMedallionSlot,
+                  {
+                    paddingVertical: layoutMetrics.outerRingOverhang,
+                    marginBottom: isTwoPaneCompletion ? 0 : layoutMetrics.heroToGreetingGap,
+                  },
+                ]}
+                onLayout={handleMedallionContainerLayout}
+              >
+                <FocusMedallion
+                  progressSV={progressSV}
+                  roundedCompletion={roundedCompletion}
+                  tier={liveTier}
+                  isDark={isDark}
+                  replayTrigger={replayTrigger}
+                  onCircleTap={handleCircleTap}
+                  size={layoutMetrics.medallionSize}
+                />
+              </View>
+            );
 
-          <View
-            style={[
-              styles.bottomContentStack,
-              {
-                maxWidth: layoutMetrics.contentMaxWidth,
-                gap: layoutMetrics.sectionGap,
-              },
-            ]}
-          >
-            {/* Dynamic Tier-Synced Greeting Lines */}
-            <GreetingSection
-              greetingAnim={greetingAnim}
-              title={greetingCopy.title}
-              subtitle={greetingCopy.subtitle}
-              palette={palette}
-            />
+            const detailsNode = (
+              <View
+                style={[
+                  styles.bottomContentStack,
+                  {
+                    maxWidth: isTwoPaneCompletion ? 520 : layoutMetrics.contentMaxWidth,
+                    gap: layoutMetrics.sectionGap,
+                  },
+                ]}
+              >
+                {/* Dynamic Tier-Synced Greeting Lines */}
+                <GreetingSection
+                  greetingAnim={greetingAnim}
+                  title={greetingCopy.title}
+                  subtitle={greetingCopy.subtitle}
+                  palette={palette}
+                />
 
-            {/* 2 Innovative Cards: Focused Time & Streak */}
-            <Animated.View
-              style={[
-                styles.cardsRow,
-                {
-                  opacity: cardsAnim,
-                  transform: [
+                {/* 2 Innovative Cards: Focused Time & Streak */}
+                <Animated.View
+                  style={[
+                    styles.cardsRow,
                     {
-                      translateY: cardsAnim.interpolate({
-                        inputRange: [0, 1],
-                        outputRange: [18, 0],
-                      }),
+                      opacity: cardsAnim,
+                      transform: [
+                        {
+                          translateY: cardsAnim.interpolate({
+                            inputRange: [0, 1],
+                            outputRange: [18, 0],
+                          }),
+                        },
+                      ],
                     },
-                  ],
-                },
-              ]}
-            >
-              <FocusedTimeCard
-                isDark={isDark}
-                palette={palette}
-                focusedTimeLabel={labels.focusedTime}
-                derivedFocusedSeconds={derivedFocusedSeconds}
-                plannedMinutes={plannedMinutes}
-                paceLabel={greetingCopy.paceLabel}
-                pillTextColor={isDark ? liveTier.pillTextDark : liveTier.pillTextLight}
-                roundedCompletion={roundedCompletion}
-                barColor={liveTier.barColor}
-                progressSV={progressSV}
-                onCyclePlannedMinutes={handleCyclePlannedMinutes}
-              />
+                  ]}
+                >
+                  <FocusedTimeCard
+                    isDark={isDark}
+                    palette={palette}
+                    focusedTimeLabel={labels.focusedTime}
+                    derivedFocusedSeconds={derivedFocusedSeconds}
+                    plannedMinutes={plannedMinutes}
+                    paceLabel={greetingCopy.paceLabel}
+                    pillTextColor={isDark ? liveTier.pillTextDark : liveTier.pillTextLight}
+                    roundedCompletion={roundedCompletion}
+                    barColor={liveTier.barColor}
+                    progressSV={progressSV}
+                    onCyclePlannedMinutes={handleCyclePlannedMinutes}
+                  />
 
-              <StreakCard
-                isDark={isDark}
-                palette={palette}
-                streakLabel={labels.streak}
-                plusOneTodayLabel={labels.plusOneToday}
-                daysLabel={labels.days}
-                isFullComplete={isFullComplete}
-                displayedStreakDays={displayedStreakDays}
-                weeklyHistory={weeklyHistory}
-                flamePulse={flamePulse}
-                streakDotAnims={streakDotAnims}
-              />
-            </Animated.View>
+                  <StreakCard
+                    isDark={isDark}
+                    palette={palette}
+                    streakLabel={labels.streak}
+                    plusOneTodayLabel={labels.plusOneToday}
+                    daysLabel={labels.days}
+                    isFullComplete={isFullComplete}
+                    displayedStreakDays={displayedStreakDays}
+                    weeklyHistory={weeklyHistory}
+                    flamePulse={flamePulse}
+                    streakDotAnims={streakDotAnims}
+                  />
+                </Animated.View>
 
-            <ActionsSection
-              actionsAnim={actionsAnim}
-              primarySheen={primarySheen}
-              isFullComplete={isFullComplete}
-              palette={palette}
-              labels={labels}
-              onStartAnother={handleStartAnother}
-              onResume={handleResume}
-              onMarkAsCompleted={handleMarkAsCompleted}
-              onStatistics={handleStatistics}
-              onShare={handleShare}
-              onHome={handleHome}
-            />
-          </View>
+                <ActionsSection
+                  actionsAnim={actionsAnim}
+                  primarySheen={primarySheen}
+                  isFullComplete={isFullComplete}
+                  palette={palette}
+                  labels={labels}
+                  onStartAnother={handleStartAnother}
+                  onResume={handleResume}
+                  onMarkAsCompleted={handleMarkAsCompleted}
+                  onStatistics={handleStatistics}
+                  onShare={handleShare}
+                  onHome={handleHome}
+                />
+              </View>
+            );
+
+            if (isTwoPaneCompletion) {
+              return (
+                <ResponsiveContainer
+                  maxWidth={1020}
+                  padded={false}
+                  style={{ flexGrow: 1 }}
+                  contentStyle={{ flexGrow: 1, justifyContent: 'center' }}
+                >
+                  <SplitView
+                    testID="completion-split-view"
+                    splitAt="expanded"
+                    splitInLandscapeMedium
+                    showDivider={false}
+                    gap={28}
+                    leftRatio={0.46}
+                    stackOnCompact
+                    leftPaneStyle={{ justifyContent: 'center', alignItems: 'center' }}
+                    rightPaneStyle={{ justifyContent: 'center' }}
+                    leftPane={medallionNode}
+                    rightPane={detailsNode}
+                  />
+                </ResponsiveContainer>
+              );
+            }
+
+            return (
+              <>
+                {medallionNode}
+                {detailsNode}
+              </>
+            );
+          })()}
         </ScrollView>
 
         {/* 60/120fps Celebration Shower Overlay (Non-blocking pointerEvents="none") */}

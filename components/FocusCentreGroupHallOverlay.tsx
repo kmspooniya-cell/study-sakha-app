@@ -10,9 +10,9 @@ import {
   StyleSheet,
   Text,
   View,
-  useWindowDimensions,
   type ListRenderItemInfo,
 } from 'react-native';
+import { useResponsiveLayout } from '../study-sakha-design-system-native/src/theme/tokens/dimensions';
 import type { HallStatusFilter } from '../hooks/useFocusCentreGroupOverlay';
 import { formatFocusClock, useOptionalFocusSession } from '../lib/focusSession';
 import type { ActiveStudyGroup } from '../lib/groupRooms';
@@ -144,7 +144,8 @@ export const FocusCentreGroupHallOverlay: React.FC<FocusCentreGroupHallOverlayPr
   onSendSilentNod,
   onBrowseGroups,
 }) {
-  const { width: windowWidth } = useWindowDimensions();
+  const { width: windowWidth, isExpanded: isExpandedViewport, isLarge: isLargeViewport } = useResponsiveLayout();
+  const hallColumns = isLargeViewport ? 5 : isExpandedViewport ? 4 : 3;
   const [gridContainerWidth, setGridContainerWidth] = useState(0);
   const [stripMounted, setStripMounted] = useState(isOpen);
   const [sheetMounted, setSheetMounted] = useState(isOpen && isExpanded);
@@ -252,9 +253,9 @@ export const FocusCentreGroupHallOverlay: React.FC<FocusCentreGroupHallOverlayPr
     }).start();
   }, [zenMode, zenOpacity]);
 
-  const fallbackGridWidth = Math.max(240, Math.min(windowWidth, 430) - 32 - 24);
+  const fallbackGridWidth = Math.max(240, Math.min(windowWidth, 960) - 32 - 24);
   const effectiveGridWidth = gridContainerWidth > 0 ? gridContainerWidth : fallbackGridWidth;
-  const cardWidth = Math.max(78, Math.floor((effectiveGridWidth - 20) / 3));
+  const cardWidth = Math.max(78, Math.floor((effectiveGridWidth - (hallColumns - 1) * 10) / hallColumns));
 
   const cardMetrics = useMemo<ResponsiveMetrics>(() => ({
     width: effectiveGridWidth,
@@ -584,11 +585,12 @@ export const FocusCentreGroupHallOverlay: React.FC<FocusCentreGroupHallOverlayPr
                   </View>
                 ) : (
                   <FlatList
+                    key={`hall-cols-${hallColumns}`}
                     testID="silent-hall-seats-grid"
                     data={filteredSeats}
                     keyExtractor={keyExtractorSeat}
                     renderItem={renderSeatItem}
-                    numColumns={3}
+                    numColumns={hallColumns}
                     columnWrapperStyle={styles.gridColumnWrapper}
                     contentContainerStyle={styles.gridContent}
                     showsVerticalScrollIndicator={false}

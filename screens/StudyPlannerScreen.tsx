@@ -43,6 +43,8 @@ import {
 } from '../src/features/planner/components/PlannerSettingsView';
 import { ReminderVerticalPopup } from '../src/features/planner/components/ReminderVerticalPopup';
 import { submitStudyMemberActivityToJoinedGroups } from '../lib/groupRooms';
+import { ResponsiveContainer, SplitView } from '../components/layout';
+import { useResponsiveLayout } from '../study-sakha-design-system-native/src/theme/tokens/dimensions';
 import { useTheme as useAppTheme } from '../lib/theme';
 import { Shell } from '../components/Shell';
 import GeminiPlannerSchedule from '../components/GeminiPlannerSchedule';
@@ -1305,7 +1307,15 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
   }, [plannerSubjects, state.settings?.preferredSubjects]);
 
   const navigation = useNavigation<AppNavigation>();
-  const { width, height } = useWindowDimensions();
+  const {
+    width,
+    height,
+    isTabletOrLarger: isSm,
+    isExpandedOrLarger: isMd,
+    isLarge,
+    isShortViewport,
+    gutter,
+  } = useResponsiveLayout();
   const insets = useContext(SafeAreaInsetsContext) ?? { top: 0, bottom: 0 };
   const handleHeaderBack = useCallback(() => {
     if (navigation.canGoBack?.()) {
@@ -1347,9 +1357,6 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
     ),
     [handleHeaderBack, insets.top, isDark, openPlannerSettings, theme.bgSubtle, theme.textPrimary],
   );
-  const isSm = width >= 640;
-  const isMd = width >= 768;
-
   const todayObj = useMemo(() => new Date(), []);
   const TODAY_ISO = useMemo(() => toISODate(todayObj), [todayObj]);
 
@@ -3784,7 +3791,15 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
   /* MAIN RENDER                                                             */
   /* ----------------------------------------------------------------------- */
   return (
-    <Shell active="StudyPlanner" title="" scroll={false} contentPadding={0} customHeader={studyPlannerHeader} hideBottomNav>
+    <Shell
+      active="StudyPlanner"
+      title=""
+      scroll={false}
+      contentPadding={0}
+      preferCollapsedSidebar={isMd}
+      customHeader={studyPlannerHeader}
+      hideBottomNav
+    >
       <View style={[styles.root, { backgroundColor: theme.bgBody }]}>
       {plannerRecoveredCount > 0 && plannerRecoveryCount === 0 && (
         <SSDSSurface
@@ -3886,8 +3901,9 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
         ]}
         keyboardShouldPersistTaps="handled"
       >
-        <View style={{ width: '100%', maxWidth: 1152, alignSelf: 'center' }}>
-          {/* Centered Calendar / List View Selector */}
+        <View style={{ width: '100%', maxWidth: isMd ? 1200 : 780, alignSelf: 'center' }}>
+          {/* Centered Calendar / List View Selector (hidden on 840dp+ where both show side-by-side) */}
+          {!isMd ? (
           <View
             testID="planner-view-switcher-container"
             style={{
@@ -3968,47 +3984,10 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
               </TouchableOpacity>
             </View>
           </View>
+          ) : null}
 
-          {viewMode === 'list' && (
-            <View style={{ flexDirection: 'row', gap: 8, marginBottom: 16 }}>
-              {([
-                ['completed', 'Completed'],
-                ['missed', 'Missed'],
-                ['upcoming', 'Upcoming'],
-              ] as const).map(([status, label]) => {
-                const active = scheduleStatusFilter === status;
-                return (
-                  <TouchableOpacity
-                    key={status}
-                    activeOpacity={0.85}
-                    accessibilityRole="button"
-                    accessibilityState={{ selected: active }}
-                    onPress={() => setScheduleStatusFilter(status)}
-                    style={{
-                      flex: 1,
-                      minHeight: 38,
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      paddingHorizontal: 8,
-                      borderRadius: 12,
-                      borderWidth: 1,
-                      borderColor: active ? theme.blue600 : theme.borderDefault,
-                      backgroundColor: active ? theme.blueSoftBg : theme.bgSurface,
-                    }}
-                  >
-                    <Text style={{ fontSize: 12, fontWeight: '700', color: active ? theme.blueSoftText : theme.textMuted }}>
-                      {label}
-                    </Text>
-                  </TouchableOpacity>
-                );
-              })}
-            </View>
-          )}
-
-          {/* ================================================================= */}
-          {/* PRIMARY CALENDAR CARD (DEFAULT VIEW)                              */}
-          {/* ================================================================= */}
-          {viewMode === 'calendar' && (
+          {(() => {
+            const calendarNode = (
             <View
               style={[
                 styles.calendarCard,
@@ -4391,13 +4370,43 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
                 </Text>
               </View>
             </View>
-          )}
+            );
 
-          {/* ================================================================= */}
-          {/* CHRONOLOGICAL LIST VIEW                                           */}
-          {/* ================================================================= */}
-          {viewMode === 'list' && (
+            const listNode = (
             <View style={{ gap: 16 }}>
+              <View style={{ flexDirection: 'row', gap: 8 }}>
+                {([
+                  ['completed', 'Completed'],
+                  ['missed', 'Missed'],
+                  ['upcoming', 'Upcoming'],
+                ] as const).map(([status, label]) => {
+                  const active = scheduleStatusFilter === status;
+                  return (
+                    <TouchableOpacity
+                      key={status}
+                      activeOpacity={0.85}
+                      accessibilityRole="button"
+                      accessibilityState={{ selected: active }}
+                      onPress={() => setScheduleStatusFilter(status)}
+                      style={{
+                        flex: 1,
+                        minHeight: 38,
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        paddingHorizontal: 8,
+                        borderRadius: 12,
+                        borderWidth: 1,
+                        borderColor: active ? theme.blue600 : theme.borderDefault,
+                        backgroundColor: active ? theme.blueSoftBg : theme.bgSurface,
+                      }}
+                    >
+                      <Text style={{ fontSize: 12, fontWeight: '700', color: active ? theme.blueSoftText : theme.textMuted }}>
+                        {label}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
               <View
                 style={[
                   styles.calendarCard,
@@ -4582,7 +4591,26 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
                 </View>
               )}
             </View>
-          )}
+            );
+
+            if (isMd) {
+              return (
+                <SplitView
+                  testID="planner-split-view"
+                  splitAt="expanded"
+                  leftWidth={isLarge ? 420 : 360}
+                  minLeftWidth={320}
+                  maxLeftWidth={440}
+                  showDivider={false}
+                  gap={gutter}
+                  leftPane={calendarNode}
+                  rightPane={listNode}
+                />
+              );
+            }
+
+            return viewMode === 'calendar' ? calendarNode : listNode;
+          })()}
         </View>
       </ScrollView>
 
@@ -4604,7 +4632,12 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
         <KeyboardAvoidingView
           behavior={Platform.OS === 'ios' ? 'padding' : Platform.OS === 'android' ? 'height' : undefined}
           style={[
-            { flex: 1, justifyContent: 'flex-end', alignItems: 'center' },
+            {
+              flex: 1,
+              justifyContent: isSm ? 'center' : 'flex-end',
+              alignItems: 'center',
+              ...(isSm ? { paddingHorizontal: 16 } : {}),
+            },
             Platform.OS === 'web' && [
               { paddingBottom: webKeyboardInset },
               WEB_KEYBOARD_WRAPPER_TRANSITION,
@@ -4636,12 +4669,13 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
                     WEB_SHEET_PANEL_TRANSITION,
                   ]
                 : {
-                    height: '92%',
-                    maxHeight: '100%',
+                    height: isSm ? undefined : '92%',
+                    maxHeight: Math.round(height * (isShortViewport ? 0.92 : 0.88)),
                   },
               {
                 backgroundColor: theme.bgSurface,
                 borderTopColor: theme.borderDefault,
+                ...(isSm ? { maxWidth: 560, borderRadius: 24, borderWidth: 1 } : {}),
                 transform: [{ translateY: sheetTranslateY }],
               },
             ]}

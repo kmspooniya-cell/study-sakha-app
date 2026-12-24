@@ -115,12 +115,14 @@ export function FocusSettingsSheet({
   };
 
   const availableHeight = Math.max(
-    280,
+    240,
     height - Math.max(insets.top, 16) - Math.max(insets.bottom, 12) - 24,
   );
+  const maxAllowedHeight = Math.round(height * 0.85);
   const sheetHeight = Math.min(
     availableHeight,
-    Math.min(560, Math.max(360, Math.round(height * 0.66))),
+    maxAllowedHeight,
+    Math.min(560, Math.max(240, Math.round(height * 0.66))),
   );
 
   return (

@@ -5,6 +5,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ActivityIndicator, AppState, Modal, Pressable, ScrollView, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { AppHeader, useLayout, useSmartAndroidBack } from '../components/Shell';
+import { AdaptiveModal } from '../components/layout';
 import { Button, Card, ProgressBar, Tag, Txt } from '../components/ui';
 import { getTests } from '../lib/data';
 import { getUserScopedStorageKey, useStore } from '../lib/store';
@@ -80,7 +81,7 @@ export default function TestPlayerScreen() {
   const nav = useNavigation<AppNavigation>();
   const route = useRoute<AppRoute<'TestPlayer'>>();
   const { state, dispatch } = useStore();
-  const { isMobile, isDesktop } = useLayout();
+  const { isMobile, isExpandedOrLarger, isLarge } = useLayout();
   const tests = useMemo(() => getTests(state.managedContent), [state.managedContent]);
   const test = tests.find((t) => t.id === route.params?.testId) ?? tests[0];
   const attemptStorageKey = useMemo(
@@ -397,7 +398,7 @@ export default function TestPlayerScreen() {
   );
 
   return (
-    <SafeAreaView style={{ flex: 1, backgroundColor: colors.bg }} edges={['top', 'bottom']}>
+    <SafeAreaView style={{ flex: 1, backgroundColor: colors.bg }} edges={['top', 'bottom', 'left', 'right']}>
       <AppHeader safeAreaTop={false} />
       <SSDSSurface
         variant="flat"
@@ -445,7 +446,7 @@ export default function TestPlayerScreen() {
             {fmt(left)}
           </Txt>
         </View>
-        {!isDesktop ? (
+        {!isExpandedOrLarger ? (
           <Pressable
             onPress={() => setPaletteOpen(true)}
             style={{ width: 38, height: 38, borderRadius: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.bg, borderWidth: 1, borderColor: colors.border }}
@@ -463,7 +464,7 @@ export default function TestPlayerScreen() {
         </View>
       ) : null}
 
-      <View style={{ flex: 1, flexDirection: 'row' }}>
+      <View testID="test-player-split-view" style={{ flex: 1, flexDirection: 'row' }}>
         <ScrollView contentContainerStyle={{ padding: isMobile ? 16 : 24, maxWidth: 820, width: '100%', alignSelf: 'center', paddingBottom: 40 }} showsVerticalScrollIndicator={false}>
           <View style={{ flexDirection: 'row', gap: 7, marginBottom: 14, flexWrap: 'wrap' }}>
             <Tag label={q.section} color={colors.blue} />
@@ -535,8 +536,17 @@ export default function TestPlayerScreen() {
           </View>
         </ScrollView>
 
-        {isDesktop ? (
-          <View style={{ width: 280, borderLeftWidth: 1, borderLeftColor: colors.border, backgroundColor: colors.surface, padding: 18 }}>
+        {isExpandedOrLarger ? (
+          <View
+            testID="test-player-palette-rail"
+            style={{
+              width: isLarge ? 320 : 280,
+              borderLeftWidth: 1,
+              borderLeftColor: colors.border,
+              backgroundColor: colors.surface,
+              padding: 18,
+            }}
+          >
             <Txt size={14} weight="800" display style={{ marginBottom: 14 }}>
               Question palette
             </Txt>
@@ -545,20 +555,20 @@ export default function TestPlayerScreen() {
         ) : null}
       </View>
 
-      <Modal visible={paletteOpen} transparent animationType="slide" onRequestClose={() => setPaletteOpen(false)}>
-        <Pressable style={{ flex: 1, backgroundColor: colors.overlay }} onPress={() => setPaletteOpen(false)} />
-        <View style={{ backgroundColor: colors.surface, borderTopLeftRadius: radii.xl, borderTopRightRadius: radii.xl, padding: 20, paddingBottom: 32 }}>
-          <View style={{ width: 44, height: 4, borderRadius: 2, backgroundColor: colors.border, alignSelf: 'center', marginBottom: 16 }} />
-          <Txt size={15} weight="800" display style={{ marginBottom: 14 }}>
-            Question palette
-          </Txt>
-          {palette}
-        </View>
-      </Modal>
+      <AdaptiveModal
+        visible={paletteOpen}
+        onClose={() => setPaletteOpen(false)}
+        title="Question palette"
+        size="sm"
+        tabletPresentation="sideSheet"
+        testID="test-player-palette-modal"
+      >
+        {palette}
+      </AdaptiveModal>
 
       <Modal visible={confirm} transparent animationType="fade" onRequestClose={() => setConfirm(false)}>
         <View style={{ flex: 1, backgroundColor: colors.overlay, alignItems: 'center', justifyContent: 'center', padding: 24 }}>
-          <Card style={{ width: '100%', maxWidth: 420, gap: 14 }} level={3}>
+          <Card style={{ width: '100%', maxWidth: 460, gap: 14 }} level={3}>
             <View style={{ width: 48, height: 48, borderRadius: 16, backgroundColor: colors.tint, alignItems: 'center', justifyContent: 'center' }}>
               <SSDSIcon icon={CheckCheck} size="lg" color="primary" />
             </View>

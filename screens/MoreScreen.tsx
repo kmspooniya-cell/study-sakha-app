@@ -2,6 +2,7 @@ import { useNavigation } from '@react-navigation/native';
 import type { AppNavigation } from '../lib/navigation';
 import React from 'react';
 import { MoreOptionsGrid, Shell } from '../components/Shell';
+import { ResponsiveContainer } from '../components/layout';
 import { SSDSSectionHeader, SSDSStack } from '../lib/ssds';
 import { useStore } from '../lib/store';
 
@@ -11,6 +12,7 @@ export default function MoreScreen() {
 
   return (
     <Shell active="More" title="More" subtitle="Explore more Study Sakha features">
+      <ResponsiveContainer variant="wide" maxWidth={1160} padded={false}>
       <SSDSStack gap={12}>
         <SSDSSectionHeader
           title="Options"
@@ -25,6 +27,7 @@ export default function MoreScreen() {
           onlyKeys={['Settings']}
         />
       </SSDSStack>
+      </ResponsiveContainer>
     </Shell>
   );
 }

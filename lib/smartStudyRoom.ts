@@ -1,6 +1,7 @@
 import type { StudyMember, ResponsiveMetrics } from './smartStudyRoomTypes';
-import { Platform, useWindowDimensions } from 'react-native';
+import { Platform } from 'react-native';
 import { useMemo } from 'react';
+import { useResponsiveLayout } from '../study-sakha-design-system-native/src/theme/tokens/dimensions';
 
 // ============================================================================
 // CONSTANTS
@@ -170,14 +171,14 @@ export function getCurrentTimeLabel(): string {
 }
 
 /**
- * Exact 1:1 breakpoint mapping matching Tailwind sm (640px) & lg (1024px)
+ * Unified responsive metrics aligned with Material 3 size classes (600 / 840 / 1200)
  */
 export function useResponsiveMetrics(): ResponsiveMetrics {
-  const { width } = useWindowDimensions();
+  const { width, isCompact, isMedium, isExpanded, isLarge } = useResponsiveLayout();
   return useMemo(() => {
-    const isDesktop = width >= 1024;
-    const isTablet = width >= 640 && width < 1024;
-    const isMobile = width < 640;
+    const isDesktop = isLarge || isExpanded;
+    const isTablet = isMedium;
+    const isMobile = isCompact;
 
     return {
       width,
@@ -192,7 +193,7 @@ export function useResponsiveMetrics(): ResponsiveMetrics {
       svgWidth: isDesktop ? 56 : isTablet ? 48 : 40,
       svgHeight: isDesktop ? 40 : isTablet ? 36 : 32,
     };
-  }, [width]);
+  }, [isCompact, isExpanded, isLarge, isMedium, width]);
 }
 
 export { MONO_FONT };

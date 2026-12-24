@@ -30,6 +30,9 @@ View,
 type LayoutChangeEvent,
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { Shell } from '../../../components/Shell';
+import { ResponsiveContainer } from '../../../components/layout';
+import { useResponsiveLayout } from '../../../study-sakha-design-system-native/src/theme/tokens/dimensions';
 import type { LucideIcon } from 'lucide-react-native';
 import {
 SSDSBaseCard,
@@ -4687,10 +4690,23 @@ case 'friends': return renderFriendsScreen();
 default: return renderDashboardScreen();
 }
 };
+const { isTabletOrLarger, isShortViewport } = useResponsiveLayout();
 const showGlobalBottomNav = Boolean(globalBottomNav) && activeScreen !== 'ringing';
 const showFab = activeScreen === 'dashboard';
 return (
-<SafeAreaView edges={showGlobalBottomNav ? ['top', 'right', 'left'] : ['top', 'right', 'bottom', 'left']} style={{ flex: 1, backgroundColor: G.surface }}>
+<Shell active="Alarm" title="" scroll={false} tabletSidebarOnly>
+<SafeAreaView
+  edges={
+    isTabletOrLarger
+      ? showGlobalBottomNav
+        ? ['top', 'right']
+        : ['top', 'right', 'bottom']
+      : showGlobalBottomNav
+        ? ['top', 'right', 'left']
+        : ['top', 'right', 'bottom', 'left']
+  }
+  style={{ flex: 1, backgroundColor: G.surface }}
+>
 <StatusBar
   barStyle={darkMode || activeScreen === 'ringing' ? 'light-content' : 'dark-content'}
   backgroundColor={activeScreen === 'ringing' ? activeTheme.colors[0] : G.surface}
@@ -4700,13 +4716,17 @@ return (
   {renderHorizontalTabs()}
   <View style={{ flex: 1, position: 'relative' }}>
     <Animated.View style={[styles.screenStage, { backgroundColor: G.appBg, opacity: stageOpacity }]}>
-      {renderScreen()}
+      <ResponsiveContainer variant="narrow" padded={false} style={{ flex: 1 }} contentStyle={{ flex: 1 }}>
+        {renderScreen()}
+      </ResponsiveContainer>
     </Animated.View>
     {/* Centered Circular "+" FAB Directly Above Fixed Bottom Nav Bar */}
     <Animated.View
       pointerEvents={showFab ? 'box-none' : 'none'}
       style={[
         styles.fabHost,
+        isTabletOrLarger && { left: undefined, right: Math.max(24, insets.right) },
+        isShortViewport && { bottom: 12 },
         {
           opacity: fabAnim,
           transform: [
@@ -4850,6 +4870,7 @@ Create & Send Invites
 </SSDSButton>
 </SSDSBottomSheet>
 </SafeAreaView>
+</Shell>
 );
 }
 // Default Export: Drop directly into your existing React Navigation Alarm Screen route

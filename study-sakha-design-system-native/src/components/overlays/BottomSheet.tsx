@@ -8,6 +8,7 @@ import { Modal, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { X } from 'lucide-react-native';
 import { useTheme } from '../../theme/ThemeProvider';
+import { useResponsiveLayout } from '../../theme/tokens/dimensions';
 import { Text } from '../foundation/Text';
 import { IconButton } from '../buttons/IconButton';
 
@@ -26,16 +27,25 @@ export function BottomSheet({
 }: BottomSheetProps) {
   const { tokens } = useTheme();
   const insets = useSafeAreaInsets();
+  const { height, isTabletOrLarger, isShortViewport } = useResponsiveLayout();
+  const maxSheetHeight = Math.round(height * (isShortViewport ? 0.92 : 0.85));
 
   return (
     <Modal
       visible={open}
       transparent
-      animationType={tokens.motion.reducedMotion ? 'none' : 'slide'}
+      animationType={tokens.motion.reducedMotion ? 'none' : isTabletOrLarger ? 'fade' : 'slide'}
       onRequestClose={onClose}
     >
       <Pressable
-        style={styles.backdrop}
+        style={[
+          styles.backdrop,
+          isTabletOrLarger && {
+            justifyContent: 'center',
+            paddingHorizontal: Math.max(16, insets.left, insets.right),
+            paddingVertical: Math.max(16, insets.top, insets.bottom),
+          },
+        ]}
         onPress={onClose}
         accessible={false}
       >
@@ -48,18 +58,30 @@ export function BottomSheet({
             {
               backgroundColor: tokens.colors.surfaceElevated,
               borderColor: tokens.colors.border,
+              maxHeight: maxSheetHeight,
               borderTopLeftRadius: tokens.radius['2xl'],
               borderTopRightRadius: tokens.radius['2xl'],
-              paddingBottom: Math.max(insets.bottom + 16, 24),
+              ...(isTabletOrLarger
+                ? {
+                    borderBottomLeftRadius: tokens.radius['2xl'],
+                    borderBottomRightRadius: tokens.radius['2xl'],
+                    borderBottomWidth: 1,
+                    paddingBottom: 20,
+                  }
+                : {
+                    paddingBottom: Math.max(insets.bottom + 16, 24),
+                  }),
             },
           ]}
         >
-          <View
-            style={[
-              styles.handle,
-              { backgroundColor: tokens.colors.borderStrong },
-            ]}
-          />
+          {!isTabletOrLarger ? (
+            <View
+              style={[
+                styles.handle,
+                { backgroundColor: tokens.colors.borderStrong },
+              ]}
+            />
+          ) : null}
           <View style={styles.headerRow}>
             {!!title ? <Text variant="SectionTitle">{title}</Text> : <View />}
             <IconButton

@@ -1,5 +1,5 @@
 import React, { useMemo } from 'react';
-import { Dimensions, Platform, StyleSheet, useWindowDimensions, View } from 'react-native';
+import { StyleSheet, useWindowDimensions, View } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import Svg, { Circle, Defs, Ellipse, G, Line, Path, Pattern, Rect } from 'react-native-svg';
 import { WALLPAPER_THEMES, clampWallpaperOpacity, type ChatWallpaperSettings } from './chatWallpaper';
@@ -28,8 +28,7 @@ export const ChatBackground = React.memo(function ChatBackground({
   // Keep SVG canvas height constant across keyboard resize animations so the
   // tiled pattern remains stationary inside the overflow-clipped wrapper.
   const stablePatternHeight = useMemo(() => {
-    const screenHeight = Platform.OS === 'web' ? windowHeight : Dimensions.get('screen').height;
-    return Math.max(screenHeight || 0, windowHeight || 0, 900);
+    return Math.max(windowHeight || 0, 900);
   }, [windowHeight]);
 
   return (

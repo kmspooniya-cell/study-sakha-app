@@ -23,46 +23,96 @@ export const DIMENSIONS = {
 
 export type DimensionTokens = typeof DIMENSIONS;
 
+export const BREAKPOINTS = {
+  compactMax: 600,
+  mediumMax: 840,
+  expandedMax: 1200,
+} as const;
+
+export type SizeClass = 'compact' | 'medium' | 'expanded' | 'large';
 export type DeviceBreakpoint = 'smallPhone' | 'phone' | 'largePhone' | 'tablet' | 'desktop';
 
 export interface ResponsiveLayoutInfo {
   width: number;
   height: number;
-  isLandscape: boolean;
-  breakpoint: DeviceBreakpoint;
+  sizeClass: SizeClass;
   isCompact: boolean;
+  isMedium: boolean;
+  isExpanded: boolean;
+  isLarge: boolean;
   isTabletOrLarger: boolean;
+  isExpandedOrLarger: boolean;
+  isLandscape: boolean;
+  isShortViewport: boolean;
+  gridColumns: 1 | 2 | 3 | 4;
+  contentPadding: 16 | 24 | 28 | 32;
+  gutter: 12 | 16 | 20 | 24;
+  /** @deprecated Prefer sizeClass / isCompact / isTabletOrLarger / isLarge */
+  breakpoint: DeviceBreakpoint;
+  /** @deprecated Prefer gridColumns */
   columns: number;
 }
 
-export function useResponsiveLayout(): ResponsiveLayoutInfo {
-  const { width, height } = useWindowDimensions();
+export function getResponsiveLayoutInfo(width: number, height: number): ResponsiveLayoutInfo {
   const isLandscape = width > height;
+  const isShortViewport = height < 520;
+
+  let sizeClass: SizeClass = 'compact';
+  if (width < BREAKPOINTS.compactMax) {
+    sizeClass = 'compact';
+  } else if (width < BREAKPOINTS.mediumMax) {
+    sizeClass = 'medium';
+  } else if (width < BREAKPOINTS.expandedMax) {
+    sizeClass = 'expanded';
+  } else {
+    sizeClass = 'large';
+  }
+
+  const isCompact = sizeClass === 'compact';
+  const isMedium = sizeClass === 'medium';
+  const isExpanded = sizeClass === 'expanded';
+  const isLarge = sizeClass === 'large';
+  const isTabletOrLarger = width >= BREAKPOINTS.compactMax;
+  const isExpandedOrLarger = width >= BREAKPOINTS.mediumMax;
+
+  const gridColumns: 1 | 2 | 3 | 4 = isLarge ? 4 : isExpanded ? 3 : isMedium ? 2 : 1;
+  const contentPadding: 16 | 24 | 28 | 32 = isLarge ? 32 : isExpanded ? 28 : isMedium ? 24 : 16;
+  const gutter: 12 | 16 | 20 | 24 = isLarge ? 24 : isExpanded ? 20 : isMedium ? 16 : 12;
 
   let breakpoint: DeviceBreakpoint = 'phone';
   if (width < 375) {
     breakpoint = 'smallPhone';
   } else if (width < 415) {
     breakpoint = 'phone';
-  } else if (width < 600) {
+  } else if (width < BREAKPOINTS.compactMax) {
     breakpoint = 'largePhone';
-  } else if (width < 1024) {
+  } else if (width < BREAKPOINTS.expandedMax) {
     breakpoint = 'tablet';
   } else {
     breakpoint = 'desktop';
   }
 
-  const isCompact = width < 600;
-  const isTabletOrLarger = width >= 600;
-  const columns = width >= 1024 ? 4 : width >= 600 ? 2 : 1;
-
   return {
     width,
     height,
-    isLandscape,
-    breakpoint,
+    sizeClass,
     isCompact,
+    isMedium,
+    isExpanded,
+    isLarge,
     isTabletOrLarger,
-    columns,
+    isExpandedOrLarger,
+    isLandscape,
+    isShortViewport,
+    gridColumns,
+    contentPadding,
+    gutter,
+    breakpoint,
+    columns: gridColumns,
   };
+}
+
+export function useResponsiveLayout(): ResponsiveLayoutInfo {
+  const { width, height } = useWindowDimensions();
+  return getResponsiveLayoutInfo(width, height);
 }

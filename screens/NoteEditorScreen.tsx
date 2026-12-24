@@ -101,7 +101,7 @@ export default function NoteEditorScreen() {
   const route = useRoute<AppRoute<'NoteEditor'>>();
   const { state, dispatch } = useStore();
   const resources = useMemo(() => getResources(state.managedContent), [state.managedContent]);
-  const { isMobile, isDesktop } = useLayout();
+  const { isMobile, isExpandedOrLarger } = useLayout();
 
   const params = route.params;
   const resource = params?.resourceId
@@ -176,7 +176,7 @@ export default function NoteEditorScreen() {
   return (
     <SafeAreaView
       style={{ flex: 1, backgroundColor: tokens.colors.background }}
-      edges={['top', 'bottom']}
+      edges={['top', 'bottom', 'left', 'right']}
     >
       <DetailHeader
         title={readOnly ? 'Reading note' : existing ? 'Edit note' : 'New note'}
@@ -236,7 +236,7 @@ export default function NoteEditorScreen() {
         >
           <View
             style={{
-              flexDirection: isDesktop ? 'row' : 'column',
+              flexDirection: isExpandedOrLarger ? 'row' : 'column',
               gap: 18,
               maxWidth: 1120,
               width: '100%',

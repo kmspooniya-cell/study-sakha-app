@@ -1,7 +1,7 @@
 import React from 'react';
 import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
 import { beforeEach, describe, expect, it, jest } from '@jest/globals';
-import { Keyboard, Text, View } from 'react-native';
+import { Dimensions, Keyboard, Text, View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 jest.mock('../lib/ssds', () => require('./ssdsScreenMocks'));
@@ -179,6 +179,7 @@ describe('Bottom navigation layout, Dashboard Focus Lock cleanup, and Settings b
     jest.clearAllMocks();
     beforeRemoveListeners.length = 0;
     mockRouteName = 'DashboardRoot';
+    jest.spyOn(Dimensions, 'get').mockReturnValue({ width: 390, height: 844, scale: 2, fontScale: 1 });
   });
 
   it('renders AppBottomNav in normal flex flow with safe-area bottom inset (not absolute overlay)', () => {

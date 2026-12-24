@@ -10,9 +10,9 @@ import {
   ScrollView,
   StyleSheet,
   View,
-  useWindowDimensions,
 } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useResponsiveLayout } from '../study-sakha-design-system-native/src/theme/tokens/dimensions';
 import GeminiFocusTimer from '../components/GeminiFocusTimer';
 import type { FocusTimerController } from '../components/GeminiFocusTimer';
 import { FocusCentreGroupHallOverlay } from '../components/FocusCentreGroupHallOverlay';
@@ -34,7 +34,7 @@ import { useTheme } from '../lib/theme';
 
 function FocusCenterContent({ focus }: { focus: FocusSessionContextValue }) {
   const { colors } = useTheme();
-  const { height } = useWindowDimensions();
+  const { height, isTabletOrLarger } = useResponsiveLayout();
   const insets = useSafeAreaInsets();
   const navigation = useNavigation<AppNavigation>();
   const route = useRoute<AppRoute<'FocusCenter'>>();
@@ -560,11 +560,21 @@ function FocusCenterContent({ focus }: { focus: FocusSessionContextValue }) {
         <Modal
           visible={endConfirmationVisible}
           transparent
-          animationType="slide"
+          animationType={isTabletOrLarger ? 'fade' : 'slide'}
           statusBarTranslucent
           onRequestClose={cancelEndSession}
         >
-          <View style={[styles.bottomSheetBackdrop, { paddingTop: insets.top }]}>
+          <View
+            style={[
+              styles.bottomSheetBackdrop,
+              isTabletOrLarger && {
+                justifyContent: 'center',
+                alignItems: 'center',
+                paddingHorizontal: Math.max(20, insets.left, insets.right),
+              },
+              { paddingTop: insets.top },
+            ]}
+          >
             <Pressable
               accessibilityRole="button"
               accessibilityLabel="Dismiss stop confirmation"
@@ -574,11 +584,16 @@ function FocusCenterContent({ focus }: { focus: FocusSessionContextValue }) {
             <View
               style={[
                 styles.bottomSheetCard,
+                isTabletOrLarger && {
+                  maxWidth: 540,
+                  borderRadius: 24,
+                  borderBottomWidth: 1,
+                },
                 {
                   backgroundColor: colors.surface,
                   borderColor: colors.border,
                   maxHeight: Math.max(320, (height - insets.top - insets.bottom) * 0.9),
-                  paddingBottom: Math.max(24, insets.bottom + 16),
+                  paddingBottom: isTabletOrLarger ? 22 : Math.max(24, insets.bottom + 16),
                 },
               ]}
             >

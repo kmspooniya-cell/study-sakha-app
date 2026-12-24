@@ -56,7 +56,7 @@ export function BarChart({
       </Svg>
       <View style={{ flexDirection: 'row', marginTop: 6 }}>
         {data.map((d, i) => (
-          <View key={i} style={{ flex: 1, alignItems: 'center' }}>
+          <View key={i} style={{ flex: 1, alignItems: 'center', minWidth: 0 }}>
             <Txt size={11} color={colors.textFaint} weight="600">
               {d.label}
             </Txt>

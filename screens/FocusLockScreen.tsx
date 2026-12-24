@@ -29,7 +29,7 @@ import {
   StatusBar,
   StyleSheet,
   Platform,
-  Dimensions,
+  useWindowDimensions,
   AppState,
   Image,
   Pressable,
@@ -78,6 +78,8 @@ import {
   RefreshCw,
 } from 'lucide-react-native';
 import { Shell } from '../components/Shell';
+import { ResponsiveContainer, SplitView } from '../components/layout';
+import { useResponsiveLayout } from '../study-sakha-design-system-native/src/theme/tokens/dimensions';
 import { type FocusHistoryRecord } from '../lib/focusHistory';
 import { getUserScopedStorageKey, useStore } from '../lib/store';
 import type { AppNavigation, AppRoute } from '../lib/navigation';
@@ -789,10 +791,11 @@ export function DistractionChart({
   heatmap: HeatmapData;
   theme: ThemePalette;
 }) {
+  const { width: windowWidth } = useWindowDimensions();
   const [selectedTrendIdx, setSelectedTrendIdx] = useState<number | null>(null);
   const [selectedBarIdx, setSelectedBarIdx] = useState<number | null>(null);
 
-  const chartWidth = Math.min(Dimensions.get('window').width - 64, 340);
+  const chartWidth = Math.min(Math.max(160, windowWidth - 64), 340);
   const chartHeight = 148;
   const padL = 32;
   const padR = 12;
@@ -1056,6 +1059,7 @@ export function EmergencyAccessModal({
   onGrantEmergency: () => void;
   theme: ThemePalette;
 }) {
+  const { isTabletOrLarger, isShortViewport, height } = useResponsiveLayout();
   const [pinInput, setPinInput] = useState('');
   const [partnerRequested, setPartnerRequested] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
@@ -1134,8 +1138,25 @@ export function EmergencyAccessModal({
 
   return (
     <Modal visible={open} animationType="slide" transparent>
-      <View style={styles.modalBackdropBottom}>
-        <View style={[styles.bottomSheetCard, { backgroundColor: theme.isDark ? '#141824' : '#FFFFFF', borderColor: theme.border }]}>
+      <View
+        style={[
+          styles.modalBackdropBottom,
+          isTabletOrLarger ? { justifyContent: 'center', paddingHorizontal: 24 } : undefined,
+        ]}
+      >
+        <View
+          style={[
+            styles.bottomSheetCard,
+            {
+              backgroundColor: theme.isDark ? '#141824' : '#FFFFFF',
+              borderColor: theme.border,
+              maxHeight: Math.round(height * (isShortViewport ? 0.92 : 0.85)),
+              ...(isTabletOrLarger
+                ? { maxWidth: 540, width: '100%', alignSelf: 'center', borderRadius: 24 }
+                : {}),
+            },
+          ]}
+        >
           <View style={styles.rowBetween}>
             <View style={styles.rowGap8}>
               <ShieldAlert size={20} color="#F59E0B" />
@@ -1253,6 +1274,7 @@ export default function FocusLockScreen() {
   const focusSession = useOptionalFocusSession();
   const { scheme, colors } = useTheme();
   const { tokens } = useSSDSTheme();
+  const { isTabletOrLarger, isExpandedOrLarger, isShortViewport, height, gutter } = useResponsiveLayout();
   // Theme & Navigation State (React Navigation compatible)
   const isDark = scheme === 'dark';
   const [disciplineGridWidth, setDisciplineGridWidth] = useState(0);
@@ -2106,89 +2128,107 @@ export default function FocusLockScreen() {
             />
             {/* SCROLLABLE DASHBOARD BODY */}
             <ScrollView contentContainerStyle={styles.scrollBody} showsVerticalScrollIndicator={false}>
-              {/* F–L. DISCIPLINE CONTROLS (2-COLUMN GRID) */}
-              <View style={{ gap: 10 }}>
-                <SSDSText variant="Overline" style={{ color: theme.textMuted, paddingHorizontal: 4 }}>
-                  DISCIPLINE CONTROLS
-                </SSDSText>
-                <View
-                  testID="focus-lock-discipline-grid"
-                  onLayout={(event) => {
-                    const width = event.nativeEvent.layout.width;
-                    setDisciplineGridWidth((previous) => previous === width ? previous : width);
-                  }}
-                  style={styles.disciplineControlsGrid}
-                >
-                  {([
-                    { id: 'strict', title: 'Lock Mode & Strictness', sub: `Level ${strictLevel} • ${strictLevel === 3 ? 'Extreme' : strictLevel === 2 ? 'Strong' : 'Normal'}`, icon: Lock, color: strictLevel === 3 ? '#F43F5E' : '#F59E0B', bg: strictLevel === 3 ? 'rgba(244,63,94,0.12)' : 'rgba(245,158,11,0.12)' },
-                    { id: 'apps', title: 'App Selection', sub: `${normalBlockedApps.length} blocked • ${focusAllowedApps.length} focus allowed`, icon: Smartphone, color: '#8B5CF6', bg: 'rgba(139,92,246,0.12)' },
-                    { id: 'analytics', title: 'Usage Analytics', sub: 'Understand your digital habits', icon: BarChart3, color: '#6366F1', bg: 'rgba(99,102,241,0.12)' },
-                    { id: 'content', title: 'Web & Shorts', sub: 'Reels & URL guard', icon: Globe, color: '#F43F5E', bg: 'rgba(244,63,94,0.12)' },
-                  ] as const).map((item) => {
-                    const Icon = item.icon;
-                    return (
+              <ResponsiveContainer
+                variant="wide"
+                maxWidth={isExpandedOrLarger ? 1160 : 780}
+                padded={false}
+              >
+                <SplitView
+                  testID="focus-lock-split-view"
+                  splitAt="expanded"
+                  leftRatio={0.48}
+                  showDivider={false}
+                  gap={gutter}
+                  stackOnCompact
+                  leftPane={
+                    <View style={{ gap: 10 }}>
+                      <SSDSText variant="Overline" style={{ color: theme.textMuted, paddingHorizontal: 4 }}>
+                        DISCIPLINE CONTROLS
+                      </SSDSText>
                       <View
-                        key={item.id}
-                        testID={`focus-lock-discipline-card-${item.id}`}
-                        style={[styles.disciplineControlSlot, { width: disciplineCardWidth }]}
+                        testID="focus-lock-discipline-grid"
+                        onLayout={(event) => {
+                          const width = event.nativeEvent.layout.width;
+                          setDisciplineGridWidth((previous) => previous === width ? previous : width);
+                        }}
+                        style={styles.disciplineControlsGrid}
                       >
-                        <SSDSCard
-                          interactive
-                          onPress={() => item.id === 'analytics' ? navigation.navigate('DeviceUsageAnalytics') : setScreen(item.id)}
-                          style={[styles.controlCard, { backgroundColor: theme.cardBg, borderColor: theme.border }]}
-                        >
-                          <View style={styles.rowBetween}>
-                            <View style={[styles.iconBox36, { backgroundColor: item.bg }]}>
-                              <Icon size={17} color={item.color} />
+                        {([
+                          { id: 'strict', title: 'Lock Mode & Strictness', sub: `Level ${strictLevel} • ${strictLevel === 3 ? 'Extreme' : strictLevel === 2 ? 'Strong' : 'Normal'}`, icon: Lock, color: strictLevel === 3 ? '#F43F5E' : '#F59E0B', bg: strictLevel === 3 ? 'rgba(244,63,94,0.12)' : 'rgba(245,158,11,0.12)' },
+                          { id: 'apps', title: 'App Selection', sub: `${normalBlockedApps.length} blocked • ${focusAllowedApps.length} focus allowed`, icon: Smartphone, color: '#8B5CF6', bg: 'rgba(139,92,246,0.12)' },
+                          { id: 'analytics', title: 'Usage Analytics', sub: 'Understand your digital habits', icon: BarChart3, color: '#6366F1', bg: 'rgba(99,102,241,0.12)' },
+                          { id: 'content', title: 'Web & Shorts', sub: 'Reels & URL guard', icon: Globe, color: '#F43F5E', bg: 'rgba(244,63,94,0.12)' },
+                        ] as const).map((item) => {
+                          const Icon = item.icon;
+                          return (
+                            <View
+                              key={item.id}
+                              testID={`focus-lock-discipline-card-${item.id}`}
+                              style={[styles.disciplineControlSlot, { width: disciplineCardWidth }]}
+                            >
+                              <SSDSCard
+                                interactive
+                                onPress={() => item.id === 'analytics' ? navigation.navigate('DeviceUsageAnalytics') : setScreen(item.id)}
+                                style={[styles.controlCard, { backgroundColor: theme.cardBg, borderColor: theme.border }]}
+                              >
+                                <View style={styles.rowBetween}>
+                                  <View style={[styles.iconBox36, { backgroundColor: item.bg }]}>
+                                    <Icon size={17} color={item.color} />
+                                  </View>
+                                  <ChevronRight size={16} color={theme.textMuted} />
+                                </View>
+                                <View style={styles.disciplineControlText}>
+                                  <Text style={[styles.textXsBold, { color: theme.textPrimary }]}>{item.title}</Text>
+                                  <Text numberOfLines={1} style={[styles.text10Muted, { color: theme.textMuted, marginTop: 2 }]}>
+                                    {item.sub}
+                                  </Text>
+                                </View>
+                              </SSDSCard>
                             </View>
-                            <ChevronRight size={16} color={theme.textMuted} />
-                          </View>
-                          <View style={styles.disciplineControlText}>
-                            <Text style={[styles.textXsBold, { color: theme.textPrimary }]}>{item.title}</Text>
-                            <Text numberOfLines={1} style={[styles.text10Muted, { color: theme.textMuted, marginTop: 2 }]}>
-                              {item.sub}
+                          );
+                        })}
+                      </View>
+                    </View>
+                  }
+                  rightPane={
+                    <View style={{ gap: 14 }}>
+                      <BlockStudySakhaUninstall
+                        studentUserId={focusLockUserId || ''}
+                        supabase={supabase as unknown as SupabaseLikeClient}
+                        trustedControl={{
+                          locked: trustedControlLocked !== false,
+                          controllerName: trustedControlLocked === null ? 'Trusted Control status unavailable' : 'Trusted Controller',
+                        }}
+                        isOffline={false}
+                        onStatusChange={handleUninstallStatusChange}
+                      />
+
+                      {/* L. PERMISSION HEALTH QUICK BAR */}
+                      <SSDSCard
+                        interactive
+                        onPress={() => setScreen('settings')}
+                        style={[styles.cardRounded2xl, { backgroundColor: theme.cardBg, borderColor: theme.border, gap: 12 }]}
+                      >
+                        <View style={[styles.rowGap10, { flex: 1 }]}>
+                          <Cpu size={18} color={combinedReadinessPct === 100 ? theme.emerald : theme.amber} />
+                          <View style={styles.flex1}>
+                            <SSDSText variant="CardTitle" style={{ color: theme.textPrimary }}>Android Protection Readiness</SSDSText>
+                            <Text style={[styles.text10Muted, { color: theme.textMuted, marginTop: 1 }]}>
+                              {grantedPermsCount}/{permissions.length} permissions ready • Uninstall {uninstallProtectionLayers}/3 layers
                             </Text>
                           </View>
-                        </SSDSCard>
-                      </View>
-                    );
-                  })}
-                </View>
-              </View>
-
-              <BlockStudySakhaUninstall
-                studentUserId={focusLockUserId || ''}
-                supabase={supabase as unknown as SupabaseLikeClient}
-                trustedControl={{
-                  locked: trustedControlLocked !== false,
-                  controllerName: trustedControlLocked === null ? 'Trusted Control status unavailable' : 'Trusted Controller',
-                }}
-                isOffline={false}
-                onStatusChange={handleUninstallStatusChange}
-              />
-
-              {/* L. PERMISSION HEALTH QUICK BAR */}
-              <SSDSCard
-                interactive
-                onPress={() => setScreen('settings')}
-                style={[styles.cardRounded2xl, { backgroundColor: theme.cardBg, borderColor: theme.border, gap: 12 }]}
-              >
-                <View style={[styles.rowGap10, { flex: 1 }]}>
-                  <Cpu size={18} color={combinedReadinessPct === 100 ? theme.emerald : theme.amber} />
-                  <View style={styles.flex1}>
-                    <SSDSText variant="CardTitle" style={{ color: theme.textPrimary }}>Android Protection Readiness</SSDSText>
-                    <Text style={[styles.text10Muted, { color: theme.textMuted, marginTop: 1 }]}>
-                      {grantedPermsCount}/{permissions.length} permissions ready • Uninstall {uninstallProtectionLayers}/3 layers
-                    </Text>
-                  </View>
-                </View>
-                <Text style={[styles.textXsExtraBold, { color: combinedReadinessPct === 100 ? theme.emerald : theme.amber }]}>
-                  {combinedReadinessPct}%
-                </Text>
-                <View style={[styles.progressTrack, { backgroundColor: theme.surfaceElevated }]}>
-                  <View style={[styles.progressFill, { width: `${combinedReadinessPct}%`, backgroundColor: combinedReadinessPct === 100 ? theme.emerald : theme.amber }]} />
-                </View>
-              </SSDSCard>
+                        </View>
+                        <Text style={[styles.textXsExtraBold, { color: combinedReadinessPct === 100 ? theme.emerald : theme.amber }]}>
+                          {combinedReadinessPct}%
+                        </Text>
+                        <View style={[styles.progressTrack, { backgroundColor: theme.surfaceElevated }]}>
+                          <View style={[styles.progressFill, { width: `${combinedReadinessPct}%`, backgroundColor: combinedReadinessPct === 100 ? theme.emerald : theme.amber }]} />
+                        </View>
+                      </SSDSCard>
+                    </View>
+                  }
+                />
+              </ResponsiveContainer>
             </ScrollView>
           </View>
         );
@@ -2967,10 +3007,19 @@ export default function FocusLockScreen() {
   };
 
   return (
-    <Shell active="Dashboard" title="" scroll={false} onAndroidBack={handleAndroidBack}>
+    <Shell
+      active="Dashboard"
+      title=""
+      scroll={false}
+      onAndroidBack={handleAndroidBack}
+      preferCollapsedSidebar={isExpandedOrLarger}
+    >
       <StatusBar barStyle={isDark ? 'light-content' : 'dark-content'} backgroundColor={theme.screenBg} />
 
-      <SafeAreaView edges={['bottom']} style={[styles.flex1, { backgroundColor: theme.screenBg }]}>
+      <SafeAreaView
+        edges={isTabletOrLarger ? ['bottom', 'right'] : ['bottom']}
+        style={[styles.flex1, { backgroundColor: theme.screenBg }]}
+      >
         <SSDSSurface variant="flat" style={styles.flex1}>
           {saveError ? (
             <View
@@ -2986,7 +3035,20 @@ export default function FocusLockScreen() {
 
       <Modal visible={limitTargetApp !== null} transparent animationType="fade">
         <View style={styles.modalBackdropCenter}>
-          <View style={[styles.centerModalCard, { backgroundColor: theme.cardBg, borderColor: theme.border, gap: 10 }]}>
+          <View
+            style={[
+              styles.centerModalCard,
+              {
+                backgroundColor: theme.cardBg,
+                borderColor: theme.border,
+                gap: 10,
+                maxHeight: Math.round(height * (isShortViewport ? 0.92 : 0.85)),
+                ...(isTabletOrLarger
+                  ? { maxWidth: 540, width: '100%', alignSelf: 'center', borderRadius: 24 }
+                  : {}),
+              },
+            ]}
+          >
             <Text style={[styles.textBaseExtraBold, { color: theme.textPrimary }]}>
               Daily limit · {limitTargetApp?.name}
             </Text>
@@ -3013,7 +3075,19 @@ export default function FocusLockScreen() {
       {/* Extreme Mode Confirmation Modal */}
       <Modal visible={pendingExtremeConfirm} transparent animationType="fade">
         <View style={styles.modalBackdropCenter}>
-          <View style={[styles.centerModalCard, { backgroundColor: theme.isDark ? '#141824' : '#FFFFFF', borderColor: 'rgba(244,63,94,0.32)' }]}>
+          <View
+            style={[
+              styles.centerModalCard,
+              {
+                backgroundColor: theme.isDark ? '#141824' : '#FFFFFF',
+                borderColor: 'rgba(244,63,94,0.32)',
+                maxHeight: Math.round(height * (isShortViewport ? 0.92 : 0.85)),
+                ...(isTabletOrLarger
+                  ? { maxWidth: 460, width: '100%', alignSelf: 'center', borderRadius: 24 }
+                  : {}),
+              },
+            ]}
+          >
             <View style={[styles.iconBox44, { backgroundColor: theme.roseSoft }]}>
               <AlertTriangle size={24} color="#F43F5E" />
             </View>
@@ -3049,7 +3123,19 @@ export default function FocusLockScreen() {
       {/* Exit PIN Setup Modal */}
       <Modal visible={showPinSetupModal} transparent animationType="fade">
         <View style={styles.modalBackdropCenter}>
-          <View style={[styles.centerModalCard, { backgroundColor: theme.isDark ? '#141824' : '#FFFFFF', borderColor: theme.border }]}>
+          <View
+            style={[
+              styles.centerModalCard,
+              {
+                backgroundColor: theme.isDark ? '#141824' : '#FFFFFF',
+                borderColor: theme.border,
+                maxHeight: Math.round(height * (isShortViewport ? 0.92 : 0.85)),
+                ...(isTabletOrLarger
+                  ? { maxWidth: 540, width: '100%', alignSelf: 'center', borderRadius: 24 }
+                  : {}),
+              },
+            ]}
+          >
             <Text style={[styles.textBaseExtraBold, { color: theme.textPrimary }]}>Set 4-Digit Exit PIN</Text>
             <Text style={[styles.textXsMutedCenter, { color: theme.textMuted }]}>
               Required to authorize Emergency Access in Strict Mode. Stored securely on this device.

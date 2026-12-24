@@ -57,7 +57,7 @@ export default function SignInScreen() {
   const { tokens } = useSSDSTheme();
   const nav = useNavigation<AuthNavigation>();
   const { signIn } = useStore();
-  const { isMobile } = useLayout();
+  const { isMobile, isExpandedOrLarger } = useLayout();
 
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -197,7 +197,7 @@ export default function SignInScreen() {
         style={{ flex: 1 }}
       >
         <View style={{ flex: 1, flexDirection: 'row' }}>
-          {!isMobile ? (
+          {isExpandedOrLarger ? (
             <LinearGradient
               colors={['#151525', '#1E1B36']}
               start={{ x: 0, y: 0 }}

@@ -21,6 +21,8 @@ import {
   useSSDSTheme,
 } from '../lib/ssds';
 import { ArrowLeft, Bell, BellOff, BookOpen, ChevronDown, ChevronUp, Megaphone, Moon, Users, type LucideIcon } from 'lucide-react-native';
+import { Shell } from '../components/Shell';
+import { ResponsiveContainer } from '../components/layout';
 
 const QUIET_START_OPTIONS = ['21:00', '22:00', '22:30', '23:00', '23:30'];
 const QUIET_END_OPTIONS = ['05:00', '05:30', '06:00', '06:30', '07:00'];
@@ -180,6 +182,7 @@ export default function NotificationSettingsScreen() {
   }, [handleBack, navigation]);
 
   return (
+    <Shell active="Notifications" title="" scroll={false} tabletSidebarOnly>
     <View
       testID="notification-settings-screen"
       style={{
@@ -253,6 +256,7 @@ export default function NotificationSettingsScreen() {
         contentContainerStyle={{ padding: 16, gap: 14, paddingBottom: 36 }}
         showsVerticalScrollIndicator={false}
       >
+        <ResponsiveContainer maxWidth={760} padded={false} contentStyle={{ gap: 14 }}>
         {/* OS-Level Permission Status Banner */}
         {osPermission === 'denied' || osPermission === 'undetermined' ? (
           <SSDSSurface
@@ -607,7 +611,9 @@ export default function NotificationSettingsScreen() {
             </SSDSText>
           </View>
         </ExpandableSection>
+        </ResponsiveContainer>
       </ScrollView>
     </View>
+    </Shell>
   );
 }

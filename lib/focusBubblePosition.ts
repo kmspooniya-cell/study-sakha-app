@@ -6,6 +6,7 @@ export const EXPANDED_MAX_WIDTH = 336;
 export const EXPANDED_MIN_WIDTH = 240;
 export const EXPANDED_HEIGHT = 58;
 export const BUBBLE_EDGE_PADDING = 12;
+export const TABLET_RAIL_WIDTH = 76;
 export const AUTO_COLLAPSE_MS = 3000;
 export const BUBBLE_POSITION_STORAGE_KEY = 'sakha-focus-bubble-pos-v1';
 
@@ -28,8 +29,9 @@ export function getBubbleBounds(
   insets: Pick<EdgeInsets, 'top' | 'bottom' | 'left' | 'right'>,
   bubbleWidth: number,
   bubbleHeight: number,
+  leftClearance = 0,
 ): BubbleBounds {
-  const minX = insets.left + BUBBLE_EDGE_PADDING;
+  const minX = insets.left + leftClearance + BUBBLE_EDGE_PADDING;
   const maxX = Math.max(minX, viewportWidth - insets.right - BUBBLE_EDGE_PADDING - bubbleWidth);
   const minY = insets.top + BUBBLE_EDGE_PADDING;
   const maxY = Math.max(minY, viewportHeight - insets.bottom - BUBBLE_EDGE_PADDING - bubbleHeight);
@@ -52,8 +54,16 @@ export function getDefaultBubblePosition(
   insets: Pick<EdgeInsets, 'top' | 'bottom' | 'left' | 'right'>,
   isMobile: boolean,
   bottomOffset?: number,
+  leftClearance = isMobile ? 0 : TABLET_RAIL_WIDTH,
 ): BubblePosition {
-  const bounds = getBubbleBounds(viewportWidth, viewportHeight, insets, BUBBLE_SIZE, BUBBLE_SIZE);
+  const bounds = getBubbleBounds(
+    viewportWidth,
+    viewportHeight,
+    insets,
+    BUBBLE_SIZE,
+    BUBBLE_SIZE,
+    leftClearance,
+  );
   const bottomClearance = bottomOffset ?? ((isMobile ? 62 : 12) + insets.bottom);
   return clampBubblePosition(
     {
@@ -83,8 +93,16 @@ export function getAnchoredExpandedPosition(
   viewportWidth: number,
   viewportHeight: number,
   insets: Pick<EdgeInsets, 'top' | 'bottom' | 'left' | 'right'>,
+  leftClearance = 0,
 ): BubblePosition {
-  const bounds = getBubbleBounds(viewportWidth, viewportHeight, insets, expandedWidth, EXPANDED_HEIGHT);
+  const bounds = getBubbleBounds(
+    viewportWidth,
+    viewportHeight,
+    insets,
+    expandedWidth,
+    EXPANDED_HEIGHT,
+    leftClearance,
+  );
   const bubbleCenterX = collapsedPos.x + BUBBLE_SIZE / 2;
   const isRightHalf = bubbleCenterX >= viewportWidth / 2;
   const targetX = isRightHalf

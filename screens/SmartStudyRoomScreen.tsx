@@ -289,6 +289,7 @@ export const SmartStudyRoomScreen: React.FC<SmartStudyRoomScreenProps> = ({
         ]}
         showsVerticalScrollIndicator={false}
       >
+        <View style={{ width: '100%', maxWidth: 1240, alignSelf: 'center' }}>
         <StudyFloorGrid
           chairs={allChairs}
           currentUserId={currentUserChair.id}
@@ -296,6 +297,7 @@ export const SmartStudyRoomScreen: React.FC<SmartStudyRoomScreenProps> = ({
           metrics={metrics}
           onSelectChair={handleChairClick}
         />
+        </View>
       </ScrollView>
 
       <View

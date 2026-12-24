@@ -78,6 +78,8 @@ import {
 import { useFocusEffect, useNavigation, useRoute } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Shell } from '../components/Shell';
+import { ResponsiveContainer, ResponsiveGrid, SplitView } from '../components/layout';
+import { useResponsiveLayout } from '../study-sakha-design-system-native/src/theme/tokens/dimensions';
 import { GroupChatHeader } from '../components/groups/GroupChatHeader';
 import { ChannelBar, ChannelSelectorSheet } from '../components/groups/ChannelSelectorSheet';
 import { ChatBackground } from '../components/groups/ChatBackground';
@@ -895,10 +897,12 @@ const SelectionSheet = ({
   onClose: () => void;
   onClear?: () => void;
   theme: ThemeColors;
-}) => (
-  <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
-    <View style={[styles.modalBackdrop, { backgroundColor: theme.overlay }]}>
-      <View style={[styles.modalSheet, { maxHeight: '80%', backgroundColor: theme.surface, borderColor: theme.border }]}>
+}) => {
+  const { height, isTabletOrLarger: isTablet, isShortViewport } = useResponsiveLayout();
+  return (
+  <Modal visible={visible} transparent animationType={isTablet ? 'fade' : 'slide'} onRequestClose={onClose}>
+    <View style={[styles.modalBackdrop, { backgroundColor: theme.overlay }, isTablet && { justifyContent: 'center', alignItems: 'center' }]}>
+      <View style={[styles.modalSheet, { maxHeight: Math.round(height * (isShortViewport ? 0.92 : 0.8)), backgroundColor: theme.surface, borderColor: theme.border }, isTablet && { width: '100%', maxWidth: 540 }]}>
         <View style={styles.modalHeader}>
           <Text style={[styles.modalTitle, { color: theme.textPrimary }]}>{title}</Text>
           <Pressable onPress={onClose} accessibilityRole="button" accessibilityLabel="Close options" style={styles.iconBtn}>
@@ -945,7 +949,8 @@ const SelectionSheet = ({
       </View>
     </View>
   </Modal>
-);
+  );
+};
 
 const CategoryMenuButton = ({
   label,
@@ -1082,13 +1087,14 @@ const ConfirmationModal = ({
   theme: ThemeColors;
 }) => {
   const [typedText, setTypedText] = useState('');
+  const { height, isTabletOrLarger: isTablet, isShortViewport } = useResponsiveLayout();
   if (!modal) return null;
   const isBlocked = Boolean(modal.requireText && typedText.trim() !== modal.requireText);
 
   return (
     <Modal visible transparent animationType="fade" onRequestClose={onClose}>
-      <View style={[styles.modalBackdrop, { backgroundColor: theme.overlay }]}>
-        <View style={[styles.modalSheet, { backgroundColor: theme.surface, borderColor: theme.border }]}>
+      <View style={[styles.modalBackdrop, { backgroundColor: theme.overlay }, isTablet && { justifyContent: 'center', alignItems: 'center' }]}>
+        <View style={[styles.modalSheet, { backgroundColor: theme.surface, borderColor: theme.border, maxHeight: Math.round(height * (isShortViewport ? 0.92 : 0.85)) }, isTablet && { width: '100%', maxWidth: 480 }]}>
           <View style={styles.modalHeader}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1 }}>
               <View
@@ -1186,8 +1192,15 @@ function formatFocusElapsed(seconds: number) {
 // ----------------------------------------------------------------------------
 
 export default function StudySakhaGroupsRN() {
-  const { width } = useWindowDimensions();
-  const isTablet = width >= 768;
+  const {
+    width,
+    height,
+    isCompact,
+    isTabletOrLarger: isTablet,
+    isExpandedOrLarger,
+    isLarge,
+    isShortViewport,
+  } = useResponsiveLayout();
   const insets = useSafeAreaInsets();
   const { colors: appColors, scheme, reduceMotion } = useTheme();
   const { tokens } = useSSDSTheme();
@@ -4564,8 +4577,12 @@ export default function StudySakhaGroupsRN() {
           </View>
         )}
         <CategoryTransition key={liveRoomCategory}>
-          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 12 }}>
-            {visibleRooms.map((room) => {
+          <ResponsiveGrid
+            items={visibleRooms}
+            columns={{ compact: 1, medium: 2, expanded: 2, large: 3 }}
+            gap={12}
+            keyExtractor={(room) => room.id}
+            renderItem={(room) => {
               const joined = activeRoom?.id === room.id;
               const roomCount = joined ? roomRealtime.participants.length : 0;
               const Icon = room.isCam ? VideoOff : BookOpen;
@@ -4650,7 +4667,6 @@ export default function StudySakhaGroupsRN() {
 
               return isCardClickable ? (
                 <Pressable
-                  key={room.id}
                   onPress={handleCardPress}
                   disabled={Boolean(joiningRoomId) || isLeavingRoom}
                   accessibilityRole="button"
@@ -4658,7 +4674,7 @@ export default function StudySakhaGroupsRN() {
                   style={({ pressed }) => [
                     styles.card,
                     {
-                      width: isTablet ? '48%' : '100%',
+                      width: '100%',
                       backgroundColor: theme.surface,
                       borderColor: joined ? theme.successBorder : theme.border,
                       gap: 12,
@@ -4670,11 +4686,10 @@ export default function StudySakhaGroupsRN() {
                 </Pressable>
               ) : (
                 <View
-                  key={room.id}
                   style={[
                     styles.card,
                     {
-                      width: isTablet ? '48%' : '100%',
+                      width: '100%',
                       backgroundColor: theme.surface,
                       borderColor: joined ? theme.successBorder : theme.border,
                       gap: 12,
@@ -4684,8 +4699,8 @@ export default function StudySakhaGroupsRN() {
                   {cardContent}
                 </View>
               );
-            })}
-          </View>
+            }}
+          />
         </CategoryTransition>
       </View>
     );
@@ -5782,85 +5797,147 @@ export default function StudySakhaGroupsRN() {
   // --------------------------------------------------------------------------
   // 8. ROOT RENDER & MODALS
   // --------------------------------------------------------------------------
-  return (
-    <Shell active="Groups" title="" scroll={false} contentPadding={0} customHeader={groupsHeader} hideChrome={activeScreen === 'detail' || activeScreen === 'dm' || activeScreen === 'settings'}>
-      <SSDSSurface variant="flat" style={{ flex: 1, minHeight: 0, overflow: 'hidden', borderRadius: 0, backgroundColor: tokens.colors.background }}>
-        {activeScreen === 'dm' && directChatFriend ? (
-          <DirectChatView
-            key={directChatFriend.user_id}
-            friend={directChatFriend}
-            onBack={() => {
-              setDirectChatFriend(null);
-              setCommunityTab('friends');
-              setActiveScreen('main');
-            }}
-            onToast={(message) => showToast(message)}
-          />
-        ) : openingDirectHall && !activeRoom ? (
-          <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', gap: 12, padding: 24 }}>
-            <ActivityIndicator size="small" color={theme.primary} />
-            <SSDSText variant="CardTitle" style={{ fontSize: 14, fontWeight: '700', color: theme.textPrimary }}>Opening Group Hall…</SSDSText>
-          </View>
-        ) : activeScreen === 'settings' && settingsSourceGroup ? (
-          <GroupSettingsHost
-            userId={currentUserId ?? ''}
-            userName={roomUser?.name || 'Aspirant'}
-            sourceGroup={settingsSourceGroup}
-            onCloseToDetail={() => {
-              settingsBackHandlerRef.current = null;
-              setActiveScreen('detail');
-            }}
-            onExitToMain={() => {
-              settingsBackHandlerRef.current = null;
-              resetEphemeralChatUi();
-              setActiveScreen('main');
-            }}
-            onOpenInvite={() => setShowInviteModal(true)}
-            onApplyGroupPatch={handleApplyGroupPatch}
-            onDisbandGroup={handleDisbandGroupFromSettings}
-            onLeaveGroup={handleLeaveGroupFromSettings}
-            onSendNudgeMessage={handleSendNudgeFromSettings}
-            registerHardwareBack={(handler) => {
-              settingsBackHandlerRef.current = handler;
-            }}
-          />
-        ) : activeScreen === 'detail' ? (
-          renderGroupDetail()
-        ) : (
-          <KeyboardAvoidingView
-            behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-            style={{ flex: 1, minHeight: 0 }}
-          >
-            <ScrollView
-              key={activeScreen}
-              contentContainerStyle={styles.scrollContent}
-              showsVerticalScrollIndicator={false}
-              refreshControl={
-                activeScreen === 'main' ? (
-                  <RefreshControl
-                    refreshing={refreshingGroups}
-                    onRefresh={() => {
-                      setRefreshingGroups(true);
-                      void refreshGroups({ silent: true });
-                    }}
-                    tintColor={theme.primary}
-                  />
-                ) : undefined
-              }
-            >
-              {activeScreen === 'main' && renderMainScreen()}
-              {activeScreen === 'explore' && renderExploreScreen()}
-              {activeScreen === 'notifications' && renderNotificationsScreen()}
-            </ScrollView>
-          </KeyboardAvoidingView>
-        )}
+  const showSplitMasterDetail =
+    isExpandedOrLarger &&
+    (activeScreen === 'main' ||
+      activeScreen === 'detail' ||
+      activeScreen === 'dm' ||
+      activeScreen === 'settings');
 
-        {activeScreen === 'main' && (
-          <CreateGroupFab
-            onPress={() => setShowCreateModal(true)}
-            isDark={scheme === 'dark'}
-            bottomOffset={20}
+  const mainMasterPane = (
+    <View style={{ flex: 1, minHeight: 0 }}>
+      <KeyboardAvoidingView
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        style={{ flex: 1, minHeight: 0 }}
+      >
+        <ScrollView
+          key={showSplitMasterDetail ? 'main-split' : activeScreen}
+          contentContainerStyle={[
+            styles.scrollContent,
+            { paddingBottom: isCompact ? 96 : 24 },
+          ]}
+          showsVerticalScrollIndicator={false}
+          refreshControl={
+            activeScreen === 'main' || showSplitMasterDetail ? (
+              <RefreshControl
+                refreshing={refreshingGroups}
+                onRefresh={() => {
+                  setRefreshingGroups(true);
+                  void refreshGroups({ silent: true });
+                }}
+                tintColor={theme.primary}
+              />
+            ) : undefined
+          }
+        >
+          {showSplitMasterDetail || activeScreen === 'main' ? renderMainScreen() : null}
+          {!showSplitMasterDetail && activeScreen === 'explore' ? renderExploreScreen() : null}
+          {!showSplitMasterDetail && activeScreen === 'notifications' ? renderNotificationsScreen() : null}
+        </ScrollView>
+      </KeyboardAvoidingView>
+      {(activeScreen === 'main' || showSplitMasterDetail) && (
+        <CreateGroupFab
+          onPress={() => setShowCreateModal(true)}
+          isDark={scheme === 'dark'}
+          bottomOffset={20}
+        />
+      )}
+    </View>
+  );
+
+  const detailRightPane =
+    activeScreen === 'dm' && directChatFriend ? (
+      <DirectChatView
+        key={directChatFriend.user_id}
+        friend={directChatFriend}
+        onBack={() => {
+          setDirectChatFriend(null);
+          setCommunityTab('friends');
+          setActiveScreen('main');
+        }}
+        onToast={(message) => showToast(message)}
+      />
+    ) : openingDirectHall && !activeRoom ? (
+      <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', gap: 12, padding: 24 }}>
+        <ActivityIndicator size="small" color={theme.primary} />
+        <SSDSText variant="CardTitle" style={{ fontSize: 14, fontWeight: '700', color: theme.textPrimary }}>Opening Group Hall…</SSDSText>
+      </View>
+    ) : activeScreen === 'settings' && settingsSourceGroup ? (
+      <GroupSettingsHost
+        userId={currentUserId ?? ''}
+        userName={roomUser?.name || 'Aspirant'}
+        sourceGroup={settingsSourceGroup}
+        onCloseToDetail={() => {
+          settingsBackHandlerRef.current = null;
+          setActiveScreen('detail');
+        }}
+        onExitToMain={() => {
+          settingsBackHandlerRef.current = null;
+          resetEphemeralChatUi();
+          setActiveScreen('main');
+        }}
+        onOpenInvite={() => setShowInviteModal(true)}
+        onApplyGroupPatch={handleApplyGroupPatch}
+        onDisbandGroup={handleDisbandGroupFromSettings}
+        onLeaveGroup={handleLeaveGroupFromSettings}
+        onSendNudgeMessage={handleSendNudgeFromSettings}
+        registerHardwareBack={(handler) => {
+          settingsBackHandlerRef.current = handler;
+        }}
+      />
+    ) : activeScreen === 'detail' || (showSplitMasterDetail && selectedGroup) ? (
+      renderGroupDetail()
+    ) : (
+      <View
+        testID="groups-tablet-empty-detail"
+        style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: 32, gap: 12 }}
+      >
+        <View style={{ width: 56, height: 56, borderRadius: 20, backgroundColor: theme.primarySoft, alignItems: 'center', justifyContent: 'center' }}>
+          <Users size={26} color={theme.primary} />
+        </View>
+        <SSDSText variant="SectionTitle" style={{ color: theme.textPrimary, textAlign: 'center' }}>
+          Select a study group or conversation
+        </SSDSText>
+        <SSDSText variant="BodySecondary" style={{ color: theme.textSecondary, textAlign: 'center', maxWidth: 340 }}>
+          Choose a group or study friend from the left panel to open live study rooms, chat, and shared goals.
+        </SSDSText>
+      </View>
+    );
+
+  return (
+    <Shell
+      active="Groups"
+      title=""
+      scroll={false}
+      contentPadding={0}
+      preferCollapsedSidebar={isExpandedOrLarger}
+      customHeader={groupsHeader}
+      hideChrome={!isExpandedOrLarger && (activeScreen === 'detail' || activeScreen === 'dm' || activeScreen === 'settings')}
+      tabletSidebarOnly={isExpandedOrLarger && (activeScreen === 'detail' || activeScreen === 'dm' || activeScreen === 'settings')}
+    >
+      <SSDSSurface variant="flat" style={{ flex: 1, minHeight: 0, overflow: 'hidden', borderRadius: 0, backgroundColor: tokens.colors.background }}>
+        {showSplitMasterDetail ? (
+          <SplitView
+            testID="groups-master-detail"
+            splitAt="expanded"
+            leftWidth={isLarge ? 360 : 320}
+            minLeftWidth={300}
+            maxLeftWidth={400}
+            showDivider
+            leftPane={mainMasterPane}
+            rightPane={detailRightPane}
           />
+        ) : activeScreen === 'dm' || activeScreen === 'settings' || activeScreen === 'detail' || (openingDirectHall && !activeRoom) ? (
+          detailRightPane
+        ) : (
+          <ResponsiveContainer
+            variant={isTablet ? 'narrow' : 'full'}
+            padded={false}
+            style={{ flex: 1, minHeight: 0 }}
+            contentStyle={{ flex: 1, minHeight: 0 }}
+          >
+            {mainMasterPane}
+          </ResponsiveContainer>
         )}
 
         <Modal
@@ -6378,8 +6455,8 @@ export default function StudySakhaGroupsRN() {
         )}
 
       {showInviteModal && selectedGroup ? <Modal visible transparent animationType="fade" onRequestClose={() => setShowInviteModal(false)}>
-        <View style={[styles.modalBackdrop, { backgroundColor: theme.overlay, justifyContent: 'center' }]}>
-          <View style={[styles.modalSheet, { backgroundColor: theme.surface, borderColor: theme.border }]}>
+        <View style={[styles.modalBackdrop, { backgroundColor: theme.overlay, justifyContent: 'center', alignItems: isTablet ? 'center' : undefined }]}>
+          <View style={[styles.modalSheet, { backgroundColor: theme.surface, borderColor: theme.border, maxHeight: Math.round(height * (isShortViewport ? 0.92 : 0.85)) }, isTablet && { width: '100%', maxWidth: 540 }]}>
             <View style={styles.modalHeader}>
               <View>
                 <Text style={[styles.modalTitle, { color: theme.textPrimary }]}>Invite to your group</Text>
@@ -6551,8 +6628,8 @@ export default function StudySakhaGroupsRN() {
 
       {invitePreviewToken ? (
         <Modal visible transparent animationType="fade" onRequestClose={() => setInvitePreviewToken(null)}>
-          <View style={[styles.modalBackdrop, { backgroundColor: theme.overlay, justifyContent: 'center' }]}>
-            <View style={[styles.modalSheet, { backgroundColor: theme.surface, borderColor: theme.border }]}>
+          <View style={[styles.modalBackdrop, { backgroundColor: theme.overlay, justifyContent: 'center', alignItems: isTablet ? 'center' : undefined }]}>
+            <View style={[styles.modalSheet, { backgroundColor: theme.surface, borderColor: theme.border, maxHeight: Math.round(height * (isShortViewport ? 0.92 : 0.85)) }, isTablet && { width: '100%', maxWidth: 540 }]}>
               <View style={styles.modalHeader}>
                 <Text style={[styles.modalTitle, { color: theme.textPrimary }]}>Group Invitation</Text>
                 <Pressable onPress={() => setInvitePreviewToken(null)} style={styles.iconBtn} accessibilityLabel="Close invitation preview">
@@ -6649,8 +6726,8 @@ export default function StudySakhaGroupsRN() {
 
       {/* JOIN GROUP MODAL (PASSWORD / ANSWER / APPROVAL) */}
       <Modal visible={Boolean(joinModalGroup)} transparent animationType="fade" onRequestClose={() => setJoinModalGroup(null)}>
-        <View style={[styles.modalBackdrop, { backgroundColor: theme.overlay }]}>
-          <View style={[styles.modalSheet, { backgroundColor: theme.surface, borderColor: theme.border }]}>
+        <View style={[styles.modalBackdrop, { backgroundColor: theme.overlay }, isTablet && { justifyContent: 'center', alignItems: 'center' }]}>
+          <View style={[styles.modalSheet, { backgroundColor: theme.surface, borderColor: theme.border, maxHeight: Math.round(height * (isShortViewport ? 0.92 : 0.85)) }, isTablet && { width: '100%', maxWidth: 520 }]}>
             <View style={styles.modalHeader}>
               <Text style={[styles.modalTitle, { color: theme.textPrimary }]}>{joinModalGroup?.joinMethod}</Text>
               <Pressable onPress={() => setJoinModalGroup(null)} accessibilityRole="button" accessibilityLabel="Close group access information" style={[styles.iconBoxBtn, { width: 44, height: 44, borderColor: theme.border, backgroundColor: theme.surfaceElevated }]}>
@@ -6675,13 +6752,13 @@ export default function StudySakhaGroupsRN() {
       <Modal
         visible={Boolean(camConsentRoom)}
         transparent
-        animationType="slide"
+        animationType={isTablet ? 'fade' : 'slide'}
         onRequestClose={() => {
           if (!joiningRoomId) setCamConsentRoom(null);
         }}
       >
-        <View style={[styles.modalBackdrop, { backgroundColor: theme.overlay }]}>
-          <View style={[styles.modalSheet, { backgroundColor: theme.surface, borderColor: theme.border }]}>
+        <View style={[styles.modalBackdrop, { backgroundColor: theme.overlay }, isTablet && { justifyContent: 'center', alignItems: 'center' }]}>
+          <View style={[styles.modalSheet, { backgroundColor: theme.surface, borderColor: theme.border, maxHeight: Math.round(height * (isShortViewport ? 0.92 : 0.85)) }, isTablet && { width: '100%', maxWidth: 540 }]}>
             <View style={styles.modalHeader}>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
                         <ShieldCheck size={18} strokeWidth={1.9} color={theme.textPrimary} />

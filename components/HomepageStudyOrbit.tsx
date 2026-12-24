@@ -7,6 +7,7 @@ import {
   Pressable,
   StyleSheet,
   Text,
+  useWindowDimensions,
   View,
   ViewStyle,
 } from 'react-native';
@@ -213,7 +214,7 @@ function getActionColors(semantic: SemanticKey, isDark: boolean) {
  * ============================================================================
  */
 function calculateRadialLayout(containerWidth: number): RadialLayoutMetrics {
-  const safeWidth = Math.max(280, Math.min(containerWidth || 360, 430));
+  const safeWidth = Math.max(240, Math.min(containerWidth || 360, 480));
 
   const buttonSize =
     safeWidth <= 325 ? 60 : safeWidth <= 360 ? 66 : safeWidth <= 395 ? 70 : 72;
@@ -1409,13 +1410,19 @@ function ScholarLantern({
     };
   }, []);
 
-  const width = Math.round(height * 0.6);
-  const haloSize = Math.round(height * (isAndroid ? 1.3 : 1.15));
+  const { width: viewportWidth } = useWindowDimensions();
+  const [measuredWidth, setMeasuredWidth] = useState(Math.max(240, viewportWidth || 360));
+  const width = Math.min(Math.round(height * 0.6), Math.max(24, Math.round(measuredWidth * 0.72)));
+  const haloSize = Math.min(Math.round(height * (isAndroid ? 1.3 : 1.15)), Math.max(36, measuredWidth));
   const id = (name: string) => `${name}-${uid}`;
 
   return (
     <View
       pointerEvents="none"
+      onLayout={(e) => {
+        const w = e.nativeEvent.layout.width;
+        if (w > 0 && w !== measuredWidth) setMeasuredWidth(w);
+      }}
       style={[styles.centered, { width, height }]}
     >
       {/* Subtle warm ambient radial halo (brightens softly only when triggered) */}
@@ -1733,6 +1740,7 @@ export function FocusTimerCircle({
   owlMood,
   onOwlTap,
   breakControl,
+  size = 210,
 }: {
   theme: ThemeTokens;
   blurTarget: React.RefObject<View | null>;
@@ -1742,9 +1750,9 @@ export function FocusTimerCircle({
   owlMood: OwlMood;
   onOwlTap: () => void;
   breakControl: ReactNode;
+  size?: number;
 }) {
   const AnimatedCircle = useMemo(() => Animated.createAnimatedComponent(Circle), []);
-  const size = 210;
   const surfaceSize = size + 18;
   const ringSize = surfaceSize + 26;
   const stroke = 3.5;
@@ -2021,8 +2029,9 @@ export function StudyPlannerOrbit({
   pendingTaskCount,
   isAppActive,
 }: StudyPlannerOrbitProps) {
+  const { width: windowWidth } = useWindowDimensions();
   const uid = useId().replace(/[^a-zA-Z0-9]/g, '');
-  const [measuredWidth, setMeasuredWidth] = useState(360);
+  const [measuredWidth, setMeasuredWidth] = useState(Math.max(240, windowWidth || 360));
 
   const handleLayout = useCallback((e: LayoutChangeEvent) => {
     const w = e.nativeEvent.layout.width;

@@ -14,6 +14,7 @@ import {
   useWindowDimensions,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useResponsiveLayout } from '../study-sakha-design-system-native/src/theme/tokens/dimensions';
 import { useTheme } from '../lib/theme';
 
 export interface BottomSheetProps {
@@ -21,18 +22,26 @@ export interface BottomSheetProps {
   onClose: () => void;
   /** @deprecated Theme is resolved from the app ThemeProvider. */
   isDark?: boolean;
+  /** Force bottom-anchored presentation even on tablet/large screens. */
+  forceBottomSheet?: boolean;
   children: React.ReactNode;
 }
 
 export const BottomSheet: React.FC<BottomSheetProps> = ({
   isOpen,
   onClose,
+  forceBottomSheet = false,
   children,
 }) => {
   const { colors } = useTheme();
   const insets = useSafeAreaInsets();
-  const { height } = useWindowDimensions();
+  const { height, isTabletOrLarger, isShortViewport } = useResponsiveLayout();
+  const isCenteredDialog = isTabletOrLarger && !forceBottomSheet;
   const usableHeight = Math.max(240, height - insets.top - insets.bottom);
+  const clampedMaxHeight = Math.min(
+    usableHeight * (isShortViewport ? 0.94 : 0.9),
+    Math.round(height * (isShortViewport ? 0.92 : 0.86)),
+  );
   const [rendered, setRendered] = useState(isOpen);
   const backdropOpacity = useRef(new Animated.Value(0)).current;
   const translateY = useRef(new Animated.Value(600)).current;
@@ -116,7 +125,16 @@ export const BottomSheet: React.FC<BottomSheetProps> = ({
       onRequestClose={onClose}
     >
       <KeyboardAvoidingView
-        style={styles.sheetRoot}
+        style={[
+          styles.sheetRoot,
+          isCenteredDialog && {
+            justifyContent: 'center',
+            paddingTop: Math.max(16, insets.top),
+            paddingBottom: Math.max(16, insets.bottom),
+            paddingLeft: Math.max(16, insets.left),
+            paddingRight: Math.max(16, insets.right),
+          },
+        ]}
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
       >
         {/* Dimmed Backdrop */}
@@ -136,23 +154,26 @@ export const BottomSheet: React.FC<BottomSheetProps> = ({
         <Animated.View
           style={[
             styles.sheetContainer,
+            isCenteredDialog && styles.centeredContainer,
             {
               backgroundColor: colors.surfaceRaised,
               borderColor: colors.borderSubtle,
-              maxHeight: usableHeight * 0.94,
+              maxHeight: clampedMaxHeight,
               transform: [{ translateY }],
             },
           ]}
         >
           {/* Swipe Drag Handle Zone */}
-          <View {...panResponder.panHandlers} style={styles.sheetHandleZone}>
-            <View
-              style={[
-                styles.sheetHandle,
-                { backgroundColor: colors.borderStrong },
-              ]}
-            />
-          </View>
+          {!isCenteredDialog ? (
+            <View {...panResponder.panHandlers} style={styles.sheetHandleZone}>
+              <View
+                style={[
+                  styles.sheetHandle,
+                  { backgroundColor: colors.borderStrong },
+                ]}
+              />
+            </View>
+          ) : null}
 
           {/* Scrollable Sheet Content with Safe Bottom Area */}
           <ScrollView
@@ -161,7 +182,10 @@ export const BottomSheet: React.FC<BottomSheetProps> = ({
             showsVerticalScrollIndicator={false}
             contentContainerStyle={[
               styles.sheetContent,
-              { paddingBottom: Math.max(28, insets.bottom + 16) },
+              {
+                paddingTop: isCenteredDialog ? 20 : 0,
+                paddingBottom: isCenteredDialog ? 20 : Math.max(28, insets.bottom + 16),
+              },
             ]}
           >
             {children}
@@ -196,6 +220,11 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.16,
     shadowRadius: 16,
     elevation: 16,
+  },
+  centeredContainer: {
+    maxWidth: 540,
+    borderRadius: 24,
+    borderWidth: 1,
   },
   sheetHandleZone: {
     width: '100%',

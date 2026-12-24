@@ -11,6 +11,7 @@ import {
   Sparkles,
 } from 'lucide-react-native';
 import { Shell } from '../components/Shell';
+import { ResponsiveContainer } from '../components/layout';
 import {
   SSDSButton,
   SSDSColumn,
@@ -110,6 +111,7 @@ export default function AppGuideScreen() {
 
   return (
     <Shell active="AppGuide" title="How to Use the App" subtitle="A quick guide to the main Study Sakha sections">
+      <ResponsiveContainer variant="narrow" maxWidth={840} padded={false}>
       <SSDSStack gap={12}>
         <AppGuideContent onOpen={(route) => nav.dispatch(CommonActions.navigate(route))} />
         <SSDSButton
@@ -120,6 +122,7 @@ export default function AppGuideScreen() {
           Back to Settings
         </SSDSButton>
       </SSDSStack>
+      </ResponsiveContainer>
     </Shell>
   );
 }

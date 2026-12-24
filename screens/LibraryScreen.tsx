@@ -169,7 +169,8 @@ export default function LibraryScreen() {
   const route = useRoute<AppRoute<'Library'>>();
   const { tokens } = useSSDSTheme();
   const { state } = useStore();
-  const { isMobile } = useLayout();
+  const { isMobile, isExpanded, isDesktop, gutter } = useLayout();
+  const hubColumns = isDesktop ? 4 : isExpanded ? 3 : 2;
   const language = state.settings.language;
 
   return (
@@ -184,15 +185,16 @@ export default function LibraryScreen() {
       scroll={false}
     >
       <FlatList
+        key={`library-hub-cols-${hubColumns}`}
         data={LIBRARY_SECTIONS}
         keyExtractor={(section) => section.route}
-        numColumns={2}
-        columnWrapperStyle={{ gap: 10 }}
+        numColumns={hubColumns}
+        columnWrapperStyle={{ gap: gutter }}
         contentContainerStyle={{
           padding: isMobile ? 16 : 24,
           paddingBottom: 24,
-          gap: 12,
-          maxWidth: 920,
+          gap: gutter,
+          maxWidth: 1200,
           width: '100%',
           alignSelf: 'center',
         }}
@@ -266,7 +268,7 @@ function LibrarySectionScreen({ sectionKey }: { sectionKey: LibrarySectionKey })
       >
     >();
   const { state, dispatch } = useStore();
-  const { isMobile, isDesktop, isTablet } = useLayout();
+  const { isMobile, isDesktop, isExpanded, isTablet, gutter } = useLayout();
   const section = LIBRARY_SECTIONS.find((item) => item.key === sectionKey)!;
   const bookCategories = useMemo(
     () =>
@@ -418,7 +420,7 @@ function LibrarySectionScreen({ sectionKey }: { sectionKey: LibrarySectionKey })
     setTimeout(() => setLoading(false), 280);
   };
 
-  const columns = isDesktop ? 3 : isTablet ? 2 : 1;
+  const columns = isDesktop ? 4 : isExpanded ? 3 : isTablet ? 2 : 1;
 
   const open = (resource: Resource) => {
     dispatch({
@@ -796,8 +798,14 @@ function LibrarySectionScreen({ sectionKey }: { sectionKey: LibrarySectionKey })
           keyExtractor={(resource) => resource.id}
           numColumns={columns}
           ListHeaderComponent={header}
-          contentContainerStyle={{ padding: isMobile ? 6 : 14, paddingBottom: 24 }}
-          columnWrapperStyle={columns > 1 ? { alignItems: 'stretch' } : undefined}
+          contentContainerStyle={{
+            padding: isMobile ? 6 : 14,
+            paddingBottom: 24,
+            maxWidth: 1200,
+            width: '100%',
+            alignSelf: 'center',
+          }}
+          columnWrapperStyle={columns > 1 ? { alignItems: 'stretch', gap: gutter } : undefined}
           showsVerticalScrollIndicator={false}
           refreshControl={
             <RefreshControl

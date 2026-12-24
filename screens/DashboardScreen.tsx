@@ -30,6 +30,8 @@ import {
 } from '../components/home/PrimaryExamHeroCard';
 import { StudyStatsHairlineRow } from '../components/home/StudyStatsHairlineRow';
 import { Shell } from '../components/Shell';
+import { ResponsiveContainer, SplitView } from '../components/layout';
+import { useResponsiveLayout } from '../study-sakha-design-system-native/src/theme/tokens/dimensions';
 import { useOptionalFocusSession } from '../lib/focusSession';
 import type { AppNavigation } from '../lib/navigation';
 import { getFocusScheduleItems, getPlannerScheduleOccurrences } from '../lib/planner';
@@ -56,6 +58,16 @@ function toIsoDate(date: Date): string {
 
 export default function DashboardScreen() {
   const { scheme } = useTheme();
+  const {
+    isCompact,
+    isMedium,
+    isLandscape,
+    isExpandedOrLarger,
+    isShortViewport,
+    gutter,
+    contentPadding,
+  } = useResponsiveLayout();
+  const isTwoPaneDashboard = isExpandedOrLarger || (isMedium && isLandscape);
   const nav = useNavigation<AppNavigation>();
   const { state, streak, todayMinutes, dispatch } = useStore();
   const focusSession = useOptionalFocusSession();
@@ -336,64 +348,123 @@ export default function DashboardScreen() {
     [nav, openFocusSetup],
   );
 
+  const upperContent = (
+    <View style={styles.upperSection}>
+      <PrimaryExamHeroCard
+        studentName={firstName}
+        pendingTasksCount={pendingTaskCount}
+        totalTasksCount={totalTodayTasksCount}
+        primaryExamDate={primaryExamDate}
+        prepStartDate={prepStartDate}
+        colors={mappedHomeThemeColors}
+        onPressTasks={handleOpenTasks}
+        onPressCountdown={handleOpenPrimaryExamEditor}
+      />
+
+      <StudyStatsHairlineRow
+        studiedMinutes={safeTodayMinutes}
+        dailyGoalMinutes={dailyGoalMinutes}
+        streakDays={safeStreakDays}
+        colors={mappedHomeThemeColors}
+        onPressStudiedToday={handleOpenDailyGoalModal}
+        onPressStreak={handleOpenStreakDetails}
+      />
+    </View>
+  );
+
+  const orbitContent = (
+    <View
+      style={[
+        styles.owlHubLowerContainer,
+        isTwoPaneDashboard && [
+          styles.orbitStageCard,
+          {
+            backgroundColor: theme.surface,
+            borderColor: theme.border,
+            padding: isShortViewport ? 8 : 14,
+          },
+        ],
+      ]}
+    >
+      {owlSpeech ? (
+        <View style={[styles.owlSpeechWrap, { backgroundColor: theme.secondaryLight }]}>
+          <SSDSText
+            numberOfLines={1}
+            style={[styles.owlSpeech, { color: theme.secondary }]}
+          >
+            {owlSpeech}
+          </SSDSText>
+        </View>
+      ) : null}
+
+      <StudyPlannerOrbit
+        theme={theme}
+        owlMood={owlMood}
+        onOwlTap={handleOwlTap}
+        onSelectAction={handleSelectAction}
+        boostPercent={0}
+        focusTimerRunning={isFocusSessionActive}
+        focusLockActive={false}
+        pendingTaskCount={pendingTaskCount}
+        isAppActive={isAppActive}
+      />
+    </View>
+  );
+
   return (
     <Shell active="Dashboard" title="" subtitle="" scroll={false} contentPadding={0}>
       <ScrollView
         style={[styles.scrollContainer, { backgroundColor: theme.bg }]}
-        contentContainerStyle={styles.homeScrollContent}
+        contentContainerStyle={[
+          styles.homeScrollContent,
+          !isCompact && {
+            paddingHorizontal: contentPadding,
+            paddingTop: isShortViewport ? 8 : 16,
+            paddingBottom: isShortViewport ? 8 : 16,
+          },
+        ]}
         showsVerticalScrollIndicator={false}
         bounces={false}
       >
-        <View style={styles.contentWidth}>
-          {/* TOP SECTION: Hero Card + Flat Hairline Stats Row */}
-          <View style={styles.upperSection}>
-            <PrimaryExamHeroCard
-              studentName={firstName}
-              pendingTasksCount={pendingTaskCount}
-              totalTasksCount={totalTodayTasksCount}
-              primaryExamDate={primaryExamDate}
-              prepStartDate={prepStartDate}
-              colors={mappedHomeThemeColors}
-              onPressTasks={handleOpenTasks}
-              onPressCountdown={handleOpenPrimaryExamEditor}
-            />
-
-            <StudyStatsHairlineRow
-              studiedMinutes={safeTodayMinutes}
-              dailyGoalMinutes={dailyGoalMinutes}
-              streakDays={safeStreakDays}
-              colors={mappedHomeThemeColors}
-              onPressStudiedToday={handleOpenDailyGoalModal}
-              onPressStreak={handleOpenStreakDetails}
-            />
+        {isCompact ? (
+          <View style={styles.contentWidth}>
+            {upperContent}
+            {orbitContent}
           </View>
-
-          {/* LOWER HUB: Existing Owl & Surrounding 6 Orbs Component (UNCHANGED DESIGN & COLORS) */}
-          <View style={styles.owlHubLowerContainer}>
-            {owlSpeech ? (
-              <View style={[styles.owlSpeechWrap, { backgroundColor: theme.secondaryLight }]}>
-                <SSDSText
-                  numberOfLines={1}
-                  style={[styles.owlSpeech, { color: theme.secondary }]}
-                >
-                  {owlSpeech}
-                </SSDSText>
-              </View>
-            ) : null}
-
-            <StudyPlannerOrbit
-              theme={theme}
-              owlMood={owlMood}
-              onOwlTap={handleOwlTap}
-              onSelectAction={handleSelectAction}
-              boostPercent={0}
-              focusTimerRunning={isFocusSessionActive}
-              focusLockActive={false}
-              pendingTaskCount={pendingTaskCount}
-              isAppActive={isAppActive}
+        ) : isTwoPaneDashboard ? (
+          <ResponsiveContainer
+            testID="dashboard-bento-container"
+            variant="wide"
+            maxWidth={1200}
+            padded={false}
+            style={{ flexGrow: 1 }}
+            contentStyle={{ flexGrow: 1, justifyContent: 'center' }}
+          >
+            <SplitView
+              testID="dashboard-bento-split"
+              splitAt="expanded"
+              splitInLandscapeMedium
+              showDivider={false}
+              gap={gutter}
+              leftRatio={0.54}
+              stackOnCompact
+              leftPane={upperContent}
+              rightPane={orbitContent}
             />
-          </View>
-        </View>
+          </ResponsiveContainer>
+        ) : (
+          <ResponsiveContainer
+            testID="dashboard-medium-container"
+            variant="narrow"
+            maxWidth={760}
+            padded={false}
+            style={{ flexGrow: 1 }}
+            contentStyle={{ flexGrow: 1, justifyContent: 'space-between', gap: gutter }}
+          >
+            {upperContent}
+            {orbitContent}
+          </ResponsiveContainer>
+        )}
       </ScrollView>
 
       <FocusSessionSetupModal
@@ -461,6 +532,11 @@ const styles = StyleSheet.create({
     paddingTop: 4,
     paddingBottom: 4,
     width: '100%',
+  },
+  orbitStageCard: {
+    justifyContent: 'center',
+    borderRadius: 24,
+    borderWidth: 1,
   },
   owlSpeechWrap: {
     paddingHorizontal: 10,

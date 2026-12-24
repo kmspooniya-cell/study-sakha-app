@@ -12,6 +12,7 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useResponsiveLayout } from '../study-sakha-design-system-native/src/theme/tokens/dimensions';
 import {
   AUTO_COLLAPSE_MS,
   BUBBLE_SIZE,
@@ -72,19 +73,20 @@ export function ActiveSessionBar({
     }
   }
 
-  const isMobile = width < 768;
-  const expandedWidth = getExpandedBubbleWidth(width, insets);
+  const { isCompact: isMobile, isTabletOrLarger } = useResponsiveLayout();
+  const tabletRailClearance = isTabletOrLarger ? 76 : 0;
+  const expandedWidth = getExpandedBubbleWidth(width - tabletRailClearance, insets);
   const defaultPos = useMemo(
-    () => getDefaultBubblePosition(width, height, insets, isMobile, bottomOffset),
-    [bottomOffset, height, insets, isMobile, width],
+    () => getDefaultBubblePosition(width, height, insets, isMobile, bottomOffset, tabletRailClearance),
+    [bottomOffset, height, insets, isMobile, tabletRailClearance, width],
   );
   const collapsedBounds = useMemo(
-    () => getBubbleBounds(width, height, insets, BUBBLE_SIZE, BUBBLE_SIZE),
-    [height, insets, width],
+    () => getBubbleBounds(width, height, insets, BUBBLE_SIZE, BUBBLE_SIZE, tabletRailClearance),
+    [height, insets, tabletRailClearance, width],
   );
   const expandedBounds = useMemo(
-    () => getBubbleBounds(width, height, insets, expandedWidth, EXPANDED_HEIGHT),
-    [expandedWidth, height, insets, width],
+    () => getBubbleBounds(width, height, insets, expandedWidth, EXPANDED_HEIGHT, tabletRailClearance),
+    [expandedWidth, height, insets, tabletRailClearance, width],
   );
 
   const posX = useSharedValue(defaultPos.x);
@@ -151,7 +153,7 @@ export function ActiveSessionBar({
     if (justRevealed) {
       expandProgress.value = expanded ? 1 : 0;
       if (expanded) {
-        const anchored = getAnchoredExpandedPosition(baseCollapsed, expandedWidth, width, height, insets);
+        const anchored = getAnchoredExpandedPosition(baseCollapsed, expandedWidth, width, height, insets, tabletRailClearance);
         posX.value = anchored.x;
         posY.value = anchored.y;
       } else {

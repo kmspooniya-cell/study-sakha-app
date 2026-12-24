@@ -1,8 +1,8 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { StackActions, useFocusEffect, useNavigation, useRoute } from '@react-navigation/native';
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { NavigationContext, NavigationRouteContext, StackActions, useFocusEffect, useNavigation } from '@react-navigation/native';
+import React, { useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { Alert, BackHandler, Keyboard, Modal, Platform, Pressable, ScrollView, Share, useWindowDimensions, View } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { SafeAreaInsetsContext, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { fonts, radii, shadow, useTheme } from '../lib/theme';
 import { useStore } from '../lib/store';
 import { Logo, LogoMark } from './Logo';
@@ -12,6 +12,8 @@ import type { AppHeaderRoute, AppNavigation, AppStackRouteName } from '../lib/na
 import { translateLabel } from '../lib/i18n';
 import { getAppShareUrl, getDistributionLinkMessage } from '../lib/shareLinks';
 import { HelpFeedbackModal } from './HelpFeedbackModal';
+import { ResponsiveGrid } from './layout';
+import { useResponsiveLayout } from '../study-sakha-design-system-native/src/theme/tokens/dimensions';
 
 export type NavKey =
 | 'Dashboard'
@@ -29,7 +31,12 @@ export type NavKey =
 | 'AppGuide'
 | 'Admin'
 | 'Statistics'
-| 'StudyPlanner';
+| 'StudyPlanner'
+| 'StudyJournal'
+| 'Boost'
+| 'Alarm'
+| 'FocusLock'
+| 'DeviceUsageAnalytics';
 
 type NavItem = { key: NavKey; label: string; icon: keyof typeof Ionicons.glyphMap; adminOnly?: boolean };
 
@@ -78,12 +85,12 @@ const MOBILE_TABS: NavItem[] = [
 ];
 
 export function useLayout() {
-const { width } = useWindowDimensions();
+const layout = useResponsiveLayout();
 return {
-width,
-isMobile: width < 768,
-isTablet: width >= 768 && width < 1180,
-isDesktop: width >= 1180,
+...layout,
+isMobile: layout.isCompact,
+isTablet: layout.isMedium || layout.isExpanded,
+isDesktop: layout.isLarge,
 };
 }
 
@@ -99,13 +106,33 @@ return;
 nav.navigate(name as never);
 }
 
+const ZERO_INSETS = { top: 0, right: 0, bottom: 0, left: 0 };
+const HAS_SAFE_AREA_CONTEXT = Boolean(SafeAreaInsetsContext && typeof SafeAreaInsetsContext === 'object');
+
+function useSafeInsets() {
+return HAS_SAFE_AREA_CONTEXT
+? (useContext(SafeAreaInsetsContext) ?? ZERO_INSETS)
+: useSafeAreaInsets();
+}
+
+const FallbackNavContext = React.createContext<AppNavigation | undefined>(undefined);
+const FallbackRouteContext = React.createContext<AppHeaderRoute | undefined>(undefined);
+
+function useOptionalNavigation(): AppNavigation | undefined {
+return useContext((NavigationContext ?? FallbackNavContext) as React.Context<AppNavigation | undefined>);
+}
+
+function useOptionalRoute(): AppHeaderRoute | undefined {
+return useContext((NavigationRouteContext ?? FallbackRouteContext) as React.Context<AppHeaderRoute | undefined>);
+}
+
 export function useSmartAndroidBack(onBack?: () => boolean) {
 const nav = useNavigation<AppNavigation>();
-const route = useRoute<AppHeaderRoute>();
+const route = useOptionalRoute();
 
 useFocusEffect(
 useCallback(() => {
-if (Platform.OS !== 'android' || ['DashboardRoot', 'Groups'].includes(route.name)) return;
+if (Platform.OS !== 'android' || !route || ['DashboardRoot', 'Groups'].includes(route.name)) return;
 const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
 if (onBack?.()) return true;
 const state = nav.getState();
@@ -115,20 +142,27 @@ navigateToRoute(nav, target);
 return true;
 });
 return () => subscription.remove();
-}, [nav, onBack, route.name])
+}, [nav, onBack, route])
 );
+}
+
+function ShellBackHandler({ onBack }: { onBack?: () => boolean }) {
+useSmartAndroidBack(onBack);
+return null;
 }
 
 export function AppHeader({
 safeAreaTop = true,
+safeAreaLeft = true,
 appHeaderActions,
 }: {
 safeAreaTop?: boolean;
+safeAreaLeft?: boolean;
 appHeaderActions?: React.ReactNode;
 }) {
 const nav = useNavigation<AppNavigation>();
-const route = useRoute<AppHeaderRoute>();
-const insets = useSafeAreaInsets();
+const route = useOptionalRoute();
+const insets = useSafeInsets();
 const { mode, scheme, colors } = useTheme();
 const { state, unread, dispatch, syncStatus } = useStore();
 const language = state.settings.language;
@@ -149,14 +183,14 @@ const parentRoute = parentState?.routes?.[parentState.index ?? parentState.route
 const parentHeaderBrand =
 parentRoute?.params && 'headerBrand' in parentRoute.params ? parentRoute.params.headerBrand : undefined;
 const routeHeaderBrand =
-route.params && 'headerBrand' in route.params ? route.params.headerBrand : undefined;
+route?.params && 'headerBrand' in route.params ? route.params.headerBrand : undefined;
 
 const isSakhaAI =
-route.name === 'SakhaAI' ||
+route?.name === 'SakhaAI' ||
 routeHeaderBrand === 'SakhaAI' ||
 parentHeaderBrand === 'SakhaAI';
 
-const isHome = route.name === 'DashboardRoot';
+const isHome = route?.name === 'DashboardRoot';
 
 const cycleTheme = () => {
 const next = mode === 'light' ? 'dark' : mode === 'dark' ? 'system' : 'light';
@@ -224,10 +258,11 @@ error instanceof Error ? error.message : 'Sharing is not supported on this devic
 
 const glassBackground = scheme === 'dark' ? 'rgba(20,28,46,0.92)' : 'rgba(248,248,250,0.92)';
 const secondaryText = colors.textMuted;
+const baseHorizontalPad = width < 600 ? 16 : 24;
 
 return (
 <View style={{ backgroundColor: glassBackground, borderBottomWidth: 1, borderBottomColor: `${colors.border}CC`, paddingTop: safeAreaTop ? insets.top : 0 }}>
-<View style={{ width: '100%', minHeight: 56, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: width < 768 ? 16 : 24 }}>
+<View style={{ width: '100%', minHeight: 56, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingLeft: safeAreaLeft ? Math.max(baseHorizontalPad, insets.left) : baseHorizontalPad, paddingRight: Math.max(baseHorizontalPad, insets.right) }}>
 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
 <Pressable
 onPress={!isHome && !isSakhaAI ? goHome : undefined}
@@ -360,7 +395,7 @@ backgroundColor: pressed ? colors.surfaceInteractive : 'transparent',
 <HelpFeedbackModal
   visible={helpModalVisible}
   onClose={() => setHelpModalVisible(false)}
-  routeName={route.name}
+  routeName={route?.name}
 />
 </View>
 );
@@ -368,13 +403,14 @@ backgroundColor: pressed ? colors.surfaceInteractive : 'transparent',
 
 export function AppBottomNav({ active }: { active: NavKey }) {
 const nav = useNavigation<AppNavigation>();
-const insets = useSafeAreaInsets();
+const insets = useSafeInsets();
 const { colors, scheme } = useTheme();
 const { state } = useStore();
 const language = state.settings.language;
 const { width } = useWindowDimensions();
 
 const go = (key: NavKey) => {
+if (!nav) return;
 const routeName = key === 'Dashboard' ? 'DashboardRoot' : key;
 navigateToRoute(nav, routeName);
 };
@@ -382,8 +418,8 @@ navigateToRoute(nav, routeName);
 const glassBackground = scheme === 'dark' ? colors.surface : 'rgba(255,255,255,0.88)';
 const inactive = colors.textMuted;
 return (
-<View testID="app-bottom-nav" style={{ backgroundColor: glassBackground, borderTopWidth: 1, borderTopColor: `${colors.border}CC`, paddingTop: 6, paddingBottom: Math.max(insets.bottom, 6), ...shadow(colors, 2) }}>
-<View style={{ width: '92%', maxWidth: width < 768 ? 383 : 545, alignSelf: 'center', flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: 24 }}>
+<View testID="app-bottom-nav" style={{ backgroundColor: glassBackground, borderTopWidth: 1, borderTopColor: `${colors.border}CC`, paddingTop: 6, paddingBottom: Math.max(insets.bottom, 6), paddingLeft: insets.left, paddingRight: insets.right, ...shadow(colors, 2) }}>
+<View style={{ width: '92%', maxWidth: width < 600 ? 383 : 545, alignSelf: 'center', flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: 24 }}>
 {MOBILE_TABS.map((t) => {
 const on = t.key === active;
 return (
@@ -424,6 +460,8 @@ customHeader,
 fitContentToBottomNav = false,
 hideChrome = false,
 hideBottomNav = false,
+preferCollapsedSidebar = false,
+tabletSidebarOnly = false,
 onAndroidBack,
 }: {
 active: NavKey;
@@ -439,19 +477,20 @@ customHeader?: React.ReactNode;
 fitContentToBottomNav?: boolean;
 hideChrome?: boolean;
 hideBottomNav?: boolean;
+preferCollapsedSidebar?: boolean;
+tabletSidebarOnly?: boolean;
 onAndroidBack?: () => boolean;
 }) {
 const { colors, layoutDensity } = useTheme();
-const nav = useNavigation<AppNavigation>();
-const route = useRoute<AppHeaderRoute>();
-const { isMobile, isTablet, isDesktop } = useLayout();
+const insets = useSafeInsets();
+const nav = useOptionalNavigation();
+const route = useOptionalRoute();
+const { isMobile, isMedium, isLarge, isTabletOrLarger } = useLayout();
 const { state, unread } = useStore();
 const language = state.settings.language;
-const [collapsed, setCollapsed] = useState(false);
+const [userToggledCollapsed, setUserToggledCollapsed] = useState<boolean | null>(null);
 const [keyboardVisible, setKeyboardVisible] = useState(false);
-const fullScreenMode = hideChrome || shouldHideAppShell(route?.name, route?.params);
-
-useSmartAndroidBack(onAndroidBack);
+const fullScreenMode = !tabletSidebarOnly && (hideChrome || shouldHideAppShell(route?.name, route?.params));
 
 useEffect(() => {
 if (Platform.OS === 'web') return undefined;
@@ -466,25 +505,30 @@ hideSub.remove();
 }, []);
 
 const isAdmin = state.user?.role === 'admin';
-const sidebarCollapsed = isTablet ? !collapsed : collapsed;
+const defaultCollapsed = isMedium || preferCollapsedSidebar;
+const sidebarCollapsed = userToggledCollapsed ?? defaultCollapsed;
 const effectiveContentPadding = layoutDensity === 'compact' ? Math.max(12, contentPadding - 4) : contentPadding;
 const sidebarWidth = sidebarCollapsed ? 76 : 248;
 const hasPageHeading = Boolean(title.trim() || subtitle?.trim());
 
 const go = (key: NavKey) => {
+if (!nav) return;
 const routeName = key === 'Dashboard' ? 'DashboardRoot' : key;
 navigateToRoute(nav, routeName);
 };
 
 const Sidebar = (
 <View
+testID="app-sidebar"
+accessibilityLabel={sidebarCollapsed ? 'Navigation rail' : 'Navigation sidebar'}
 style={{
-width: sidebarWidth,
+width: sidebarWidth + insets.left,
 backgroundColor: colors.surface,
 borderRightWidth: 1,
 borderRightColor: colors.border,
-paddingTop: 18,
-paddingBottom: 14,
+paddingTop: Math.max(18, insets.top),
+paddingBottom: Math.max(14, insets.bottom),
+paddingLeft: insets.left,
 }}
 >
 <View style={{ paddingHorizontal: sidebarCollapsed ? 18 : 18, marginBottom: 22 }}>
@@ -560,7 +604,7 @@ paddingHorizontal: 5,
 <View style={{ paddingHorizontal: 10, paddingTop: 10 }}>
 <Divider />
 <Pressable
-onPress={() => setCollapsed((c) => !c)}
+onPress={() => setUserToggledCollapsed((prev) => !(prev ?? defaultCollapsed))}
 style={({ pressed }) => ({
 marginTop: 10,
 height: 42,
@@ -593,7 +637,8 @@ borderBottomWidth: 1,
 borderBottomColor: colors.border,
 flexDirection: 'row',
 alignItems: 'center',
-paddingHorizontal: 20,
+paddingLeft: 20,
+paddingRight: Math.max(20, insets.right),
 gap: 14,
 zIndex: 10,
 }}
@@ -609,7 +654,7 @@ zIndex: 10,
 ) : null}
 </View>
 
-{isDesktop ? (
+{isLarge ? (
 <Pressable
 onPress={() => go('Search')}
 style={({ pressed }) => ({
@@ -656,8 +701,10 @@ const body = (
 {scroll ? (
 <ScrollView
 contentContainerStyle={{
-padding: effectiveContentPadding,
-paddingBottom: effectiveContentPadding + 40,
+paddingTop: effectiveContentPadding,
+paddingLeft: effectiveContentPadding,
+paddingRight: Math.max(effectiveContentPadding, insets.right),
+paddingBottom: Math.max(effectiveContentPadding + 40, insets.bottom + 16),
 alignSelf: 'center',
 width: '100%',
 maxWidth,
@@ -667,10 +714,24 @@ showsVerticalScrollIndicator={false}
 {children}
 </ScrollView>
 ) : (
-<View style={{ flex: 1, width: '100%', maxWidth, alignSelf: 'center' }}>{children}</View>
+<View style={{ flex: 1, width: '100%', maxWidth, alignSelf: 'center', paddingRight: insets.right }}>{children}</View>
 )}
 </View>
 );
+
+if (tabletSidebarOnly) {
+if (!isTabletOrLarger) {
+return <>{children}</>;
+}
+return (
+<View style={{ flex: 1, flexDirection: 'row', backgroundColor: colors.bg }}>
+{Sidebar}
+<View style={{ flex: 1, minWidth: 0, paddingRight: insets.right }}>
+{children}
+</View>
+</View>
+);
+}
 
 if (fullScreenMode) {
 return (
@@ -681,12 +742,14 @@ return (
 }
 
 if (isMobile) {
+const mobilePad = layoutDensity === 'compact' ? 12 : 16;
 return (
 <View style={{ flex: 1, backgroundColor: colors.bg }}>
+{typeof useFocusEffect === 'function' ? <ShellBackHandler onBack={onAndroidBack} /> : null}
 {customHeader ?? <AppHeader appHeaderActions={appHeaderActions} />}
 <View style={{ flex: 1, minHeight: 0 }}>
 {scroll ? (
-<ScrollView contentContainerStyle={{ padding: layoutDensity === 'compact' ? 12 : 16, paddingBottom: layoutDensity === 'compact' ? 20 : 24 }} showsVerticalScrollIndicator={false}>
+<ScrollView contentContainerStyle={{ paddingTop: mobilePad, paddingLeft: Math.max(mobilePad, insets.left), paddingRight: Math.max(mobilePad, insets.right), paddingBottom: layoutDensity === 'compact' ? 20 : 24 }} showsVerticalScrollIndicator={false}>
 {hasPageHeading ? (
 <View style={{ marginBottom: 14 }}>
 <View style={{ marginBottom: 16 }}>
@@ -730,9 +793,10 @@ return (
 
 return (
 <View style={{ flex: 1, flexDirection: 'row', backgroundColor: colors.bg }}>
+{typeof useFocusEffect === 'function' ? <ShellBackHandler onBack={onAndroidBack} /> : null}
 {Sidebar}
 <View style={{ flex: 1 }}>
-{customHeader ?? <AppHeader appHeaderActions={appHeaderActions} />}
+{customHeader ?? <AppHeader safeAreaLeft={false} appHeaderActions={appHeaderActions} />}
 {TopBar}
 {body}
 </View>
@@ -769,18 +833,19 @@ return (
 <Txt size={11} weight="800" color={colors.textFaint} style={{ letterSpacing: 1.2, paddingHorizontal: 4 }}>
 {translateLabel(g.title, language).toUpperCase()}
 </Txt>
-<View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10 }}>
-{items.map((item) => {
+<ResponsiveGrid
+items={items}
+columns={{ compact: 2, medium: 2, expanded: 3, large: 4 }}
+gap={10}
+keyExtractor={(item) => item.key}
+renderItem={(item) => {
 const on = item.key === active;
 return (
 <Pressable
-key={item.key}
 onPress={() => onGo(item.key)}
 accessibilityRole="button"
 accessibilityState={{ selected: on }}
 style={({ pressed }) => ({
-width: '47.5%',
-flexGrow: 1,
 minHeight: 88,
 borderRadius: 18,
 borderWidth: 1,
@@ -830,8 +895,8 @@ paddingHorizontal: 5,
 </Txt>
 </Pressable>
 );
-})}
-</View>
+}}
+/>
 </View>
 );
 })}

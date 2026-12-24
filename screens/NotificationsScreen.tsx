@@ -13,6 +13,8 @@ import {
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { Shell } from '../components/Shell';
+import { useResponsiveLayout } from '../study-sakha-design-system-native/src/theme/tokens/dimensions';
 import { AnnouncementCard } from '../components/notifications/AnnouncementCard';
 import { NotificationActionMenu } from '../components/notifications/NotificationActionMenu';
 import { NotificationEmptyState } from '../components/notifications/NotificationEmptyState';
@@ -37,6 +39,7 @@ import { radii, useTheme } from '../lib/theme';
 export default function NotificationsScreen() {
   const { colors } = useTheme();
   const insets = useSafeAreaInsets();
+  const { isCompact } = useResponsiveLayout();
   const { width: viewportWidth } = useWindowDimensions();
   const horizontalPadding = viewportWidth >= 768 ? 20 : 16;
   const navigation = useNavigation<AppNavigation>();
@@ -217,6 +220,7 @@ export default function NotificationsScreen() {
   const latestAnnouncement = activeAnnouncements[0] ?? null;
 
   return (
+    <Shell active="Notifications" title="" scroll={false} tabletSidebarOnly>
     <View
       testID="notifications-immersive-screen"
       style={{
@@ -224,6 +228,8 @@ export default function NotificationsScreen() {
         backgroundColor: colors.bg,
         paddingTop: insets.top,
         paddingBottom: insets.bottom,
+        paddingLeft: isCompact ? insets.left : 0,
+        paddingRight: isCompact ? insets.right : 0,
       }}
     >
       {/* Sticky Immersive Header */}
@@ -259,7 +265,7 @@ export default function NotificationsScreen() {
           paddingBottom: undoBatch ? 88 : 28,
           flexGrow: 1,
           width: '100%',
-          maxWidth: 1080,
+          maxWidth: 840,
           alignSelf: 'center',
         }}
         refreshControl={
@@ -488,5 +494,6 @@ export default function NotificationsScreen() {
         </View>
       </Modal>
     </View>
+    </Shell>
   );
 }

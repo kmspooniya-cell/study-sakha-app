@@ -39,6 +39,9 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { Shell } from '../components/Shell';
+import { ResponsiveContainer } from '../components/layout';
+import { useResponsiveLayout } from '../study-sakha-design-system-native/src/theme/tokens/dimensions';
 import Svg, {
   Circle,
   Ellipse,
@@ -1925,8 +1928,7 @@ export const BoostCentreModule: React.FC<BoostCentreModuleProps> = ({
   initialTheme = 'light',
   onExit,
 }) => {
-  const { width: windowWidth } = useWindowDimensions();
-  const isTablet = windowWidth >= 640;
+  const { isTabletOrLarger: isTablet } = useResponsiveLayout();
 
   const [state, setState] = useState<BoostCentreState>(() =>
     createInitialState(initialTheme)
@@ -5212,7 +5214,10 @@ export const BoostCentreModule: React.FC<BoostCentreModuleProps> = ({
      ROOT LAYOUT RENDER
      -------------------------------------------------------------------------- */
   return (
-    <SafeAreaView style={[styles.root, { backgroundColor: theme.bgApp }]}>
+    <SafeAreaView
+      edges={isTablet ? ['top', 'right', 'bottom'] : ['top', 'right', 'bottom', 'left']}
+      style={[styles.root, { backgroundColor: theme.bgApp }]}
+    >
       <StatusBar
         barStyle={theme.isDark ? 'light-content' : 'dark-content'}
         backgroundColor={theme.bgApp}
@@ -5221,12 +5226,10 @@ export const BoostCentreModule: React.FC<BoostCentreModuleProps> = ({
       {renderHeader()}
 
       <ScrollView
-        contentContainerStyle={[
-          styles.scrollContent,
-          isTablet && { maxWidth: 680, alignSelf: 'center', width: '100%' },
-        ]}
+        contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
       >
+        <ResponsiveContainer variant="standard" maxWidth={isTablet ? 920 : undefined} padded={false}>
         {route === 'home' && renderHomeScreen()}
         {route === 'hydration' && renderHydrationScreen()}
         {route === 'movement-landing' && renderMovementLanding()}
@@ -5237,6 +5240,7 @@ export const BoostCentreModule: React.FC<BoostCentreModuleProps> = ({
         {route === 'meditation-study' && renderMeditationList('study')}
         {route === 'eyecare' && renderEyeCareScreen()}
         {route === 'sleep' && renderSleepScreen()}
+        </ResponsiveContainer>
       </ScrollView>
 
       {/* Guided Player Overlay */}
@@ -5808,11 +5812,13 @@ export default function BoostScreen() {
   );
 
   return (
-    <BoostCentreModule
-      storageAdapter={storageAdapter}
-      initialTheme={scheme === 'dark' ? 'dark' : 'light'}
-      onExit={() => navigation.goBack()}
-    />
+    <Shell active="Boost" title="" scroll={false} tabletSidebarOnly>
+      <BoostCentreModule
+        storageAdapter={storageAdapter}
+        initialTheme={scheme === 'dark' ? 'dark' : 'light'}
+        onExit={() => navigation.goBack()}
+      />
+    </Shell>
   );
 }
 
@@ -6091,7 +6097,11 @@ const styles = StyleSheet.create({
     padding: 18,
   },
   modalCard: {
-    borderRadius: 22,
+    width: '100%',
+    maxWidth: 520,
+    maxHeight: '88%',
+    alignSelf: 'center',
+    borderRadius: 24,
     borderWidth: 1,
     padding: 20,
     gap: 14,

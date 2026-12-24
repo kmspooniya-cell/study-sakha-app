@@ -1,5 +1,16 @@
 import React from 'react';
-import { Pressable, Text, TextInput, View } from 'react-native';
+import { Pressable, Switch, Text, TextInput, useWindowDimensions, View } from 'react-native';
+import {
+  BREAKPOINTS,
+  getResponsiveLayoutInfo,
+} from '../study-sakha-design-system-native/src/theme/tokens/dimensions';
+
+export { BREAKPOINTS, getResponsiveLayoutInfo };
+
+export function useResponsiveLayout() {
+  const { width, height } = useWindowDimensions();
+  return getResponsiveLayoutInfo(width, height);
+}
 
 export const SSDSText = ({
   children,
@@ -81,6 +92,23 @@ export const useSSDSTheme = () => ({
       danger: '#C63636',
       dangerBackground: '#FDECEC',
     },
+    radius: {
+      xs: 6,
+      sm: 10,
+      md: 14,
+      lg: 18,
+      xl: 24,
+      '2xl': 28,
+      full: 999,
+    },
+    motion: {
+      reducedMotion: true,
+    },
+    shadows: {
+      elevation1: {},
+      elevation2: {},
+      elevation3: {},
+    },
   },
 });
 
@@ -106,6 +134,10 @@ export const SSDSConfirmationPattern = passthrough;
 export const SSDSEmptyState = passthrough;
 export const SSDSRow = passthrough;
 export const SSDSStack = passthrough;
+export const SSDSDivider = passthrough;
+export const SSDSSegmentedControl = passthrough;
+export const SSDSToast = passthrough;
+export const SSDSProgressBar = passthrough;
 export const SSDSSectionHeader = passthrough;
 export const SSDSScreenHeader = ({
   title,
@@ -135,6 +167,15 @@ export const SSDSScreenHeader = ({
     </View>
   );
 };
+export const SSDSSwitch = ({
+  value,
+  onValueChange,
+  disabled,
+  label: _label,
+  ...props
+}: React.ComponentProps<typeof Switch> & { label?: string }) => (
+  <Switch value={value} onValueChange={onValueChange} disabled={disabled} {...props} />
+);
 export const SSDSSearchInput = passthrough;
 export const SSDSTextInput = ({
   label: _label,

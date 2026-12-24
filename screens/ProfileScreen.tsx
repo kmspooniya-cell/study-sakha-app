@@ -20,6 +20,8 @@ import { File, Paths } from 'expo-file-system';
 import { useNavigation } from '@react-navigation/native';
 import type { AppNavigation } from '../lib/navigation';
 import { Shell, useLayout } from '../components/Shell';
+import { ResponsiveContainer, SplitView } from '../components/layout';
+import { useResponsiveLayout } from '../study-sakha-design-system-native/src/theme/tokens/dimensions';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   getExamCardWidth,
@@ -181,6 +183,7 @@ const AnimatedBottomSheet: React.FC<AnimatedBottomSheetProps> = ({
   children,
 }) => {
   const { height: screenHeight } = useWindowDimensions();
+  const { isTabletOrLarger, isShortViewport } = useResponsiveLayout();
   const screenHeightRef = useRef(screenHeight);
   screenHeightRef.current = screenHeight;
   const [mounted, setMounted] = useState(visible);
@@ -233,7 +236,12 @@ const AnimatedBottomSheet: React.FC<AnimatedBottomSheetProps> = ({
       statusBarTranslucent
       onRequestClose={onClose}
     >
-      <View style={styles.sheetOverlayRoot}>
+      <View
+        style={[
+          styles.sheetOverlayRoot,
+          isTabletOrLarger ? { justifyContent: 'center', paddingHorizontal: 24 } : undefined,
+        ]}
+      >
         <Pressable style={StyleSheet.absoluteFill} onPress={onClose}>
           <Animated.View
             style={[styles.sheetBackdrop, { opacity: backdropOpacity }]}
@@ -242,7 +250,10 @@ const AnimatedBottomSheet: React.FC<AnimatedBottomSheetProps> = ({
 
         <KeyboardAvoidingView
           behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-          style={styles.sheetKeyboardWrapper}
+          style={[
+            styles.sheetKeyboardWrapper,
+            isTabletOrLarger ? { justifyContent: 'center' } : undefined,
+          ]}
           pointerEvents="box-none"
         >
           <Animated.View
@@ -253,17 +264,27 @@ const AnimatedBottomSheet: React.FC<AnimatedBottomSheetProps> = ({
                 borderTopColor: tokens.colors.border,
                 borderTopLeftRadius: tokens.radius['2xl'],
                 borderTopRightRadius: tokens.radius['2xl'],
-                maxHeight: screenHeight * maxHeightRatio,
+                maxHeight: Math.round(screenHeight * (isShortViewport ? 0.92 : maxHeightRatio)),
+                ...(isTabletOrLarger
+                  ? {
+                      maxWidth: 520,
+                      width: '100%',
+                      alignSelf: 'center',
+                      borderRadius: tokens.radius['2xl'],
+                    }
+                  : {}),
                 transform: [{ translateY }],
               },
             ]}
           >
-            <View
-              style={[
-                styles.sheetHandle,
-                { backgroundColor: tokens.colors.borderStrong },
-              ]}
-            />
+            {!isTabletOrLarger ? (
+              <View
+                style={[
+                  styles.sheetHandle,
+                  { backgroundColor: tokens.colors.borderStrong },
+                ]}
+              />
+            ) : null}
             {children}
           </Animated.View>
         </KeyboardAvoidingView>
@@ -284,7 +305,12 @@ export default function StudySakhaProfileScreen() {
   } = useWindowDimensions();
   const profileContentMaxWidth = getProfileContentMaxWidth(profileViewportWidth);
   const isCompactPhone = profileViewportWidth < 380;
-  const { isMobile } = useLayout();
+  const { isMobile, isTabletOrLarger, isExpandedOrLarger, gutter } = useLayout();
+  const resolvedProfileMaxWidth = isExpandedOrLarger
+    ? 1120
+    : isTabletOrLarger
+      ? 760
+      : profileContentMaxWidth;
   const insets = useSafeAreaInsets();
   // Switch Exam Focus sheet grid: two columns on narrow mobile screens, three
   // columns only when the viewport is wide enough for every card to keep a
@@ -670,7 +696,13 @@ export default function StudySakhaProfileScreen() {
   // ============================================================================
 
   return (
-    <Shell active="Profile" title="" scroll={false} contentPadding={0}>
+    <Shell
+      active="Profile"
+      title=""
+      scroll={false}
+      contentPadding={0}
+      preferCollapsedSidebar={isExpandedOrLarger}
+    >
       <View style={[styles.safeArea, { backgroundColor: tokens.colors.background }]}>
         <ScrollView
           style={styles.scrollView}
@@ -680,6 +712,20 @@ export default function StudySakhaProfileScreen() {
           ]}
           showsVerticalScrollIndicator={false}
         >
+          <ResponsiveContainer
+            variant="wide"
+            maxWidth={resolvedProfileMaxWidth}
+            padded={false}
+          >
+            <SplitView
+              testID="profile-split-view"
+              splitAt="expanded"
+              leftRatio={0.4}
+              showDivider={false}
+              gap={gutter}
+              stackOnCompact
+              leftPane={
+                <View style={{ gap: 16 }}>
           {/* 1. SSDS HERO PROFILE BANNER */}
           <View
             testID="profile-hero-banner"
@@ -688,7 +734,6 @@ export default function StudySakhaProfileScreen() {
               tokens.shadows.elevation2,
               {
                 width: '100%',
-                maxWidth: profileContentMaxWidth,
                 alignSelf: 'center',
                 padding: isCompactPhone ? 14 : 20,
                 borderRadius: tokens.radius['2xl'],
@@ -1000,7 +1045,6 @@ export default function StudySakhaProfileScreen() {
               compact
               style={{
                 width: '100%',
-                maxWidth: profileContentMaxWidth,
                 alignSelf: 'center',
               }}
             >
@@ -1043,12 +1087,14 @@ export default function StudySakhaProfileScreen() {
               </View>
             </SSDSCard>
           )}
-
+                </View>
+              }
+              rightPane={
+                <View style={{ gap: 16 }}>
           {/* 3. SSDS SEGMENTED TAB BAR */}
           <View
             style={{
               width: '100%',
-              maxWidth: profileContentMaxWidth,
               alignSelf: 'center',
             }}
           >
@@ -1068,7 +1114,6 @@ export default function StudySakhaProfileScreen() {
           <View
             style={{
               width: '100%',
-              maxWidth: profileContentMaxWidth,
               alignSelf: 'center',
             }}
           >
@@ -1712,6 +1757,10 @@ export default function StudySakhaProfileScreen() {
               </SSDSButton>
             </View>
           </View>
+                </View>
+              }
+            />
+          </ResponsiveContainer>
         </ScrollView>
 
         {/* ==================== FLOATING TOAST NOTIFICATION ==================== */}

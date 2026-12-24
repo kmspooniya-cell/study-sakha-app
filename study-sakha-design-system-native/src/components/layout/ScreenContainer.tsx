@@ -15,6 +15,7 @@ import {
 } from 'react-native';
 import { SafeAreaView, Edge } from 'react-native-safe-area-context';
 import { useTheme } from '../../theme/ThemeProvider';
+import { useResponsiveLayout } from '../../theme/tokens/dimensions';
 
 export interface ScreenContainerProps {
   children?: React.ReactNode;
@@ -22,6 +23,8 @@ export interface ScreenContainerProps {
   padding?: boolean;
   maxWidth?: number;
   safeAreaEdges?: Edge[];
+  /** Apply left/right safe-area insets for landscape cutouts; disable when wrapped by Shell. */
+  applyHorizontalSafeArea?: boolean;
   keyboardAvoiding?: boolean;
   keyboardVerticalOffset?: number;
   style?: StyleProp<ViewStyle>;
@@ -33,15 +36,18 @@ export function ScreenContainer({
   scrollable = false,
   padding = true,
   maxWidth,
-  safeAreaEdges = ['left', 'right'],
+  safeAreaEdges,
+  applyHorizontalSafeArea = true,
   keyboardAvoiding = false,
   keyboardVerticalOffset = 0,
   style,
   contentContainerStyle,
 }: ScreenContainerProps) {
   const { tokens } = useTheme();
+  const { contentPadding } = useResponsiveLayout();
   const resolvedMaxWidth = maxWidth ?? tokens.dimensions.contentMaxWidth;
-  const pad = padding ? tokens.spacing.screenPadding : 0;
+  const pad = padding ? Math.max(tokens.spacing.screenPadding, contentPadding) : 0;
+  const resolvedEdges: Edge[] = safeAreaEdges ?? (applyHorizontalSafeArea ? ['left', 'right'] : []);
 
   const innerContent = scrollable ? (
     <ScrollView
@@ -88,7 +94,7 @@ export function ScreenContainer({
 
   return (
     <SafeAreaView
-      edges={safeAreaEdges}
+      edges={resolvedEdges}
       style={[styles.flex, { backgroundColor: tokens.colors.background }, style]}
     >
       {body}

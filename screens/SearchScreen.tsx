@@ -178,7 +178,7 @@ export default function SearchScreen() {
       title="Search"
       subtitle="One query across notes, books, PYQs, tests and current affairs"
     >
-      <View style={{ width: '100%', maxWidth: 960, alignSelf: 'center' }}>
+      <View style={{ width: '100%', maxWidth: 840, alignSelf: 'center' }}>
         <SSDSSearchInput
           value={query}
           onChangeText={setQuery}

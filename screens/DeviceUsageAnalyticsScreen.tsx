@@ -36,6 +36,9 @@ import {
   Image,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { Shell } from '../components/Shell';
+import { ResponsiveContainer } from '../components/layout';
+import { useResponsiveLayout } from '../study-sakha-design-system-native/src/theme/tokens/dimensions';
 import { useFocusEffect } from '@react-navigation/native';
 import Svg, {
   Circle,
@@ -1307,8 +1310,7 @@ export const DeviceUsageAnalyticsScreen: React.FC<DeviceUsageAnalyticsScreenProp
   const insets = useSafeAreaInsets();
   const { state } = useStore();
   const { scheme, colors } = useTheme();
-  const { width: windowWidth } = useWindowDimensions();
-  const isTablet = windowWidth >= 768;
+  const { isTabletOrLarger: isTablet, isExpandedOrLarger, isShortViewport, height, gutter } = useResponsiveLayout();
 
   const isDark = scheme === 'dark';
   const baseTheme = isDark ? DARK_THEME : LIGHT_THEME;
@@ -2255,8 +2257,16 @@ export const DeviceUsageAnalyticsScreen: React.FC<DeviceUsageAnalyticsScreenProp
 
     return (
       <View style={{ gap: 14 }}>
+        <View
+          testID="device-usage-bento"
+          style={{
+            flexDirection: isExpandedOrLarger ? 'row' : 'column',
+            gap: isExpandedOrLarger ? gutter : 14,
+            alignItems: isExpandedOrLarger ? 'stretch' : undefined,
+          }}
+        >
         {/* Card 1: Screen Time Overview */}
-        <View style={cardStyle}>
+        <View style={[cardStyle, isExpandedOrLarger ? { flex: 1, minWidth: 0 } : undefined]}>
           <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12 }}>
             <View style={{ flex: 1 }}>
               <Text style={{ fontSize: 11, fontWeight: '700', letterSpacing: 0.8, color: theme.textMuted, textTransform: 'uppercase' }}>
@@ -2337,7 +2347,7 @@ export const DeviceUsageAnalyticsScreen: React.FC<DeviceUsageAnalyticsScreenProp
         </View>
 
         {/* Card 2: Usage Distribution Donut with Top-Right Category | Apps Horizontal Toggle */}
-        <View style={cardStyle}>
+        <View style={[cardStyle, isExpandedOrLarger ? { flex: 1, minWidth: 0 } : undefined]}>
           <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8, marginBottom: 16 }}>
             <View style={{ flex: 1 }}>
               <Text style={{ fontSize: 15, fontWeight: '700', color: theme.text }}>
@@ -2466,6 +2476,7 @@ export const DeviceUsageAnalyticsScreen: React.FC<DeviceUsageAnalyticsScreenProp
         </View>
 
         {/* Card 3: Hourly / Weekly / 30-Day Interactive Screen Time Bar Chart */}
+        </View>
         <View style={cardStyle}>
           <View style={{ gap: 8, marginBottom: 14 }}>
             <View>
@@ -4135,6 +4146,7 @@ export const DeviceUsageAnalyticsScreen: React.FC<DeviceUsageAnalyticsScreenProp
   const edgeStateContent = view === 'dashboard' ? renderGlobalEdgeState() : null;
 
   return (
+    <Shell active="DeviceUsageAnalytics" title="" scroll={false} tabletSidebarOnly>
     <View style={{ flex: 1, backgroundColor: theme.bg }}>
       <StatusBar
         barStyle={theme.isDark ? 'light-content' : 'dark-content'}
@@ -4268,12 +4280,11 @@ export const DeviceUsageAnalyticsScreen: React.FC<DeviceUsageAnalyticsScreenProp
           paddingHorizontal: 14,
           paddingTop: 14,
           paddingBottom: Math.max(insets.bottom, 24) + 16,
-          maxWidth: 960,
           width: '100%',
-          alignSelf: 'center',
           gap: 14,
         }}
       >
+        <ResponsiveContainer variant="wide" maxWidth={1120} padded={false} contentStyle={{ gap: 14 }}>
         <View style={{ gap: 14 }}>
           {view === 'dashboard' && (
             <>
@@ -4361,6 +4372,7 @@ export const DeviceUsageAnalyticsScreen: React.FC<DeviceUsageAnalyticsScreenProp
           {view === 'app-detail' && renderAppDetailView()}
           {view === 'permissions' && renderPermissionsView()}
         </View>
+        </ResponsiveContainer>
       </ScrollView>
 
       {/* ================================================================= */}
@@ -4456,12 +4468,24 @@ export const DeviceUsageAnalyticsScreen: React.FC<DeviceUsageAnalyticsScreenProp
         animationType="slide"
         onRequestClose={() => setCategoryModalOpen(false)}
       >
-        <View style={styles.modalBackdrop}>
+        <View
+          style={[
+            styles.modalBackdrop,
+            isTablet ? { justifyContent: 'center', paddingHorizontal: 24 } : undefined,
+          ]}
+        >
           <Pressable style={StyleSheet.absoluteFill} onPress={() => setCategoryModalOpen(false)} />
           <View
             style={[
               styles.bottomSheet,
-              { backgroundColor: theme.surface, borderColor: theme.border, maxHeight: '84%' },
+              {
+                backgroundColor: theme.surface,
+                borderColor: theme.border,
+                maxHeight: Math.round(height * (isShortViewport ? 0.92 : 0.84)),
+                ...(isTablet
+                  ? { maxWidth: 540, width: '100%', alignSelf: 'center', borderRadius: 24 }
+                  : {}),
+              },
             ]}
           >
             <View style={[styles.sheetHeader, { borderBottomColor: theme.border }]}>
@@ -4577,12 +4601,26 @@ export const DeviceUsageAnalyticsScreen: React.FC<DeviceUsageAnalyticsScreenProp
         animationType="slide"
         onRequestClose={() => setFocusLockModalOpen(false)}
       >
-        <View style={styles.modalBackdrop}>
+        <View
+          style={[
+            styles.modalBackdrop,
+            isTablet ? { justifyContent: 'center', paddingHorizontal: 24 } : undefined,
+          ]}
+        >
           <Pressable style={StyleSheet.absoluteFill} onPress={() => setFocusLockModalOpen(false)} />
           <View
             style={[
               styles.bottomSheet,
-              { backgroundColor: theme.surface, borderColor: theme.border, padding: 20, gap: 14 },
+              {
+                backgroundColor: theme.surface,
+                borderColor: theme.border,
+                padding: 20,
+                gap: 14,
+                maxHeight: Math.round(height * (isShortViewport ? 0.92 : 0.84)),
+                ...(isTablet
+                  ? { maxWidth: 540, width: '100%', alignSelf: 'center', borderRadius: 24 }
+                  : {}),
+              },
             ]}
           >
             <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
@@ -4693,6 +4731,7 @@ export const DeviceUsageAnalyticsScreen: React.FC<DeviceUsageAnalyticsScreenProp
         })}
       </View>
     </View>
+    </Shell>
   );
 };
 

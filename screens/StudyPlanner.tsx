@@ -13,6 +13,8 @@ import {
 import Ionicons from '@expo/vector-icons/Ionicons';
 import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
 import { Shell } from '../components/Shell';
+import { ResponsiveContainer } from '../components/layout';
+import { useResponsiveLayout } from '../study-sakha-design-system-native/src/theme/tokens/dimensions';
 import {
   NativeDatePicker,
   NativeTimePicker,
@@ -591,7 +593,7 @@ function SectionCard({
 export default function StudyPlanner({ embedded = false }: { embedded?: boolean }) {
   const { colors: themeColors, scheme } = useTheme();
   const { state, dispatch } = useStore();
-  const { width } = useWindowDimensions();
+  const { width, isTabletOrLarger, isExpandedOrLarger, isShortViewport } = useResponsiveLayout();
   const today = useMemo(() => formatLocalDate(new Date()), []);
   const isDark = scheme === 'dark';
   const palette: Palette = {
@@ -1773,7 +1775,7 @@ export default function StudyPlanner({ embedded = false }: { embedded?: boolean 
           onRequestClose={() => setPickerModal((modal) => ({ ...modal, visible: false }))}
         >
           <View style={styles.modalOverlay}>
-            <View style={[styles.modalCard, { backgroundColor: palette.card, borderColor: palette.border }]}>
+            <View style={[styles.modalCard, { backgroundColor: palette.card, borderColor: palette.border, maxWidth: 520, maxHeight: isShortViewport ? '92%' : '85%' }]}>
               <View style={styles.modalHeader}>
                 <Text style={[styles.modalTitle, { color: palette.text }]}>{pickerModal.title}</Text>
                 <Pressable
@@ -1853,7 +1855,7 @@ export default function StudyPlanner({ embedded = false }: { embedded?: boolean 
           onRequestClose={() => setProModal({ visible: false, feature: '' })}
         >
           <View style={styles.modalOverlay}>
-            <View style={[styles.modalCard, { backgroundColor: palette.card, borderColor: palette.border }]}>
+            <View style={[styles.modalCard, { backgroundColor: palette.card, borderColor: palette.border, maxWidth: 520, maxHeight: isShortViewport ? '92%' : '85%' }]}>
               <View style={[styles.proIcon, { backgroundColor: palette.softBlue }]}>
                 <MaterialCommunityIcons name="crown" size={24} color={palette.blue} />
               </View>
@@ -1893,9 +1895,18 @@ export default function StudyPlanner({ embedded = false }: { embedded?: boolean 
         title="Study Planner"
         subtitle="Plan your tasks, classes, exams and activities"
         scroll={false}
+        preferCollapsedSidebar={isExpandedOrLarger}
         contentPadding={0}
       >
-        {screenContent}
+        <ResponsiveContainer
+          variant={isExpandedOrLarger ? 'wide' : isTabletOrLarger ? 'narrow' : 'full'}
+          maxWidth={isExpandedOrLarger ? 1040 : isTabletOrLarger ? 780 : undefined}
+          padded={false}
+          style={{ flex: 1 }}
+          contentStyle={{ flex: 1 }}
+        >
+          {screenContent}
+        </ResponsiveContainer>
       </Shell>
     );
 }

@@ -40,7 +40,7 @@ export default function BookReaderScreen() {
   const route = useRoute<AppRoute<'BookReader'>>();
   const { state, dispatch } = useStore();
   const resources = useMemo(() => getResources(state.managedContent), [state.managedContent]);
-  const { isMobile, isDesktop } = useLayout();
+  const { isMobile, isExpandedOrLarger } = useLayout();
   const book =
     resources.find((r) => r.id === route.params?.resourceId) ??
     resources.find((r) => r.type === 'book')!;
@@ -93,7 +93,7 @@ export default function BookReaderScreen() {
   return (
     <SafeAreaView
       style={{ flex: 1, backgroundColor: tokens.colors.background }}
-      edges={['top', 'bottom']}
+      edges={['top', 'bottom', 'left', 'right']}
     >
       <DetailHeader
         title={book.title}
@@ -220,7 +220,7 @@ export default function BookReaderScreen() {
 
           <View
             style={{
-              flexDirection: isDesktop ? 'row' : 'column',
+              flexDirection: isExpandedOrLarger ? 'row' : 'column',
               gap: 16,
               marginTop: 16,
             }}
@@ -345,9 +345,10 @@ export default function BookReaderScreen() {
           </View>
 
           <ScrollView
+            testID="book-reader-prose"
             contentContainerStyle={{
               padding: isMobile ? 20 : 36,
-              maxWidth: 760,
+              maxWidth: 720,
               width: '100%',
               alignSelf: 'center',
               paddingBottom: 40,

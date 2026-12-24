@@ -61,6 +61,9 @@ import { dayKey, getUserScopedStorageKey, useStore } from '../lib/store';
 import { radii, spacing, useTheme } from '../lib/theme';
 import { SSDSButton, SSDSIcon, SSDSIconButton, SSDSText as SDSBaseText, useSSDSTheme } from '../lib/ssds';
 import type { TypographyVariant } from '../study-sakha-design-system-native/src/theme/tokens/typography';
+import { Shell } from '../components/Shell';
+import { ResponsiveContainer, SplitView } from '../components/layout';
+import { useResponsiveLayout } from '../study-sakha-design-system-native/src/theme/tokens/dimensions';
 
 function Text({ style, ...props }: TextProps) {
 const fontSize = StyleSheet.flatten(style)?.fontSize;
@@ -906,6 +909,7 @@ onThemeChange,
 todayStats = EMPTY_TODAY_STATS,
 initialScreen,
 }) => {
+const { isTabletOrLarger, isExpandedOrLarger, isLarge, isShortViewport } = useResponsiveLayout();
 const { state, dispatch } = useJournalStore();
 const { tokens } = useSSDSTheme();
 const { entries, settings, hydrated } = state;
@@ -2596,8 +2600,9 @@ Complete Reflection
 <SafeAreaView style={{ flex: 1, backgroundColor: colors.surface }}>
 <KeyboardAvoidingView
 style={{ flex: 1, padding: 18 }}
-behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+behavior={Platform.OS === 'ios' ? 'padding' : undefined}
 >
+<ResponsiveContainer variant="reading" padded={false} style={{ flex: 1 }} contentStyle={{ flex: 1 }}>
 <View style={[styles.rowBetween, { paddingBottom: 12, borderBottomWidth: 1, borderBottomColor: colors.border }]}>
 <View>
 <Text style={[styles.bold15, { color: colors.text }]}>Your Personal Diary</Text>
@@ -2627,6 +2632,7 @@ style={{ flex: 1, fontSize: 15, lineHeight: 23, color: colors.text, paddingVerti
 </View>
 <Text style={[styles.metaSmall, { color: colors.textMuted }]}>{dailyForm.diary.length} characters</Text>
 </View>
+</ResponsiveContainer>
 </KeyboardAvoidingView>
 </SafeAreaView>
 </Modal>
@@ -3513,23 +3519,74 @@ showToast('Incorrect PIN. Try again.', 'danger');
 ROOT RENDER
 -------------------------------------------------------------------------- */
 return (
-<SafeAreaView style={[styles.safe, { backgroundColor: colors.bg }]}>
+<Shell active="StudyJournal" title="" scroll={false} tabletSidebarOnly preferCollapsedSidebar>
+<SafeAreaView
+edges={isTabletOrLarger ? ['top', 'right', 'bottom'] : ['top', 'right', 'bottom', 'left']}
+style={[styles.safe, { backgroundColor: colors.bg }]}
+>
 <StatusBar
 barStyle={activeTheme === 'dark' ? 'light-content' : 'dark-content'}
 backgroundColor={colors.surface}
 />
 {renderHeader()}
+{isExpandedOrLarger ? (
+<SplitView
+testID="journal-split-view"
+splitAt="expanded"
+leftWidth={isLarge ? 360 : 310}
+minLeftWidth={290}
+maxLeftWidth={390}
+showDivider
+leftPane={
+<View style={{ flex: 1, minHeight: 0 }}>
+<View style={{ flexDirection: 'row', gap: 6, paddingHorizontal: 12, paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: colors.border }}>
+{(
+[
+{ id: 'home', label: 'Journal' },
+{ id: 'calendar', label: 'Calendar' },
+{ id: 'insights', label: 'Insights' },
+{ id: 'settings', label: 'Settings' },
+] as { id: JournalScreenName; label: string }[]
+).map((tab) => {
+const active = screen === tab.id || (tab.id === 'home' && screen === 'detail');
+return (
+<Pressable
+key={tab.id}
+onPress={() => navigate(tab.id)}
+style={{
+flex: 1,
+minHeight: 34,
+borderRadius: 10,
+alignItems: 'center',
+justifyContent: 'center',
+backgroundColor: active ? colors.primaryLight : colors.surfaceSubtle,
+}}
+>
+<Text style={{ fontSize: 11.5, fontWeight: active ? '700' : '500', color: active ? colors.primary : colors.textMuted }}>
+{tab.label}
+</Text>
+</Pressable>
+);
+})}
+</View>
+<ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingBottom: 24 }} showsVerticalScrollIndicator={false}>
+{screen === 'calendar' ? renderHome() : renderCalendar()}
+</ScrollView>
+</View>
+}
+rightPane={
 <KeyboardAvoidingView
 style={{ flex: 1 }}
-behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+behavior={Platform.OS === 'ios' ? 'padding' : undefined}
 keyboardVerticalOffset={Platform.OS === 'ios' ? 64 : 0}
 >
 <Animated.ScrollView
 style={{ flex: 1, opacity: fadeAnim }}
-contentContainerStyle={{ paddingBottom: 32 }}
+contentContainerStyle={{ paddingBottom: isShortViewport ? 16 : 32 }}
 keyboardShouldPersistTaps="handled"
 showsVerticalScrollIndicator={false}
 >
+<ResponsiveContainer variant="reading" padded={false}>
 {screen === 'sakha_home' && renderSakhaHome()}
 {screen === 'home' && renderHome()}
 {screen === 'quick' && renderQuickReflection()}
@@ -3539,9 +3596,40 @@ showsVerticalScrollIndicator={false}
 {screen === 'calendar' && renderCalendar()}
 {screen === 'insights' && renderInsights()}
 {screen === 'settings' && renderSettings()}
+</ResponsiveContainer>
+</Animated.ScrollView>
+</KeyboardAvoidingView>
+}
+/>
+) : (
+<>
+<KeyboardAvoidingView
+style={{ flex: 1 }}
+behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+keyboardVerticalOffset={Platform.OS === 'ios' ? 64 : 0}
+>
+<Animated.ScrollView
+style={{ flex: 1, opacity: fadeAnim }}
+contentContainerStyle={{ paddingBottom: isShortViewport ? 16 : 32 }}
+keyboardShouldPersistTaps="handled"
+showsVerticalScrollIndicator={false}
+>
+<ResponsiveContainer variant="narrow" maxWidth={760} padded={false}>
+{screen === 'sakha_home' && renderSakhaHome()}
+{screen === 'home' && renderHome()}
+{screen === 'quick' && renderQuickReflection()}
+{screen === 'daily' && renderDailyReflection()}
+{screen === 'confirmation' && renderConfirmation()}
+{screen === 'detail' && renderDetail()}
+{screen === 'calendar' && renderCalendar()}
+{screen === 'insights' && renderInsights()}
+{screen === 'settings' && renderSettings()}
+</ResponsiveContainer>
 </Animated.ScrollView>
 </KeyboardAvoidingView>
 {renderBottomNav()}
+</>
+)}
 {/* Toast Overlay */}
 {toast && (
 <View
@@ -3708,6 +3796,7 @@ style={[styles.pinKey, { backgroundColor: colors.surfaceSubtle, borderColor: col
 </SafeAreaView>
 </Modal>
 </SafeAreaView>
+</Shell>
 );
 };
 /* ============================================================================

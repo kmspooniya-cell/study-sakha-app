@@ -146,6 +146,12 @@ module.exports = function withAlarmEngine(config) {
       $: { 'android:name': '.AlarmPlaybackService', 'android:enabled': 'true', 'android:exported': 'false', 'android:foregroundServiceType': 'mediaPlayback' },
     });
     application.activity = application.activity ?? [];
+    const mainActivity = application.activity.find(
+      (item) => item.$?.['android:name'] === '.MainActivity' || item.$?.['android:name']?.endsWith('.MainActivity')
+    );
+    if (mainActivity?.$) {
+      mainActivity.$['android:resizeableActivity'] = 'true';
+    }
     addComponent(application.activity, '.AlarmRingingActivity', {
       $: {
         'android:name': '.AlarmRingingActivity',
@@ -155,7 +161,6 @@ module.exports = function withAlarmEngine(config) {
         'android:excludeFromRecents': 'true',
         'android:showWhenLocked': 'true',
         'android:turnScreenOn': 'true',
-        'android:screenOrientation': 'portrait',
         'android:theme': '@style/Theme.AppCompat.NoActionBar',
       },
     });

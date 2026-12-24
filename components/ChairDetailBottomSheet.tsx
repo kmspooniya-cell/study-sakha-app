@@ -6,7 +6,7 @@ import {
   View,
 } from 'react-native';
 import { X, BookOpen, Timer, Square, Pause, Play, ShieldCheck, GraduationCap, Clock } from 'lucide-react-native';
-import { BottomSheet } from './BottomSheet';
+import { AdaptiveModal } from './layout';
 import type { StudyMember } from '../lib/smartStudyRoomTypes';
 import { formatDuration, formatTargetDuration } from '../lib/smartStudyRoom';
 
@@ -47,7 +47,13 @@ export const ChairDetailBottomSheet: React.FC<ChairDetailBottomSheetProps> = ({
     : 'Available';
 
   return (
-    <BottomSheet isOpen={isOpen} onClose={onClose} isDark={isDark}>
+    <AdaptiveModal
+      visible={isOpen}
+      onClose={onClose}
+      tabletPresentation="sideSheet"
+      size="sm"
+      testID="smart-room-chair-sheet"
+    >
       <View style={styles.detailHeader}>
         <View style={styles.detailProfileLeft}>
           <View
@@ -478,7 +484,7 @@ export const ChairDetailBottomSheet: React.FC<ChairDetailBottomSheetProps> = ({
           </Text>
         </View>
       )}
-    </BottomSheet>
+    </AdaptiveModal>
   );
 };
 

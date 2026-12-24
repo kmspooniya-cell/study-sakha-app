@@ -93,6 +93,9 @@ import { readFocusLockSnapshot } from '../lib/focusLockSnapshot';
 import { requestNotificationPermission } from '../lib/notifications';
 import { PreferredSubjectsManager } from '../components/PreferredSubjectsManager';
 import { HelpFeedbackModal } from '../components/HelpFeedbackModal';
+import { Shell } from '../components/Shell';
+import { ResponsiveContainer } from '../components/layout';
+import { useResponsiveLayout } from '../study-sakha-design-system-native/src/theme/tokens/dimensions';
 import { supabase, supabaseConfigured } from '../lib/supabase';
 import appConfig from '../app.json';
 import {
@@ -587,10 +590,8 @@ export function SettingsScreen() {
       : STORAGE_KEY,
     [state.user?.id],
   );
-  const { width } = useWindowDimensions();
+  const { width, isTabletOrLarger: isTablet, isExpandedOrLarger: isDesktop } = useResponsiveLayout();
   const systemColorScheme = useColorScheme();
-  const isTablet = width >= 768;
-  const isDesktop = width >= 1024;
 
   const [storedSettings, setStoredSettings] = useState<SettingsState>(() => getDefaultSettings(state.user));
   const [focusLockDeviceStatus, setFocusLockDeviceStatus] = useState<BlockingStatus | null>(null);
@@ -4632,7 +4633,11 @@ export function SettingsScreen() {
      9. RESPONSIVE SHELL (STICKY HEADER + DESKTOP SIDEBAR + VIEWPORT + MODALS)
      -------------------------------------------------------------------------- */
   return (
-    <SafeAreaView style={[styles.safeArea, { backgroundColor: colors.bg }]}>
+    <Shell active="Settings" title="" scroll={false} tabletSidebarOnly preferCollapsedSidebar>
+    <SafeAreaView
+      edges={isTablet ? ['top', 'right', 'bottom'] : ['top', 'right', 'bottom', 'left']}
+      style={[styles.safeArea, { backgroundColor: colors.bg }]}
+    >
       <StatusBar barStyle={isDark ? 'light-content' : 'dark-content'} backgroundColor={colors.headerBg} />
 
       {/* Sticky Top Header (hidden on Subject Preferences which uses its own minimal header) */}
@@ -4790,13 +4795,21 @@ export function SettingsScreen() {
 
         {/* Primary Content Area */}
         <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1 }}>
-          {searchQuery.trim().length > 0
-            ? renderSearchResults()
-            : navLevel === 3
-            ? renderDetailScreen()
-            : navLevel === 2
-            ? renderCategoryScreen()
-            : renderHome()}
+          <ResponsiveContainer
+            variant={isDesktop ? 'full' : 'form'}
+            maxWidth={isDesktop ? undefined : 720}
+            padded={false}
+            style={{ flex: 1 }}
+            contentStyle={{ flex: 1 }}
+          >
+            {searchQuery.trim().length > 0
+              ? renderSearchResults()
+              : navLevel === 3
+              ? renderDetailScreen()
+              : navLevel === 2
+              ? renderCategoryScreen()
+              : renderHome()}
+          </ResponsiveContainer>
         </KeyboardAvoidingView>
       </View>
 
@@ -4926,6 +4939,7 @@ export function SettingsScreen() {
         </View>
       </Modal>
     </SafeAreaView>
+    </Shell>
   );
 }
 
@@ -5313,8 +5327,9 @@ const styles = StyleSheet.create({
   },
   modalBox: {
     width: '100%',
-    maxWidth: 420,
-    borderRadius: 18,
+    maxWidth: 520,
+    maxHeight: '88%',
+    borderRadius: 24,
     borderWidth: 1,
     padding: 20,
   },

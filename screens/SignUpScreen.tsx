@@ -1,6 +1,7 @@
 import { useNavigation } from '@react-navigation/native';
 import type { AuthNavigation } from '../lib/navigation';
 import { AlertCircle, ArrowRight, Lock, Mail, User } from 'lucide-react-native';
+import { LinearGradient } from 'expo-linear-gradient';
 import React, { useState } from 'react';
 import { KeyboardAvoidingView, Platform, Pressable, ScrollView, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -24,7 +25,8 @@ export default function SignUpScreen() {
   const { tokens } = useSSDSTheme();
   const nav = useNavigation<AuthNavigation>();
   const { signUp } = useStore();
-  const { isMobile } = useLayout();
+  const { isMobile, isExpandedOrLarger, isLandscape, width } = useLayout();
+  const showTwoPane = isExpandedOrLarger || (isLandscape && width >= 720);
   const [name, setName] = useState('');
   const [username, setUsername] = useState('');
   const [email, setEmail] = useState('');
@@ -57,25 +59,71 @@ export default function SignUpScreen() {
   return (
     <SafeAreaView
       style={{ flex: 1, backgroundColor: tokens.colors.background }}
-      edges={['top', 'bottom']}
+      edges={['top', 'bottom', 'left', 'right']}
     >
       <KeyboardAvoidingView
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
         style={{ flex: 1 }}
       >
-        <ScrollView
-          contentContainerStyle={{
-            padding: isMobile ? 18 : 40,
-            flexGrow: 1,
-            justifyContent: 'center',
-          }}
-          showsVerticalScrollIndicator={false}
-          keyboardShouldPersistTaps="handled"
-        >
-          <View style={{ width: '100%', maxWidth: 560, alignSelf: 'center' }}>
-            <View style={{ alignItems: isMobile ? 'center' : 'flex-start', marginBottom: 18 }}>
-              <Logo size={38} />
-            </View>
+        <View style={{ flex: 1, flexDirection: 'row' }}>
+          {showTwoPane ? (
+            <LinearGradient
+              colors={['#151525', '#1E1B36']}
+              start={{ x: 0, y: 0 }}
+              end={{ x: 1, y: 1 }}
+              testID="signup-brand-pane"
+              style={{
+                flex: 1,
+                padding: 48,
+                justifyContent: 'space-between',
+                overflow: 'hidden',
+                position: 'relative',
+              }}
+            >
+              <View
+                style={{
+                  position: 'absolute',
+                  top: -80,
+                  right: -80,
+                  width: 280,
+                  height: 280,
+                  borderRadius: 140,
+                  backgroundColor: 'rgba(139, 92, 246, 0.16)',
+                }}
+              />
+              <Logo size={40} />
+              <View style={{ gap: 14 }}>
+                <SSDSText variant="ScreenTitle" style={{ color: '#F5F4FA', lineHeight: 36 }}>
+                  Build your{"\n"}exam streak.
+                </SSDSText>
+                <SSDSText
+                  variant="BodySecondary"
+                  style={{ color: '#9D9BB4', fontSize: 15, lineHeight: 22 }}
+                >
+                  Personalised study planner, mock tests, and Sakha AI mentor in one calm workspace.
+                </SSDSText>
+              </View>
+              <SSDSText variant="Caption" style={{ color: '#6E6B86' }}>
+                Study Sakha · Exam Companion
+              </SSDSText>
+            </LinearGradient>
+          ) : null}
+          <ScrollView
+            style={{ flex: 1 }}
+            contentContainerStyle={{
+              padding: isMobile ? 18 : 40,
+              flexGrow: 1,
+              justifyContent: 'center',
+            }}
+            showsVerticalScrollIndicator={false}
+            keyboardShouldPersistTaps="handled"
+          >
+            <View style={{ width: '100%', maxWidth: 520, alignSelf: 'center' }}>
+              {!showTwoPane ? (
+                <View style={{ alignItems: isMobile ? 'center' : 'flex-start', marginBottom: 18 }}>
+                  <Logo size={38} />
+                </View>
+              ) : null}
             <SSDSSurface variant="elevated" radius="lg" padding={isMobile ? 18 : 28}>
               <SSDSStack gap={16}>
                 <View>
@@ -222,6 +270,7 @@ export default function SignUpScreen() {
             </SSDSSurface>
           </View>
         </ScrollView>
+        </View>
       </KeyboardAvoidingView>
     </SafeAreaView>
   );

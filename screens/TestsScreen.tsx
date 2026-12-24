@@ -19,6 +19,7 @@ import {
 import React, { useMemo, useState } from 'react';
 import { Pressable, View } from 'react-native';
 import { Shell } from '../components/Shell';
+import { ResponsiveContainer, ResponsiveGrid } from '../components/layout';
 import {
   SSDSBadge,
   SSDSButton,
@@ -205,18 +206,22 @@ export default function TestsScreen() {
 
   return (
     <Shell active="Tests" title="Tests" subtitle="Choose an exam or practice category">
-      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10 }}>
-        {TEST_CATEGORIES.map((category) => {
+      <ResponsiveContainer variant="wide" maxWidth={1200} padded={false}>
+      <ResponsiveGrid
+        testID="tests-categories-grid"
+        items={TEST_CATEGORIES}
+        columns={{ compact: 2, medium: 2, expanded: 3, large: 4 }}
+        gap={10}
+        keyExtractor={(category) => category.id}
+        renderItem={(category) => {
           const isActive = selectedCategory === category.id;
           return (
             <Pressable
-              key={category.id}
               onPress={() => setSelectedCategory(isActive ? null : category.id)}
               accessibilityRole="button"
               accessibilityState={{ selected: isActive }}
               style={({ pressed }) => ({
-                width: '47.5%',
-                flexGrow: 1,
+                width: '100%',
                 borderRadius: 18,
                 borderWidth: 1,
                 borderColor: isActive
@@ -258,8 +263,8 @@ export default function TestsScreen() {
               </SSDSText>
             </Pressable>
           );
-        })}
-      </View>
+        }}
+      />
 
       {selectedCategory && selected ? (
         <SSDSStack gap={16} style={{ marginTop: 20 }}>
@@ -315,6 +320,7 @@ export default function TestsScreen() {
           )}
         </SSDSStack>
       ) : null}
+      </ResponsiveContainer>
     </Shell>
   );
 }

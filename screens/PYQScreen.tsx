@@ -37,7 +37,7 @@ export default function PYQScreen() {
   const nav = useNavigation<AppNavigation>();
   const route = useRoute<AppRoute<'PYQ'>>();
   const { state, dispatch } = useStore();
-  const { isMobile } = useLayout();
+  const { isMobile, isExpandedOrLarger } = useLayout();
   const [exam, setExam] = useState<ExamId | 'all'>(route.params?.exam ?? 'all');
   const [subject, setSubject] = useState<string>(route.params?.subject ?? 'all');
   const [year, setYear] = useState<number | 'all'>('all');
@@ -426,7 +426,7 @@ export default function PYQScreen() {
         contentContainerStyle={{
           padding: isMobile ? 16 : 24,
           paddingBottom: 24,
-          maxWidth: 980,
+          maxWidth: isExpandedOrLarger ? 820 : 760,
           width: '100%',
           alignSelf: 'center',
         }}

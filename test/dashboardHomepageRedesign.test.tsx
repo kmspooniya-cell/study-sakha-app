@@ -1,6 +1,7 @@
 import React from 'react';
 import { beforeEach, describe, expect, it, jest } from '@jest/globals';
 import { fireEvent, render } from '@testing-library/react-native';
+import { Dimensions } from 'react-native';
 
 jest.mock('../lib/ssds', () => require('./ssdsScreenMocks'));
 jest.mock(
@@ -173,6 +174,7 @@ describe('DashboardScreen Gemini Homepage', () => {
     ];
     mockExams = undefined;
     mockPrimaryExamId = undefined;
+    jest.spyOn(Dimensions, 'get').mockReturnValue({ width: 390, height: 844, scale: 2, fontScale: 1 });
   });
 
   it('renders production greeting, stats, the six-action orbit, and Shell navigation', () => {
