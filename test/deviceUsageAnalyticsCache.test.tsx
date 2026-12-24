@@ -458,4 +458,60 @@ describe('DeviceUsageAnalyticsScreen session-based loading and lifecycle', () =>
 
     screen.unmount();
   });
+
+  it('renders Today immediately when ready while slower historical periods are still loading', async () => {
+    mockGetPermissionState.mockResolvedValue({
+      usageAccess: true,
+      notificationAccess: true,
+      android: true,
+    });
+
+    let resolve30Days: ((val: NativeAnalyticsSnapshot) => void) | null = null;
+    mockGetSnapshot.mockImplementation((period: string) => {
+      if (period === '30days') {
+        return new Promise<NativeAnalyticsSnapshot>((resolve) => {
+          resolve30Days = resolve;
+        });
+      }
+      const mins = period === 'today' ? 45 : period === 'yesterday' ? 90 : 310;
+      return Promise.resolve({
+        android: true,
+        usageAccess: true,
+        notificationAccess: true,
+        isHistoryPartial: false,
+        current: makePeriod(period, mins, 5, period === 'today' ? 'Today' : period, `App ${period}`),
+      });
+    });
+
+    const screen = render(<DeviceUsageAnalyticsScreen />);
+
+    // Today renders immediately even though 30days has not resolved yet
+    await waitFor(() => {
+      expect(screen.getByText('Today Range')).toBeTruthy();
+      expect(screen.getAllByText('45m').length).toBeGreaterThan(0);
+    });
+
+    // Switching to 30 Days before it finishes shows placeholder (not Today's data)
+    fireEvent.press(screen.getByText('30 Days'));
+    expect(screen.queryByText('Today Range')).toBeNull();
+    expect(screen.queryByText('30 Days Range')).toBeNull();
+
+    // Once 30 Days resolves, it populates immediately
+    await act(async () => {
+      resolve30Days?.({
+        android: true,
+        usageAccess: true,
+        notificationAccess: true,
+        isHistoryPartial: false,
+        current: makePeriod('30days', 1200, 80, '30 Days', 'Study Sakha 30D'),
+      });
+    });
+
+    await waitFor(() => {
+      expect(screen.getByText('30 Days Range')).toBeTruthy();
+      expect(screen.getAllByText('20h').length).toBeGreaterThan(0);
+    });
+
+    screen.unmount();
+  });
 });

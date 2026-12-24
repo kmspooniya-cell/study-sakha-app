@@ -1321,6 +1321,12 @@ export const DeviceUsageAnalyticsScreen: React.FC<DeviceUsageAnalyticsScreenProp
 
   // Live native state and honest edge states (session-scoped per screen entry)
   const [isInitialLoading, setIsInitialLoading] = useState<boolean>(true);
+  const [loadedPeriods, setLoadedPeriods] = useState<Record<PeriodKey, boolean>>({
+    today: false,
+    yesterday: false,
+    '7days': false,
+    '30days': false,
+  });
   const [hasSessionData, setHasSessionData] = useState<boolean>(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [permissions, setPermissions] = useState({ usageAccess: false, notifAccess: false });
@@ -1328,13 +1334,13 @@ export const DeviceUsageAnalyticsScreen: React.FC<DeviceUsageAnalyticsScreenProp
   const [restrictedPackages, setRestrictedPackages] = useState<string[]>([]);
   const [periodData, setPeriodData] = useState<Record<PeriodKey, PeriodDataset>>(createEmptyPeriodData);
   const edgeMode: 'normal' | 'loading' | 'error' | 'no-usage-access' | 'no-data' = useMemo(() => {
-    if (isInitialLoading) return 'loading';
     if (loadError && !hasSessionData) return 'error';
+    if (isInitialLoading || (!loadedPeriods[period] && !loadError)) return 'loading';
     if (!permissions.usageAccess) return 'no-usage-access';
     const current = periodData[period];
     const hasUsage = Object.values(current.apps).some((app) => app.mins > 0);
     return hasUsage ? 'normal' : 'no-data';
-  }, [isInitialLoading, loadError, hasSessionData, permissions.usageAccess, periodData, period]);
+  }, [isInitialLoading, loadedPeriods, loadError, hasSessionData, permissions.usageAccess, periodData, period]);
   // Modals & Popovers
   const [moreMenuOpen, setMoreMenuOpen] = useState<boolean>(false);
   const [categoryModalOpen, setCategoryModalOpen] = useState<boolean>(false);
@@ -1392,6 +1398,7 @@ export const DeviceUsageAnalyticsScreen: React.FC<DeviceUsageAnalyticsScreenProp
       if (result.status === 'ok') {
         setPermissions(result.data.permissions);
         setPeriodData(mapCachedDataToPeriodDatasets(result.data));
+        setLoadedPeriods({ today: true, yesterday: true, '7days': true, '30days': true });
         hasSessionDataRef.current = true;
         setHasSessionData(true);
         setLoadError(null);
@@ -1404,6 +1411,7 @@ export const DeviceUsageAnalyticsScreen: React.FC<DeviceUsageAnalyticsScreenProp
 
       if (result.status === 'no-usage-access') {
         setPermissions(result.permissions);
+        setLoadedPeriods({ today: true, yesterday: true, '7days': true, '30days': true });
         hasSessionDataRef.current = false;
         setHasSessionData(false);
         setLoadError(null);
@@ -1428,8 +1436,23 @@ export const DeviceUsageAnalyticsScreen: React.FC<DeviceUsageAnalyticsScreenProp
       loadingSessionIdRef.current = sessionId;
       setLoadError(null);
       setIsInitialLoading(true);
+      setLoadedPeriods({ today: false, yesterday: false, '7days': false, '30days': false });
 
-      void ensureDeviceUsageAnalyticsLoaded(userId)
+      void ensureDeviceUsageAnalyticsLoaded(userId, {
+        onPeriodLoaded: (periodKey, entry, nextPermissions) => {
+          if (activeSessionRef.current !== sessionId) return;
+          const mapped = entry.period
+            ? mapNativePeriod(entry.period, entry.isHistoryPartial)
+            : emptyPeriodDataset(periodKey);
+          setPermissions(nextPermissions);
+          setPeriodData((prev) => ({ ...prev, [periodKey]: mapped }));
+          setLoadedPeriods((prev) => ({ ...prev, [periodKey]: true }));
+          hasSessionDataRef.current = true;
+          setHasSessionData(true);
+          setLoadError(null);
+          setIsInitialLoading(false);
+        },
+      })
         .then((result) => {
           if (activeSessionRef.current !== sessionId) return;
           applyLoadResult(result, {
@@ -1573,7 +1596,8 @@ export const DeviceUsageAnalyticsScreen: React.FC<DeviceUsageAnalyticsScreenProp
 
     const appsList: ComputedApp[] = raw.appMeta.map((meta) => {
       const stats = raw.apps[meta.id] || { mins: 0, notifs: 0, prevMins: 0 };
-      const category = getAppCategory(meta.id);
+      const customCategory = customCategories[meta.id];
+      const category = customCategory && CATEGORIES[customCategory] ? customCategory : meta.category;
       return {
         ...meta,
         restrictedInFocus: restrictedPackages.includes(meta.id),
@@ -1667,7 +1691,7 @@ export const DeviceUsageAnalyticsScreen: React.FC<DeviceUsageAnalyticsScreenProp
       focusMins,
       outsideFocusMins,
     };
-  }, [period, getAppCategory, periodData, restrictedPackages, state.focusHistory]);
+  }, [period, customCategories, periodData, restrictedPackages, state.focusHistory]);
 
   // Peak index for active period bar chart
   const peakBarIndex = useMemo(() => {

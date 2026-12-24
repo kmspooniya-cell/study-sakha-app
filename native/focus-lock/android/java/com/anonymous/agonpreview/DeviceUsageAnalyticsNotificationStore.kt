@@ -29,6 +29,55 @@ internal class DeviceUsageAnalyticsNotificationStore(context: Context) : SQLiteO
     writableDatabase.delete("notification_events", "event_time < ?", arrayOf((timestamp - RETENTION_MS).toString()))
   }
 
+  fun queryPackageAndHourCounts(startMs: Long, endMs: Long): Pair<Map<String, Int>, Map<Long, Int>> {
+    val packageCounts = mutableMapOf<String, Int>()
+    val hourCounts = mutableMapOf<Long, Int>()
+    readableDatabase.query(
+      "notification_events",
+      arrayOf("package_name", "event_time"),
+      "event_time >= ? AND event_time < ?",
+      arrayOf(startMs.toString(), endMs.toString()),
+      null,
+      null,
+      null,
+    ).use { cursor ->
+      val pkgIndex = cursor.getColumnIndexOrThrow("package_name")
+      val timeIndex = cursor.getColumnIndexOrThrow("event_time")
+      while (cursor.moveToNext()) {
+        val pkg = cursor.getString(pkgIndex)
+        packageCounts[pkg] = (packageCounts[pkg] ?: 0) + 1
+        val bucket = cursor.getLong(timeIndex) / HOUR_MS
+        hourCounts[bucket] = (hourCounts[bucket] ?: 0) + 1
+      }
+    }
+    return packageCounts to hourCounts
+  }
+
+  fun countAllPackagesByDay(startMs: Long, endMs: Long): Map<String, IntArray> {
+    val result = mutableMapOf<String, IntArray>()
+    readableDatabase.query(
+      "notification_events",
+      arrayOf("package_name", "event_time"),
+      "event_time >= ? AND event_time < ?",
+      arrayOf(startMs.toString(), endMs.toString()),
+      null,
+      null,
+      null,
+    ).use { cursor ->
+      val pkgIndex = cursor.getColumnIndexOrThrow("package_name")
+      val timeIndex = cursor.getColumnIndexOrThrow("event_time")
+      while (cursor.moveToNext()) {
+        val index = ((cursor.getLong(timeIndex) - startMs) / DAY_MS).toInt()
+        if (index in 0 until 7) {
+          val pkg = cursor.getString(pkgIndex)
+          val counts = result.getOrPut(pkg) { IntArray(7) }
+          counts[index]++
+        }
+      }
+    }
+    return result
+  }
+
   fun countByPackage(startMs: Long, endMs: Long): Map<String, Int> {
     val result = mutableMapOf<String, Int>()
     readableDatabase.query(

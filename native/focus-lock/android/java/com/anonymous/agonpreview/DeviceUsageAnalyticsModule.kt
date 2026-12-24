@@ -28,13 +28,18 @@ import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.Callable
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
+import java.util.concurrent.Future
 import kotlin.math.roundToInt
 
 class DeviceUsageAnalyticsModule(private val reactContext: ReactApplicationContext) : ReactContextBaseJavaModule(reactContext) {
-  private val executor = Executors.newSingleThreadExecutor()
+  private val executor = Executors.newFixedThreadPool(4)
   private val packageManager get() = reactContext.packageManager
   private val notificationStore by lazy { DeviceUsageAnalyticsNotificationStore(reactContext) }
+  private val iconCache = ConcurrentHashMap<String, String>()
+  private val appMetaCache = ConcurrentHashMap<String, CachedAppMeta>()
 
   override fun getName() = "StudySakhaDeviceUsageAnalytics"
 
@@ -75,19 +80,55 @@ class DeviceUsageAnalyticsModule(private val reactContext: ReactApplicationConte
   }
 
   private fun buildSnapshot(period: String): WritableMap {
-    val currentWindow = periodWindow(period, false)
-    val previousWindow = periodWindow(period, true)
-    val current = aggregate(currentWindow.first, currentWindow.second)
-    val previous = aggregate(previousWindow.first, previousWindow.second)
-    val weekly = aggregate(startOfDay(System.currentTimeMillis()) - 6L * DAY_MS, System.currentTimeMillis())
-    val apps = launcherApps()
-    val currentNotif = notificationStore.countByPackage(currentWindow.first, currentWindow.second)
+    val nowMs = System.currentTimeMillis()
+    val currentWindow = periodWindow(period, false, nowMs)
+    val previousWindow = periodWindow(period, true, nowMs)
+    val weeklyStartMs = startOfDay(nowMs) - 6L * DAY_MS
+    val excludedPackages = excludedPackages()
+
+    val current: UsageAggregate
+    val previous: UsageAggregate
+    val weekly: UsageAggregate
+
+    when (period) {
+      "today", "yesterday" -> {
+        current = UsageAggregate(currentWindow.first, currentWindow.second)
+        previous = UsageAggregate(previousWindow.first, previousWindow.second)
+        weekly = UsageAggregate(weeklyStartMs, nowMs)
+        aggregateMulti(weeklyStartMs, nowMs, excludedPackages, listOf(current, previous, weekly))
+      }
+      "7days" -> {
+        current = UsageAggregate(currentWindow.first, currentWindow.second)
+        weekly = current
+        val prevFuture: Future<UsageAggregate> = executor.submit(Callable {
+          UsageAggregate(previousWindow.first, previousWindow.second).also {
+            aggregateMulti(previousWindow.first, previousWindow.second, excludedPackages, listOf(it))
+          }
+        })
+        aggregateMulti(currentWindow.first, currentWindow.second, excludedPackages, listOf(current))
+        previous = prevFuture.get()
+      }
+      else -> {
+        current = UsageAggregate(currentWindow.first, currentWindow.second)
+        weekly = UsageAggregate(weeklyStartMs, nowMs)
+        val prevFuture: Future<UsageAggregate> = executor.submit(Callable {
+          UsageAggregate(previousWindow.first, previousWindow.second).also {
+            aggregateMulti(previousWindow.first, previousWindow.second, excludedPackages, listOf(it))
+          }
+        })
+        aggregateMulti(currentWindow.first, currentWindow.second, excludedPackages, listOf(current, weekly))
+        previous = prevFuture.get()
+      }
+    }
+
+    val (currentNotif, currentHourNotif) = notificationStore.queryPackageAndHourCounts(currentWindow.first, currentWindow.second)
     val previousNotif = notificationStore.countByPackage(previousWindow.first, previousWindow.second)
-    val currentHourNotif = notificationStore.countByHour(currentWindow.first, currentWindow.second)
+    val weeklyNotifByPkg = notificationStore.countAllPackagesByDay(weeklyStartMs, nowMs)
+    val apps = buildAppInfoList(excludedPackages, current.appMs.keys)
     val periodDays = if (period == "today" || period == "yesterday") 1 else if (period == "7days") 7 else 30
     val snapshot = Arguments.createMap()
     snapshot.putBoolean("isHistoryPartial", period == "30days" && current.firstEventMs > 0L && current.firstEventMs > currentWindow.first + 24L * HOUR_MS)
-    snapshot.putMap("current", periodMap(period, currentWindow.first, currentWindow.second, current, previous, apps, currentNotif, currentHourNotif, periodDays, weekly))
+    snapshot.putMap("current", periodMap(period, currentWindow.first, currentWindow.second, current, previous, apps, currentNotif, currentHourNotif, weeklyNotifByPkg, periodDays, weekly))
     snapshot.putInt("previousTotalMins", minutes(previous.totalMs))
     snapshot.putMap("previousNotifications", mapToIntMap(previousNotif))
     return snapshot
@@ -102,6 +143,7 @@ class DeviceUsageAnalyticsModule(private val reactContext: ReactApplicationConte
     apps: List<AppInfo>,
     notificationCounts: Map<String, Int>,
     hourlyNotifications: Map<Long, Int>,
+    weeklyNotifByPkg: Map<String, IntArray>,
     days: Int,
     weekly: UsageAggregate,
   ): WritableMap {
@@ -131,6 +173,14 @@ class DeviceUsageAnalyticsModule(private val reactContext: ReactApplicationConte
     })
     val appArray = Arguments.createArray()
     apps.forEach { app ->
+      val appMins = minutes(current.appMs[app.packageName] ?: 0L)
+      val appNotifs = notificationCounts[app.packageName] ?: 0
+      val appPrevMins = minutes(previous.appMs[app.packageName] ?: 0L)
+      val icon = app.iconBase64 ?: if (appMins > 0 || appNotifs > 0 || appPrevMins > 0) {
+        app.appInfo?.let { iconAsBase64(it) }
+      } else {
+        null
+      }
       val stats = Arguments.createMap().apply {
         putString("id", app.packageName)
         putString("name", app.name)
@@ -138,11 +188,14 @@ class DeviceUsageAnalyticsModule(private val reactContext: ReactApplicationConte
         putBoolean("restrictedInFocus", false)
         putString("peakWindow", appPeakWindow(weekly, app.packageName))
         putArray("weeklyMins", weeklyDailyValues(weekly, app.packageName, false))
-        putArray("weeklyNotifs", weeklyNotificationValues(app.packageName))
-        putString("iconBase64", app.iconBase64 ?: "")
-        putInt("mins", minutes(current.appMs[app.packageName] ?: 0L))
-        putInt("notifs", notificationCounts[app.packageName] ?: 0)
-        putInt("prevMins", minutes(previous.appMs[app.packageName] ?: 0L))
+        putArray("weeklyNotifs", Arguments.createArray().also { arr ->
+          val counts = weeklyNotifByPkg[app.packageName]
+          if (counts != null) counts.forEach(arr::pushInt) else repeat(7) { arr.pushInt(0) }
+        })
+        putString("iconBase64", icon ?: "")
+        putInt("mins", appMins)
+        putInt("notifs", appNotifs)
+        putInt("prevMins", appPrevMins)
       }
       appArray.pushMap(stats)
     }
@@ -166,56 +219,150 @@ class DeviceUsageAnalyticsModule(private val reactContext: ReactApplicationConte
     }
   }
 
-  private fun aggregate(startMs: Long, endMs: Long): UsageAggregate {
+  private fun aggregateMulti(
+    startMs: Long,
+    endMs: Long,
+    excludedPackages: Set<String>,
+    targets: List<UsageAggregate>,
+  ) {
     val manager = reactContext.getSystemService(Context.USAGE_STATS_SERVICE) as UsageStatsManager
-    val appPackages = launcherApps().map { it.packageName }.toSet()
-    val aggregate = UsageAggregate(startMs, endMs)
-    val events = manager.queryEvents(startMs, endMs) ?: return aggregate
-    val active = mutableMapOf<String, Long>()
+    if (endMs <= startMs || targets.isEmpty()) return
+    // Look back before startMs so sessions that began prior to midnight (or window start)
+    // and remained active into the window are accounted for starting at startMs.
+    val lookbackStartMs = (startMs - EVENT_LOOKBACK_MS).coerceAtLeast(0L)
+    val events = manager.queryEvents(lookbackStartMs, endMs) ?: return
+    val activeStart = HashMap<String, Long>()
+    val activeActivities = HashMap<String, HashMap<String, Int>>()
+    val toClose = ArrayList<String>()
+
+    fun closePackage(pkg: String, atMs: Long) {
+      activeActivities.remove(pkg)
+      val opened = activeStart.remove(pkg) ?: return
+      for (i in targets.indices) {
+        val agg = targets[i]
+        val startMs = agg.startMs
+        val clampedStart = maxOf(opened, startMs)
+        val clampedEnd = minOf(atMs, agg.endMs)
+        if (clampedEnd > clampedStart) {
+          agg.add(pkg, clampedStart, clampedEnd)
+          if (opened < startMs) {
+            if (agg.firstEventMs == 0L) agg.firstEventMs = clampedStart
+            agg.firstActivityMs = if (agg.firstActivityMs == 0L) clampedStart else minOf(agg.firstActivityMs, clampedStart)
+            agg.lastActivityMs = maxOf(agg.lastActivityMs, clampedEnd)
+            if (agg.sessions == 0) agg.sessions = 1
+            agg.lastForegroundMs = maxOf(agg.lastForegroundMs, clampedEnd)
+          }
+        }
+      }
+    }
+
+    fun closeAll(atMs: Long) {
+      if (activeStart.isEmpty()) return
+      toClose.clear()
+      toClose.addAll(activeStart.keys)
+      for (i in toClose.indices) {
+        closePackage(toClose[i], atMs)
+      }
+      activeActivities.clear()
+    }
+
     val event = UsageEvents.Event()
     while (events.hasNextEvent()) {
       events.getNextEvent(event)
       val packageName = event.packageName ?: continue
-      val timestamp = event.timeStamp.coerceIn(startMs, endMs)
-      if (packageName in appPackages && aggregate.firstEventMs == 0L) aggregate.firstEventMs = timestamp
+      val rawTimestamp = event.timeStamp
+      if (rawTimestamp > endMs) break
+      val timestamp = rawTimestamp.coerceAtMost(endMs)
+      val className = event.className ?: ""
+
       when (event.eventType) {
         UsageEvents.Event.ACTIVITY_RESUMED, UsageEvents.Event.MOVE_TO_FOREGROUND -> {
-          if (!appPackages.contains(packageName)) continue
-          active.forEach { (pkg, opened) -> if (pkg != packageName) aggregate.add(pkg, opened, timestamp) }
-          if (aggregate.lastForegroundMs == 0L || timestamp - aggregate.lastForegroundMs > 2L * 60L * 1000L) aggregate.sessions++
-          aggregate.lastForegroundMs = timestamp
-          active.clear(); active[packageName] = timestamp
-          aggregate.firstActivityMs = if (aggregate.firstActivityMs == 0L) timestamp else minOf(aggregate.firstActivityMs, timestamp)
-          aggregate.lastActivityMs = maxOf(aggregate.lastActivityMs, timestamp)
+          if (excludedPackages.contains(packageName)) {
+            closeAll(timestamp)
+            continue
+          }
+          if (activeStart.isNotEmpty()) {
+            toClose.clear()
+            for (key in activeStart.keys) {
+              if (key != packageName) toClose.add(key)
+            }
+            for (i in toClose.indices) {
+              closePackage(toClose[i], timestamp)
+            }
+          }
+          val classes = activeActivities.getOrPut(packageName) { HashMap() }
+          classes[className] = (classes[className] ?: 0) + 1
+          if (!activeStart.containsKey(packageName)) {
+            activeStart[packageName] = timestamp
+          }
+          for (i in targets.indices) {
+            val agg = targets[i]
+            if (timestamp >= agg.startMs && timestamp <= agg.endMs) {
+              if (agg.firstEventMs == 0L) agg.firstEventMs = timestamp
+              if (agg.lastForegroundMs == 0L || timestamp - agg.lastForegroundMs > 2L * 60L * 1000L) {
+                agg.sessions++
+              }
+              agg.lastForegroundMs = timestamp
+              agg.firstActivityMs = if (agg.firstActivityMs == 0L) timestamp else minOf(agg.firstActivityMs, timestamp)
+              agg.lastActivityMs = maxOf(agg.lastActivityMs, timestamp)
+            }
+          }
         }
-        UsageEvents.Event.ACTIVITY_PAUSED, UsageEvents.Event.ACTIVITY_STOPPED, UsageEvents.Event.MOVE_TO_BACKGROUND -> {
-          active.remove(packageName)?.let { aggregate.add(packageName, it, timestamp) }
+        UsageEvents.Event.ACTIVITY_PAUSED, UsageEvents.Event.MOVE_TO_BACKGROUND -> {
+          val classes = activeActivities[packageName]
+          if (classes != null) {
+            val nextCount = (classes[className] ?: 0) - 1
+            if (nextCount > 0) {
+              classes[className] = nextCount
+            } else {
+              classes.remove(className)
+              if (classes.isEmpty()) closePackage(packageName, timestamp)
+            }
+          } else if (activeStart.containsKey(packageName)) {
+            closePackage(packageName, timestamp)
+          }
         }
-        UsageEvents.Event.SCREEN_NON_INTERACTIVE, UsageEvents.Event.KEYGUARD_SHOWN -> {
-          active.forEach { (pkg, opened) -> aggregate.add(pkg, opened, timestamp) }
-          active.clear()
-          aggregate.lastForegroundMs = 0L
+        // ACTIVITY_STOPPED is emitted for a previous activity often after the next activity
+        // in the same package has already resumed; closing on PAUSED/SCREEN_NON_INTERACTIVE avoids
+        // prematurely terminating active sessions during in-app navigation.
+        UsageEvents.Event.SCREEN_NON_INTERACTIVE,
+        UsageEvents.Event.KEYGUARD_SHOWN,
+        UsageEvents.Event.DEVICE_SHUTDOWN -> {
+          closeAll(timestamp)
+          for (i in targets.indices) {
+            val agg = targets[i]
+            if (timestamp >= agg.startMs && timestamp <= agg.endMs) {
+              agg.lastForegroundMs = 0L
+            }
+          }
         }
         UsageEvents.Event.KEYGUARD_HIDDEN -> {
-          aggregate.unlocks++
-          val bucket = if (endMs - startMs <= 2L * DAY_MS) ((timestamp - startMs) / (2L * HOUR_MS)).toInt() else ((timestamp - startMs) / DAY_MS).toInt()
-          aggregate.unlockBuckets[bucket] = (aggregate.unlockBuckets[bucket] ?: 0) + 1
+          for (i in targets.indices) {
+            val agg = targets[i]
+            if (timestamp >= agg.startMs && timestamp <= agg.endMs) {
+              agg.unlocks++
+              val bucket = if (agg.endMs - agg.startMs <= 2L * DAY_MS) ((timestamp - agg.startMs) / (2L * HOUR_MS)).toInt() else ((timestamp - agg.startMs) / DAY_MS).toInt()
+              agg.unlockBuckets[bucket] = (agg.unlockBuckets[bucket] ?: 0) + 1
+            }
+          }
         }
       }
     }
-    active.forEach { (pkg, opened) -> aggregate.add(pkg, opened, endMs) }
-    if (endMs - startMs >= 29L * DAY_MS && aggregate.firstEventMs > startMs + DAY_MS) {
-      fillHistoricalUsage(aggregate, startMs, minOf(endMs, aggregate.firstEventMs))
+    closeAll(endMs)
+    for (i in targets.indices) {
+      val agg = targets[i]
+      if (agg.endMs - agg.startMs >= 6L * DAY_MS && (agg.firstEventMs == 0L || agg.firstEventMs > agg.startMs + DAY_MS)) {
+        val fillEnd = if (agg.firstEventMs > 0L) minOf(agg.endMs, agg.firstEventMs) else agg.endMs
+        fillHistoricalUsage(agg, agg.startMs, fillEnd, excludedPackages)
+      }
+      agg.finishSessions()
     }
-    aggregate.finishSessions()
-    return aggregate
   }
 
-  private fun fillHistoricalUsage(aggregate: UsageAggregate, startMs: Long, endMs: Long) {
+  private fun fillHistoricalUsage(aggregate: UsageAggregate, startMs: Long, endMs: Long, excludedPackages: Set<String>) {
     val manager = reactContext.getSystemService(Context.USAGE_STATS_SERVICE) as UsageStatsManager
-    val packages = launcherApps().map { it.packageName }.toSet()
     manager.queryUsageStats(UsageStatsManager.INTERVAL_DAILY, startMs, endMs).orEmpty().forEach { stat ->
-      if (stat.packageName !in packages || stat.totalTimeInForeground <= 0L) return@forEach
+      if (stat.packageName in excludedPackages || stat.totalTimeInForeground <= 0L) return@forEach
       val anchor = maxOf(startMs, stat.firstTimeStamp)
       val duration = minOf(stat.totalTimeInForeground, maxOf(0L, endMs - anchor))
       if (duration > 0L) aggregate.add(stat.packageName, anchor, anchor + duration)
@@ -250,80 +397,185 @@ class DeviceUsageAnalyticsModule(private val reactContext: ReactApplicationConte
     return enabled.split(':').any { ComponentName.unflattenFromString(it)?.packageName == reactContext.packageName }
   }
 
-  private fun launcherApps(): List<AppInfo> {
-    val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-    return packageManager.queryIntentActivities(intent, PackageManager.MATCH_ALL)
-      .map { it.activityInfo.applicationInfo }
-      .distinctBy { it.packageName }
-      .filterNot { isNoisePackage(it.packageName) }
-      .map { info -> AppInfo(info.packageName, packageManager.getApplicationLabel(info).toString(), classify(info), iconAsBase64(info)) }
-      .sortedBy { it.name.lowercase(Locale.getDefault()) }
+  private fun excludedPackages(): Set<String> {
+    val homeIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+    val homePackages = runCatching {
+      packageManager.queryIntentActivities(homeIntent, PackageManager.MATCH_ALL)
+        .mapNotNull { it.activityInfo?.packageName }
+    }.getOrDefault(emptyList())
+    return NOISE_PACKAGES + homePackages
   }
 
-  private fun classify(info: ApplicationInfo): String {
-    val text = (info.packageName + " " + packageManager.getApplicationLabel(info)).lowercase(Locale.getDefault())
+  private fun buildAppInfoList(excludedPackages: Set<String>, usedPackages: Set<String>): List<AppInfo> {
+    val appInfosByPkg = linkedMapOf<String, ApplicationInfo>()
+    val launcherIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+    packageManager.queryIntentActivities(launcherIntent, PackageManager.MATCH_ALL)
+      .map { it.activityInfo.applicationInfo }
+      .forEach { info ->
+        if (info.packageName !in excludedPackages && !appInfosByPkg.containsKey(info.packageName)) {
+          appInfosByPkg[info.packageName] = info
+        }
+      }
+
+    val results = mutableListOf<AppInfo>()
+    appInfosByPkg.values.forEach { info ->
+      val meta = resolveAppMeta(info)
+      val cachedIcon = iconCache[info.packageName] ?: if (info.packageName in usedPackages) iconAsBase64(info) else null
+      results.add(AppInfo(info.packageName, meta.name, meta.category, cachedIcon, info))
+    }
+
+    // Ensure any eligible package with recorded foreground usage (e.g. Dialer/InCallUI or
+    // apps without CATEGORY_LAUNCHER) is also represented so app-level usage reconciles with total.
+    usedPackages.forEach { pkg ->
+      if (pkg in excludedPackages || appInfosByPkg.containsKey(pkg)) return@forEach
+      val info = runCatching { packageManager.getApplicationInfo(pkg, 0) }.getOrNull()
+      if (info != null) {
+        val meta = resolveAppMeta(info)
+        results.add(AppInfo(pkg, meta.name, meta.category, iconAsBase64(info), info))
+      } else {
+        results.add(AppInfo(pkg, pkg, "Other", null, null))
+      }
+    }
+
+    return results.sortedBy { it.name.lowercase(Locale.getDefault()) }
+  }
+
+  private fun resolveAppMeta(info: ApplicationInfo): CachedAppMeta {
+    appMetaCache[info.packageName]?.let { return it }
+    val label = packageManager.getApplicationLabel(info).toString()
+    val meta = CachedAppMeta(label, classify(info, label))
+    appMetaCache[info.packageName] = meta
+    return meta
+  }
+
+  private fun classify(info: ApplicationInfo, label: String): String {
+    val text = (info.packageName + " " + label).lowercase(Locale.getDefault())
     if (info.packageName == reactContext.packageName || listOf("unacademy", "physicswallah", "pw", "allen", "testbook", "adda247", "byju", "khanacademy", "anki", "duolingo", "coursera", "udemy", "scholar", "wikipedia").any { text.contains(it) }) return "Education"
     if (listOf("instagram", "youtube", "whatsapp", "telegram", "snapchat", "facebook", "twitter", "reddit", "threads", "netflix", "spotify", "saavn", "bgmi", "freefire", "game").any { text.contains(it) }) return "Social & Entertainment"
     if (info.category == ApplicationInfo.CATEGORY_PRODUCTIVITY || listOf("chatgpt", "gemini", "claude", "notion", "chrome", "google", "docs", "drive", "sheets", "acrobat", "camscanner", "office", "forest", "obsidian", "calculator", "calendar").any { text.contains(it) }) return "Productivity"
     return "Other"
   }
 
-  private fun iconAsBase64(info: ApplicationInfo): String? = runCatching {
-    val drawable = packageManager.getApplicationIcon(info)
-    val width = drawable.intrinsicWidth.coerceAtLeast(1); val height = drawable.intrinsicHeight.coerceAtLeast(1)
-    val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-    drawable.setBounds(0, 0, width, height); drawable.draw(Canvas(bitmap))
-    val output = ByteArrayOutputStream(); bitmap.compress(Bitmap.CompressFormat.PNG, 90, output)
-    "data:image/png;base64," + Base64.encodeToString(output.toByteArray(), Base64.NO_WRAP)
-  }.getOrNull()
+  private fun iconAsBase64(info: ApplicationInfo): String? {
+    iconCache[info.packageName]?.let { return it }
+    val encoded = runCatching {
+      val drawable = packageManager.getApplicationIcon(info)
+      val rawWidth = drawable.intrinsicWidth.coerceAtLeast(1)
+      val rawHeight = drawable.intrinsicHeight.coerceAtLeast(1)
+      val scale = minOf(1f, MAX_ICON_SIZE_PX.toFloat() / maxOf(rawWidth, rawHeight))
+      val width = (rawWidth * scale).roundToInt().coerceAtLeast(1)
+      val height = (rawHeight * scale).roundToInt().coerceAtLeast(1)
+      val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+      drawable.setBounds(0, 0, width, height)
+      drawable.draw(Canvas(bitmap))
+      val output = ByteArrayOutputStream()
+      bitmap.compress(Bitmap.CompressFormat.PNG, 85, output)
+      "data:image/png;base64," + Base64.encodeToString(output.toByteArray(), Base64.NO_WRAP)
+    }.getOrNull()
+    if (encoded != null) iconCache[info.packageName] = encoded
+    return encoded
+  }
 
-  private fun isNoisePackage(packageName: String) = packageName in setOf("android", "com.android.systemui", "com.android.settings", "com.google.android.permissioncontroller", "com.android.packageinstaller")
-
-  private fun periodWindow(period: String, previous: Boolean): Pair<Long, Long> {
-    val calendar = Calendar.getInstance().apply { set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0) }
+  private fun periodWindow(period: String, previous: Boolean, nowMs: Long = System.currentTimeMillis()): Pair<Long, Long> {
+    val calendar = Calendar.getInstance().apply { timeInMillis = nowMs; set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0) }
     val days = if (period == "today" || period == "yesterday") 1 else if (period == "7days") 7 else 30
     val offset = if (period == "yesterday") 1 else 0
     calendar.add(Calendar.DAY_OF_YEAR, -(offset + if (previous) days else 0))
     val start = calendar.timeInMillis
     calendar.add(Calendar.DAY_OF_YEAR, days)
-    return start to if (!previous && period != "yesterday") System.currentTimeMillis() else calendar.timeInMillis
+    return start to if (!previous && period != "yesterday") nowMs else calendar.timeInMillis
   }
 
   private fun minutes(ms: Long) = (ms / 60000.0).roundToInt()
   private fun signed(value: Int) = if (value >= 0) "+$value" else value.toString()
   private fun formatDuration(ms: Long) = "${ms / 60000}m ${((ms % 60000) / 1000).toString().padStart(2, '0')}s"
-  private fun formatActivityTime(ms: Long, period: String): String = if (ms == 0L) "—" else SimpleDateFormat(if (period == "today" || period == "yesterday") "h:mm a" else "h:mm a", Locale.getDefault()).format(Date(ms))
+  private fun formatActivityTime(ms: Long, period: String): String = if (ms == 0L) "—" else SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date(ms))
   private fun dateRange(start: Long, end: Long, period: String): String = if (period == "today" || period == "yesterday") SimpleDateFormat("EEE, MMM d, yyyy", Locale.getDefault()).format(Date(start)) else SimpleDateFormat("MMM d", Locale.getDefault()).format(Date(start)) + " – " + SimpleDateFormat("MMM d, yyyy", Locale.getDefault()).format(Date(end - 1))
 
   private fun timeline(aggregate: UsageAggregate, start: Long, end: Long, period: String, unlocks: Boolean = false): Pair<WritableArray, WritableArray> {
     val labels = Arguments.createArray(); val values = Arguments.createArray()
     val count = if (period == "today" || period == "yesterday") 12 else if (period == "7days") 7 else 30
     val bucket = if (count == 12) 2L * HOUR_MS else DAY_MS
+    val formatter = SimpleDateFormat(if (count == 12) "h a" else if (count == 7) "EEE" else "MMM d", Locale.getDefault())
     repeat(count) { index ->
-      val bucketStart = if (count == 12) start + index * bucket else start + index * bucket
-      val key = if (count == 12) index else index
-      labels.pushString(if (count == 12) SimpleDateFormat("h a", Locale.getDefault()).format(Date(bucketStart)) else SimpleDateFormat(if (count == 7) "EEE" else "MMM d", Locale.getDefault()).format(Date(bucketStart)))
-      values.pushInt(if (unlocks) aggregate.unlockBuckets[key] ?: 0 else (aggregate.timeBuckets[key] ?: 0L).let { if (count == 12) minutes(it) else minutes(it) })
+      val bucketStart = start + index * bucket
+      labels.pushString(formatter.format(Date(bucketStart)))
+      values.pushInt(if (unlocks) aggregate.unlockBuckets[index] ?: 0 else minutes(aggregate.timeBuckets[index] ?: 0L))
     }
     return labels to values
   }
 
   private fun notificationTimeline(counts: Map<Long, Int>, start: Long, end: Long, period: String): Pair<WritableArray, WritableArray> {
-    val labels = Arguments.createArray(); val values = Arguments.createArray(); val count = if (period == "today" || period == "yesterday") 12 else if (period == "7days") 7 else 30; val bucket = if (count == 12) 2L * HOUR_MS else DAY_MS
-    repeat(count) { index -> val at = start + index * bucket; labels.pushString(if (count == 12) SimpleDateFormat("h a", Locale.getDefault()).format(Date(at)) else SimpleDateFormat(if (count == 7) "EEE" else "MMM d", Locale.getDefault()).format(Date(at))); values.pushInt(counts.filterKeys { it * HOUR_MS in at until (at + bucket) }.values.sum()) }
+    val labels = Arguments.createArray(); val values = Arguments.createArray()
+    val count = if (period == "today" || period == "yesterday") 12 else if (period == "7days") 7 else 30
+    val bucket = if (count == 12) 2L * HOUR_MS else DAY_MS
+    val formatter = SimpleDateFormat(if (count == 12) "h a" else if (count == 7) "EEE" else "MMM d", Locale.getDefault())
+    repeat(count) { index ->
+      val at = start + index * bucket
+      labels.pushString(formatter.format(Date(at)))
+      var sum = 0
+      val startHour = at / HOUR_MS
+      val endHour = (at + bucket) / HOUR_MS
+      var h = startHour
+      while (h < endHour) {
+        sum += counts[h] ?: 0
+        h++
+      }
+      values.pushInt(sum)
+    }
     return labels to values
   }
 
   private fun peakName(aggregate: UsageAggregate, period: String): String = aggregate.timeBuckets.maxByOrNull { it.value }?.key?.let { if (period == "today" || period == "yesterday") SimpleDateFormat("h a", Locale.getDefault()).format(Date(aggregate.startMs + it * 2L * HOUR_MS)) else "${it + 1}" } ?: "—"
   private fun appPeakWindow(aggregate: UsageAggregate, packageName: String) = aggregate.appHours[packageName]?.maxByOrNull { it.value }?.key?.let { when (it) { in 5..11 -> "Morning"; in 12..16 -> "Afternoon"; in 17..20 -> "Evening"; else -> "Night" } } ?: "—"
   private fun weeklyDailyValues(aggregate: UsageAggregate, packageName: String, notifications: Boolean): WritableArray = Arguments.createArray().also { array -> repeat(7) { array.pushInt(minutes(aggregate.appDaily[packageName]?.get(it) ?: 0L)) } }
-  private fun weeklyNotificationValues(packageName: String): WritableArray = Arguments.createArray().also { array -> val end = System.currentTimeMillis(); val start = startOfDay(end) - 6L * DAY_MS; notificationStore.countByPackageAndDay(packageName, start, end).forEach(array::pushInt) }
   private fun mapToIntMap(values: Map<String, Int>) = Arguments.createMap().also { values.forEach { (key, value) -> it.putInt(key, value) } }
 
-  private class AppInfo(val packageName: String, val name: String, val category: String, val iconBase64: String?)
+  private class CachedAppMeta(val name: String, val category: String)
+  private class AppInfo(val packageName: String, val name: String, val category: String, val iconBase64: String?, val appInfo: ApplicationInfo?)
   private class UsageAggregate(val startMs: Long, val endMs: Long) {
     val appMs = mutableMapOf<String, Long>(); val timeBuckets = mutableMapOf<Int, Long>(); val unlockBuckets = mutableMapOf<Int, Int>(); val appHours = mutableMapOf<String, MutableMap<Int, Long>>(); val appDaily = mutableMapOf<String, MutableMap<Int, Long>>(); var totalMs = 0L; var firstEventMs = 0L; var firstActivityMs = 0L; var lastActivityMs = 0L; var unlocks = 0; var sessions = 0; var sessionDurationMs = 0L
-    fun add(packageName: String, opened: Long, closed: Long) { if (closed <= opened) return; val duration = closed - opened; appMs[packageName] = (appMs[packageName] ?: 0L) + duration; totalMs += duration; var cursor = opened; while (cursor < closed) { val next = minOf(closed, nextLocalDayBoundary(cursor)); val index = if (endMs - startMs <= 2L * DAY_MS) (((cursor - startMs) / (2L * HOUR_MS)).toInt()).coerceAtLeast(0) else ((cursor - startMs) / DAY_MS).toInt(); timeBuckets[index] = (timeBuckets[index] ?: 0L) + (next - cursor); val hour = Calendar.getInstance().apply { timeInMillis = cursor }.get(Calendar.HOUR_OF_DAY); appHours.getOrPut(packageName) { mutableMapOf() }[hour] = (appHours[packageName]?.get(hour) ?: 0L) + (next - cursor); val day = ((cursor - startOfDay(endMs) + 6L * DAY_MS) / DAY_MS).toInt(); if (day in 0..6) appDaily.getOrPut(packageName) { mutableMapOf() }[day] = (appDaily[packageName]?.get(day) ?: 0L) + (next - cursor); cursor = next } }
+    private val workCal = Calendar.getInstance()
+    private val dayCal = Calendar.getInstance()
+    private val endDayStartMs = startOfDayFast(endMs)
+
+    private fun startOfDayFast(timestamp: Long): Long {
+      dayCal.timeInMillis = timestamp
+      dayCal.set(Calendar.HOUR_OF_DAY, 0)
+      dayCal.set(Calendar.MINUTE, 0)
+      dayCal.set(Calendar.SECOND, 0)
+      dayCal.set(Calendar.MILLISECOND, 0)
+      return dayCal.timeInMillis
+    }
+
+    private fun nextHourBoundary(timestamp: Long): Long {
+      workCal.timeInMillis = timestamp
+      workCal.add(Calendar.HOUR_OF_DAY, 1)
+      workCal.set(Calendar.MINUTE, 0)
+      workCal.set(Calendar.SECOND, 0)
+      workCal.set(Calendar.MILLISECOND, 0)
+      return workCal.timeInMillis
+    }
+
+    fun add(packageName: String, opened: Long, closed: Long) {
+      if (closed <= opened) return
+      val duration = closed - opened
+      appMs[packageName] = (appMs[packageName] ?: 0L) + duration
+      totalMs += duration
+      var cursor = opened
+      while (cursor < closed) {
+        val next = minOf(closed, nextHourBoundary(cursor))
+        val slice = next - cursor
+        val index = if (endMs - startMs <= 2L * DAY_MS) (((cursor - startMs) / (2L * HOUR_MS)).toInt()).coerceAtLeast(0) else ((cursor - startMs) / DAY_MS).toInt()
+        timeBuckets[index] = (timeBuckets[index] ?: 0L) + slice
+        workCal.timeInMillis = cursor
+        val hour = workCal.get(Calendar.HOUR_OF_DAY)
+        appHours.getOrPut(packageName) { mutableMapOf() }[hour] = (appHours[packageName]?.get(hour) ?: 0L) + slice
+        val day = ((startOfDayFast(cursor) - endDayStartMs) / DAY_MS).toInt() + 6
+        if (day in 0..6) appDaily.getOrPut(packageName) { mutableMapOf() }[day] = (appDaily[packageName]?.get(day) ?: 0L) + slice
+        cursor = next
+      }
+    }
     var lastForegroundMs = 0L
     fun finishSessions() { sessionDurationMs = if (sessions == 0) 0 else totalMs / sessions }
   }
@@ -331,7 +583,16 @@ class DeviceUsageAnalyticsModule(private val reactContext: ReactApplicationConte
   companion object {
     private const val DAY_MS = 24L * 60L * 60L * 1000L
     private const val HOUR_MS = 60L * 60L * 1000L
+    private const val EVENT_LOOKBACK_MS = 12L * HOUR_MS
+    private const val MAX_ICON_SIZE_PX = 64
+    private val NOISE_PACKAGES = setOf(
+      "android",
+      "com.android.systemui",
+      "com.google.android.permissioncontroller",
+      "com.android.permissioncontroller",
+      "com.android.packageinstaller",
+      "com.google.android.packageinstaller",
+    )
     private fun startOfDay(timestamp: Long): Long = Calendar.getInstance().apply { timeInMillis = timestamp; set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0) }.timeInMillis
-    private fun nextLocalDayBoundary(timestamp: Long): Long = Calendar.getInstance().apply { timeInMillis = timestamp; add(Calendar.DAY_OF_YEAR, 1); set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0) }.timeInMillis
   }
 }
