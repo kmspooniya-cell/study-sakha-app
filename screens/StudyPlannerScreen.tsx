@@ -56,6 +56,13 @@ import { getPlannerScheduleOccurrence, scheduleItemOccursOnDate } from '../lib/p
 import { calculateScheduleFocusDuration } from '../lib/focusSetup';
 import { useOptionalFocusSession } from '../lib/focusSession';
 import { SSDSScreenHeader, SSDSSurface, SSDSText, useSSDSTheme } from '../lib/ssds';
+import { SmartPdfStudioModal } from '../src/features/plannerPdf/SmartPdfStudioModal';
+import { PlannerPdfButton } from '../src/features/plannerPdf/PlannerPdfButton';
+import type {
+  PdfStudioOpenOptions,
+  PdfStudyPlan,
+  PlannerActiveFilterContext,
+} from '../src/features/plannerPdf/types';
 import {
   isPlannerDate,
   migratePlannerScheduleItem,
@@ -1324,6 +1331,14 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
     }
     navigation.navigate('DashboardRoot');
   }, [navigation]);
+  const [pdfStudioOpen, setPdfStudioOpen] = useState(false);
+  const [pdfStudioInitialOptions, setPdfStudioInitialOptions] = useState<PdfStudioOpenOptions | null>(null);
+
+  const openExportStudio = useCallback((options?: PdfStudioOpenOptions) => {
+    setPdfStudioInitialOptions(options ?? null);
+    setPdfStudioOpen(true);
+  }, []);
+
   const studyPlannerHeader = useMemo(
     () => (
       <SSDSScreenHeader
@@ -1332,22 +1347,28 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
         onBackPress={handleHeaderBack}
         safeTop
         rightActions={
-          <TouchableOpacity
-            activeOpacity={0.75}
-            onPress={() => openPlannerSettings({ initialSubScreen: 'menu', fromPopup: false })}
-            accessibilityRole="button"
-            accessibilityLabel="Planner Settings"
-            style={{
-              width: 40,
-              height: 40,
-              borderRadius: 20,
-              backgroundColor: isDark ? theme.bgSubtle : '#F1F5F9',
-              alignItems: 'center',
-              justifyContent: 'center',
-            }}
-          >
-            <SettingsIcon size={20} color={isDark ? theme.textPrimary : '#1E293B'} strokeWidth={2} />
-          </TouchableOpacity>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+            <PlannerPdfButton
+              isDarkTheme={isDark}
+              onPress={() => openExportStudio({ scope: 'dateRange', template: 'schedule' })}
+            />
+            <TouchableOpacity
+              activeOpacity={0.75}
+              onPress={() => openPlannerSettings({ initialSubScreen: 'menu', fromPopup: false })}
+              accessibilityRole="button"
+              accessibilityLabel="Planner Settings"
+              style={{
+                width: 40,
+                height: 40,
+                borderRadius: 20,
+                backgroundColor: isDark ? theme.bgSubtle : '#F1F5F9',
+                alignItems: 'center',
+                justifyContent: 'center',
+              }}
+            >
+              <SettingsIcon size={20} color={isDark ? theme.textPrimary : '#1E293B'} strokeWidth={2} />
+            </TouchableOpacity>
+          </View>
         }
         style={{
           paddingTop: insets.top + 7,
@@ -1355,7 +1376,7 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
         }}
       />
     ),
-    [handleHeaderBack, insets.top, isDark, openPlannerSettings, theme.bgSubtle, theme.textPrimary],
+    [handleHeaderBack, insets.top, isDark, openExportStudio, openPlannerSettings, theme.bgSubtle, theme.textPrimary],
   );
   const todayObj = useMemo(() => new Date(), []);
   const TODAY_ISO = useMemo(() => toISODate(todayObj), [todayObj]);
@@ -2353,6 +2374,115 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
     return { groupedDays, totalOccurrences };
   }, [currentMonth, currentYear, getPlansForDate, listFilter, scheduleStatusFilter, state, TODAY_ISO]);
 
+  const mapExistingPlanToPdfPlan = useCallback(
+    (plan: StudyPlan, dateIso: string): PdfStudyPlan => {
+      const occurrence = getPlannerScheduleOccurrence(
+        state,
+        planToScheduleItem(plan),
+        dateIso,
+        TODAY_ISO
+      );
+      const plannedMin =
+        occurrence.plannedSeconds !== null
+          ? Math.round(occurrence.plannedSeconds / 60)
+          : typeof plan.durationMinutes === 'number' && Number.isFinite(plan.durationMinutes)
+            ? Math.round(plan.durationMinutes)
+            : 0;
+      const focusedMin = Math.round(Math.max(0, occurrence.actualSeconds) / 60);
+      const hasStart = Boolean(plan.startTime || plan.time);
+      const startTime =
+        plan.allDay || !hasStart
+          ? 'All day'
+          : formatTime12h(plan.startTime || plan.time);
+      const endTime =
+        plan.allDay || !hasStart
+          ? 'All day'
+          : plan.endTime
+            ? formatTime12h(plan.endTime)
+            : startTime;
+
+      return {
+        id: occurrence.id,
+        date: dateIso,
+        category: plan.category,
+        title: plan.title,
+        subject: plan.subject || CATEGORIES[plan.category]?.singular || 'General',
+        schedule: getRecurrenceSummary(plan),
+        taskType:
+          plan.taskType ||
+          plan.examType ||
+          plan.activityType ||
+          CATEGORIES[plan.category]?.singular ||
+          'Study',
+        startTime,
+        endTime,
+        plannedMin,
+        focusedMin,
+        status: occurrence.status,
+      };
+    },
+    [TODAY_ISO, state]
+  );
+
+  const allPdfPlans = useMemo<PdfStudyPlan[]>(() => {
+    const daysInMonth = new Date(currentYear, currentMonth + 1, 0).getDate();
+    const dateSet = new Set<string>([TODAY_ISO, selectedDate]);
+    for (let day = 1; day <= daysInMonth; day++) {
+      dateSet.add(toISODate(new Date(currentYear, currentMonth, day)));
+    }
+
+    const mapped: PdfStudyPlan[] = [];
+    const seenIds = new Set<string>();
+
+    dateSet.forEach((iso) => {
+      getPlansForDate(iso).forEach((plan) => {
+        const pdfPlan = mapExistingPlanToPdfPlan(plan, iso);
+        const key = String(pdfPlan.id);
+        if (!seenIds.has(key)) {
+          seenIds.add(key);
+          mapped.push(pdfPlan);
+        }
+      });
+    });
+
+    plans.forEach((plan) => {
+      if (plan.date && (!plan.recurrence || plan.recurrence === 'none') && !dateSet.has(plan.date)) {
+        const pdfPlan = mapExistingPlanToPdfPlan(plan, plan.date);
+        const key = String(pdfPlan.id);
+        if (!seenIds.has(key)) {
+          seenIds.add(key);
+          mapped.push(pdfPlan);
+        }
+      }
+    });
+
+    return mapped;
+  }, [TODAY_ISO, currentMonth, currentYear, getPlansForDate, mapExistingPlanToPdfPlan, plans, selectedDate]);
+
+  const pdfActiveContext = useMemo<PlannerActiveFilterContext>(() => {
+    const listStatus =
+      scheduleStatusFilter === 'completed' || scheduleStatusFilter === 'missed'
+        ? scheduleStatusFilter
+        : 'upcoming';
+    const listCategory =
+      listFilter === 'task' ||
+      listFilter === 'class' ||
+      listFilter === 'exam' ||
+      listFilter === 'vacation' ||
+      listFilter === 'activity'
+        ? listFilter
+        : 'all';
+
+    return {
+      mainView: viewMode === 'list' ? 'list' : 'calendar',
+      selectedDate,
+      listStatus,
+      listCategory,
+      displayYear: currentYear,
+      displayMonth: currentMonth + 1,
+    };
+  }, [currentMonth, currentYear, listFilter, scheduleStatusFilter, selectedDate, viewMode]);
+
   const openFocusForPlan = useCallback((plan, date) => {
     const item = planToScheduleItem(plan);
     const occurrence = getPlannerScheduleOccurrence(state, item, date, TODAY_ISO);
@@ -2985,13 +3115,29 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
                 {dayPlans.length} {dayPlans.length === 1 ? 'plan' : 'plans'} scheduled for this day
               </Text>
             </View>
-            <TouchableOpacity
-              onPress={closeBottomSheet}
-              accessibilityLabel="Close"
-              style={[styles.iconBtnSmall, { backgroundColor: theme.bgSubtle }]}
-            >
-              <CloseIcon color={theme.textMuted} size={20} />
-            </TouchableOpacity>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+              <TouchableOpacity
+                activeOpacity={0.8}
+                onPress={() => openExportStudio({ scope: 'day', singleDay: selectedDate, template: 'schedule' })}
+                accessibilityRole="button"
+                accessibilityLabel="Day PDF"
+                style={{
+                  paddingHorizontal: 10,
+                  paddingVertical: 6,
+                  borderRadius: 10,
+                  backgroundColor: theme.blueSoftBg,
+                }}
+              >
+                <Text style={{ fontSize: 12, fontWeight: '700', color: theme.blueSoftText }}>Day PDF</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                onPress={closeBottomSheet}
+                accessibilityLabel="Close"
+                style={[styles.iconBtnSmall, { backgroundColor: theme.bgSubtle }]}
+              >
+                <CloseIcon color={theme.textMuted} size={20} />
+              </TouchableOpacity>
+            </View>
           </View>
 
           <ScrollView style={[{ flex: 1, minHeight: 0 }, WEB_FORM_SCROLL_STYLE]} contentContainerStyle={{ paddingHorizontal: isSm ? 24 : 20, paddingVertical: 16, gap: 12 }}>
@@ -3634,13 +3780,35 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
             <ChevronLeftIcon color={theme.textSecondary} size={18} />
             <Text style={{ fontSize: 14, fontWeight: '600', color: theme.textSecondary }}>Back</Text>
           </TouchableOpacity>
-          <TouchableOpacity
-            onPress={closeBottomSheet}
-            accessibilityLabel="Close"
-            style={[styles.iconBtnSmall, { backgroundColor: theme.bgSubtle }]}
-          >
-            <CloseIcon color={theme.textMuted} size={20} />
-          </TouchableOpacity>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+            <TouchableOpacity
+              activeOpacity={0.8}
+              onPress={() =>
+                openExportStudio({
+                  scope: 'day',
+                  singleDay: viewingPlanDate || plan.date,
+                  template: 'cards',
+                })
+              }
+              accessibilityRole="button"
+              accessibilityLabel="Detail Card PDF"
+              style={{
+                paddingHorizontal: 10,
+                paddingVertical: 6,
+                borderRadius: 10,
+                backgroundColor: theme.blueSoftBg,
+              }}
+            >
+              <Text style={{ fontSize: 12, fontWeight: '700', color: theme.blueSoftText }}>Detail Card PDF</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              onPress={closeBottomSheet}
+              accessibilityLabel="Close"
+              style={[styles.iconBtnSmall, { backgroundColor: theme.bgSubtle }]}
+            >
+              <CloseIcon color={theme.textMuted} size={20} />
+            </TouchableOpacity>
+          </View>
         </View>
 
         <ScrollView style={[{ flex: 1, minHeight: 0 }, WEB_FORM_SCROLL_STYLE]} contentContainerStyle={{ paddingHorizontal: isSm ? 24 : 20, paddingVertical: 20, gap: 20 }}>
@@ -4365,9 +4533,27 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
                     </View>
                   ))}
                 </View>
-                <Text style={{ fontSize: isSm ? 12 : 11, color: theme.textFaint }}>
-                  Tap any date to view or add plans
-                </Text>
+                <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+                  <Text style={{ fontSize: isSm ? 12 : 11, color: theme.textFaint }}>
+                    Tap any date to view or add plans
+                  </Text>
+                  <TouchableOpacity
+                    activeOpacity={0.8}
+                    onPress={() => openExportStudio({ scope: 'month', template: 'calendar', openPreview: true })}
+                    accessibilityRole="button"
+                    accessibilityLabel="Share Month PDF"
+                    style={{
+                      paddingHorizontal: 10,
+                      paddingVertical: 5,
+                      borderRadius: 10,
+                      backgroundColor: theme.blueSoftBg,
+                    }}
+                  >
+                    <Text style={{ fontSize: 12, fontWeight: '700', color: theme.blueSoftText }}>
+                      Share Month PDF
+                    </Text>
+                  </TouchableOpacity>
+                </View>
               </View>
             </View>
             );
@@ -4462,6 +4648,41 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
                       {listMonthData.totalOccurrences} {listMonthData.totalOccurrences === 1 ? 'plan' : 'plans'}
                     </Text>
                   </View>
+                </View>
+
+                <View
+                  style={{
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 8,
+                    paddingHorizontal: 12,
+                    paddingVertical: 8,
+                    borderRadius: 12,
+                    backgroundColor: theme.bgMuted,
+                    borderWidth: 1,
+                    borderColor: theme.borderSubtle,
+                  }}
+                >
+                  <Text numberOfLines={1} style={{ fontSize: 12, fontWeight: '600', color: theme.textSecondary, flex: 1 }}>
+                    Export filtered {scheduleStatusFilter} plans
+                  </Text>
+                  <TouchableOpacity
+                    activeOpacity={0.8}
+                    onPress={() => openExportStudio({ scope: 'current', template: 'schedule', openPreview: true })}
+                    accessibilityRole="button"
+                    accessibilityLabel="Export List PDF"
+                    style={{
+                      paddingHorizontal: 10,
+                      paddingVertical: 5,
+                      borderRadius: 9,
+                      backgroundColor: theme.blueSoftBg,
+                    }}
+                  >
+                    <Text style={{ fontSize: 12, fontWeight: '700', color: theme.blueSoftText }}>
+                      Export List PDF
+                    </Text>
+                  </TouchableOpacity>
                 </View>
 
                 {/* Category Filter Chips */}
@@ -4578,9 +4799,25 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
                               </View>
                             )}
                           </View>
-                          <TouchableOpacity onPress={() => openNewPlanFormForDate(group.iso, 'task')}>
-                            <Text style={{ fontSize: 12, fontWeight: '600', color: theme.blueSoftText }}>+ Add</Text>
-                          </TouchableOpacity>
+                          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                            <TouchableOpacity
+                              activeOpacity={0.8}
+                              onPress={() => openExportStudio({ scope: 'day', singleDay: group.iso, template: 'schedule' })}
+                              accessibilityRole="button"
+                              accessibilityLabel="Export day PDF"
+                              style={{
+                                paddingHorizontal: 8,
+                                paddingVertical: 3,
+                                borderRadius: 8,
+                                backgroundColor: theme.blueSoftBg,
+                              }}
+                            >
+                              <Text style={{ fontSize: 11, fontWeight: '700', color: theme.blueSoftText }}>PDF</Text>
+                            </TouchableOpacity>
+                            <TouchableOpacity onPress={() => openNewPlanFormForDate(group.iso, 'task')}>
+                              <Text style={{ fontSize: 12, fontWeight: '600', color: theme.blueSoftText }}>+ Add</Text>
+                            </TouchableOpacity>
+                          </View>
                         </View>
                         <View style={{ padding: isSm ? 16 : 12, gap: 10 }}>
                           {group.plans.map((plan) => renderPlanCard(plan, group.iso))}
@@ -5352,6 +5589,20 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
         </View>
       )}
       </View>
+
+      <SmartPdfStudioModal
+        visible={pdfStudioOpen}
+        onClose={() => setPdfStudioOpen(false)}
+        allPlans={allPdfPlans}
+        activeContext={pdfActiveContext}
+        initialOptions={pdfStudioInitialOptions}
+        isDarkTheme={isDark}
+        defaultStudentSubtitle={
+          state.user?.name
+            ? `${state.user.name}${state.user.exam ? ` • ${state.user.exam.toUpperCase()}` : ''}`
+            : 'Target Exam Preparation • Study Sakha'
+        }
+      />
     </Shell>
   );
 }
