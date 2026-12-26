@@ -40,6 +40,20 @@ jobs:
           distribution: temurin
           java-version: 17
 
+      - name: Setup Gradle cache
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Configure Gradle for CI
+        run: |
+          mkdir -p ~/.gradle
+          cat <<'EOF' >> ~/.gradle/gradle.properties
+          org.gradle.daemon=false
+          org.gradle.java.installations.auto-download=false
+          org.gradle.java.installations.fromEnv=JAVA_HOME
+          systemProp.org.gradle.internal.http.connectionTimeout=120000
+          systemProp.org.gradle.internal.http.socketTimeout=120000
+          EOF
+
       - name: Setup Android SDK
         uses: android-actions/setup-android@v4
 
