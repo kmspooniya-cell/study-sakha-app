@@ -24,6 +24,7 @@ import {
   useSSDSTheme,
 } from '../lib/ssds';
 import { EXAMS, getCurrentAffairs } from '../lib/data';
+import { useConnectivity } from '../lib/connectivity';
 import { useStore } from '../lib/store';
 import { ExamId } from '../lib/types';
 
@@ -31,6 +32,7 @@ export default function CurrentAffairsScreen() {
   const { tokens } = useSSDSTheme();
   const nav = useNavigation<AppNavigation>();
   const { state, dispatch } = useStore();
+  const { isOnline } = useConnectivity();
   const currentAffairs = useMemo(
     () => getCurrentAffairs(state.managedContent),
     [state.managedContent],
@@ -93,6 +95,7 @@ export default function CurrentAffairsScreen() {
               </SSDSText>
               <SSDSText variant="BodySecondary">
                 {currentAffairs.length} curated items · prelims-ready bullets · exam tagging
+                {!isOnline ? ' · Offline (saved digest)' : ''}
               </SSDSText>
             </View>
           </SSDSRow>

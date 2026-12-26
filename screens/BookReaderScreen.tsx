@@ -14,7 +14,9 @@ import {
   Star,
 } from 'lucide-react-native';
 import React, { useCallback, useMemo, useState } from 'react';
-import { Image, Linking, Pressable, ScrollView, View } from 'react-native';
+import { Image, Linking, Platform, Pressable, ScrollView, View } from 'react-native';
+import * as FileSystem from 'expo-file-system/legacy';
+import * as Sharing from 'expo-sharing';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { DetailHeader, useLayout, useSmartAndroidBack } from '../components/Shell';
 import {
@@ -31,6 +33,7 @@ import {
   useSSDSTheme,
 } from '../lib/ssds';
 import { EXAMS, getResources } from '../lib/data';
+import { getResourceDownloads } from '../lib/resourceDownloads';
 import { useStore } from '../lib/store';
 import { createStudentContentSignedUrl } from '../lib/supabase';
 
@@ -72,6 +75,22 @@ export default function BookReaderScreen() {
   const openHostedFile = async () => {
     setFileError('');
     try {
+      const downloads = await getResourceDownloads(state.user?.id);
+      const local = downloads.find((item) => item.resourceId === book.id);
+      if (local) {
+        const info = await FileSystem.getInfoAsync(local.localUri);
+        if (info.exists) {
+          if (Platform.OS !== 'web' && (await Sharing.isAvailableAsync())) {
+            await Sharing.shareAsync(local.localUri, {
+              mimeType: 'application/pdf',
+              dialogTitle: book.title,
+            });
+          } else {
+            await Linking.openURL(local.localUri);
+          }
+          return;
+        }
+      }
       const url = book.fileObjectPath
         ? await createStudentContentSignedUrl(book.fileObjectPath)
         : book.sourceUrl;

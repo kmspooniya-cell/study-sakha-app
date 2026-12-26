@@ -5800,15 +5800,29 @@ export const BoostCentreModule: React.FC<BoostCentreModuleProps> = ({
 
 export default function BoostScreen() {
   const navigation = useNavigation<AppNavigation>();
-  const { state: appState } = useStore();
+  const { state: appState, dispatch } = useStore();
   const { scheme } = useTheme();
   const storageKey = `study_sakha_boost_centre_v1:user:${encodeURIComponent(appState.user?.id ?? 'anonymous')}`;
   const storageAdapter = useMemo<BoostStorageAdapter>(
     () => ({
       getItem: (key) => AsyncStorage.getItem(`${storageKey}:${key}`),
-      setItem: (key, value) => AsyncStorage.setItem(`${storageKey}:${key}`, value),
+      setItem: async (key, value) => {
+        await AsyncStorage.setItem(`${storageKey}:${key}`, value);
+        try {
+          const parsed: unknown = JSON.parse(value);
+          if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+            dispatch({
+              type: 'syncBoost',
+              data: parsed as Record<string, unknown>,
+              updatedAt: new Date().toISOString(),
+            });
+          }
+        } catch {
+          // Ignore non-JSON boost payloads.
+        }
+      },
     }),
-    [storageKey]
+    [dispatch, storageKey]
   );
 
   return (

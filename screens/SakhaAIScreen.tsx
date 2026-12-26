@@ -23,6 +23,7 @@ import { useResponsiveLayout } from '../study-sakha-design-system-native/src/the
 import { Avatar, InlineBanner, Txt } from '../components/ui';
 import { WhatsAppComposer } from '../components/chat/WhatsAppComposer';
 import { askGemini, GEMINI_MODEL_OPTIONS, type GeminiAttachment } from '../lib/geminiChat';
+import { useConnectivity } from '../lib/connectivity';
 import { executeSakhaAction, type SakhaActionResult } from '../lib/ai/actionRegistry';
 import { conversationTitle, createConversation, loadConversations, removeConversation, saveConversations, type SakhaConversation } from '../lib/chatConversations';
 import { useStore } from '../lib/store';
@@ -49,6 +50,7 @@ export default function SakhaAIScreen() {
   const nav = useNavigation<AppNavigation>();
   const route = useRoute<AppRoute<'SakhaAI'>>();
   const { state, streak, todayMinutes, dispatch } = useStore();
+  const { isOnline } = useConnectivity();
   const {
     width: windowWidth,
     isCompact: isMobile,
@@ -275,6 +277,10 @@ export default function SakhaAIScreen() {
     async (text: string, isRetry = false, originalMsgId?: string, actionResult?: SakhaActionResult & { name: string; args: Record<string, unknown> }, attachments: (GeminiAttachment & { uri: string })[] = []) => {
       const clean = text.trim();
       if (!clean || requestInFlight.current) return;
+      if (!isOnline) {
+        setErrorMessage('You are offline. Sakha AI requires an internet connection; your draft and chat history are saved locally.');
+        return;
+      }
 
       requestInFlight.current = true;
       const previousUserMessage = isRetry
@@ -416,7 +422,7 @@ export default function SakhaAIScreen() {
         }
       }
     },
-    [dispatch, dispatchChat, examContext, nav, selectedModel, state]
+    [dispatch, dispatchChat, examContext, isOnline, nav, selectedModel, state]
   );
 
   useEffect(() => {

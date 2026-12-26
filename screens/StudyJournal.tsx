@@ -712,12 +712,19 @@ state: JournalStoreState;
 dispatch: React.Dispatch<JournalAction>;
 }
 const JournalContext = createContext<JournalContextValue | null>(null);
-export const JournalStoreProvider: React.FC<{ children: React.ReactNode; userId: string }> = ({ children, userId }) => {
+export const JournalStoreProvider: React.FC<{
+  children: React.ReactNode;
+  userId: string;
+  syncedEntries?: unknown[];
+  syncedSettings?: Record<string, unknown>;
+  onPersist?: (entries: JournalEntry[], settings: JournalSettings) => void;
+}> = ({ children, userId, syncedEntries, syncedSettings, onPersist }) => {
 const [state, dispatch] = useReducer(journalReducer, {
 hydrated: false,
 entries: [],
 settings: DEFAULT_SETTINGS,
 });
+const didHydrateRef = React.useRef(false);
 const entriesKey = getUserScopedStorageKey(STORAGE_KEYS.ENTRIES, userId);
 const settingsKey = getUserScopedStorageKey(STORAGE_KEYS.SETTINGS, userId);
 // Load persisted AsyncStorage data on mount
@@ -741,14 +748,19 @@ await AsyncStorage.multiRemove([STORAGE_KEYS.ENTRIES, STORAGE_KEYS.SETTINGS]);
 }
 const settings: JournalSettings = rawSettings
 ? { ...DEFAULT_SETTINGS, ...JSON.parse(rawSettings) }
+: syncedSettings
+? { ...DEFAULT_SETTINGS, ...(syncedSettings as Partial<JournalSettings>) }
 : DEFAULT_SETTINGS;
 let entries: JournalEntry[];
 if (rawEntries) {
 entries = JSON.parse(rawEntries);
+} else if (Array.isArray(syncedEntries) && syncedEntries.length > 0) {
+entries = syncedEntries as JournalEntry[];
 } else {
 entries = [];
 }
 if (mounted) {
+didHydrateRef.current = false;
 dispatch({ type: 'HYDRATE', entries, settings });
 }
 } catch (err) {
@@ -765,14 +777,21 @@ if (!state.hydrated) return;
 AsyncStorage.setItem(entriesKey, JSON.stringify(state.entries)).catch((err) =>
 console.error('StudyJournal save entries error:', err)
 );
-}, [entriesKey, state.entries, state.hydrated]);
+if (!didHydrateRef.current) {
+didHydrateRef.current = true;
+return;
+}
+onPersist?.(state.entries, state.settings);
+}, [entriesKey, onPersist, state.entries, state.hydrated, state.settings]);
 // Persist settings when changed after hydration
 useEffect(() => {
 if (!state.hydrated) return;
 AsyncStorage.setItem(settingsKey, JSON.stringify(state.settings)).catch((err) =>
 console.error('StudyJournal save settings error:', err)
 );
-}, [settingsKey, state.settings, state.hydrated]);
+if (!didHydrateRef.current) return;
+onPersist?.(state.entries, state.settings);
+}, [onPersist, settingsKey, state.entries, state.hydrated, state.settings]);
 return <JournalContext.Provider value={{ state, dispatch }}>{children}</JournalContext.Provider>;
 };
 function useJournalStore() {
@@ -3834,8 +3853,20 @@ goalPercent,
 };
 }, [appState.focusHistory, appState.plannerTasks, appState.settings.dailyGoalMin, today, todayMinutes]);
 const theme = props.externalTheme ?? (scheme === 'dark' ? 'dark' : 'light');
+const handlePersistJournal = React.useCallback(
+(entries: JournalEntry[], settings: JournalSettings) => {
+dispatch({ type: 'syncJournal', entries, settings: settings as unknown as Record<string, unknown> });
+},
+[dispatch]
+);
 return (
-<JournalStoreProvider key={userId} userId={userId}>
+<JournalStoreProvider
+  key={userId}
+  userId={userId}
+  syncedEntries={appState.journalEntries}
+  syncedSettings={appState.journalSettings}
+  onPersist={handlePersistJournal}
+>
 <StudyJournalInner
 {...props}
 externalTheme={theme}

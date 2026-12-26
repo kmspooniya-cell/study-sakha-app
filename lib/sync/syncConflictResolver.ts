@@ -7,6 +7,7 @@ const COLLECTION_KEYS = new Set([
   'results',
   'chat',
   'notifications',
+  'journalEntries',
 ]);
 
 const ITEM_TIME_KEYS = ['updatedAt', 'at', 'takenAt', 'occurredAt', 'createdAt', 'completedAt'];
@@ -112,6 +113,24 @@ export function mergeAccountDocuments(
       settings[key] = localTime >= remoteTime ? localSettings[key] : remoteSettings[key];
     }
     result.settings = settings;
+  }
+
+  if (local.journalSettings && remote.journalSettings && typeof local.journalSettings === 'object' && typeof remote.journalSettings === 'object') {
+    const localTime = Date.parse(local.updatedAt);
+    const remoteTime = Date.parse(remote.updatedAt);
+    result.journalSettings = localTime >= remoteTime ? local.journalSettings : remote.journalSettings;
+  }
+
+  if (local.boostState && remote.boostState && typeof local.boostState === 'object' && typeof remote.boostState === 'object') {
+    const localBoostTime = Date.parse(typeof local.boostStateUpdatedAt === 'string' ? local.boostStateUpdatedAt : local.updatedAt);
+    const remoteBoostTime = Date.parse(typeof remote.boostStateUpdatedAt === 'string' ? remote.boostStateUpdatedAt : remote.updatedAt);
+    if (localBoostTime >= remoteBoostTime) {
+      result.boostState = local.boostState;
+      result.boostStateUpdatedAt = local.boostStateUpdatedAt ?? local.updatedAt;
+    } else {
+      result.boostState = remote.boostState;
+      result.boostStateUpdatedAt = remote.boostStateUpdatedAt ?? remote.updatedAt;
+    }
   }
 
   return result;

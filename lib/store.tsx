@@ -4,6 +4,18 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useR
 import { Pressable, Text, View } from 'react-native';
 import { BADGES, LEARNERS, PENDING_CONTENT } from './data';
 import { STUDENT_CONTENT_BUCKET, supabase, supabaseConfigured } from './supabase';
+import {
+  clearPersistedUserSnapshot,
+  readPersistedUserSnapshot,
+  savePersistedUserSnapshot,
+} from './secureAuthStorage';
+import {
+  checkConnectivity,
+  reportNetworkFailure,
+  reportNetworkSuccess,
+  subscribeConnectivity,
+} from './connectivity';
+import { retryPendingStudyMemberActivities } from './groupActivitySync';
 import { AccountSyncEngine } from './sync/syncEngine';
 import type { AccountSyncDocument, SyncStatus } from './sync/syncTypes';
 import type { FocusHistoryRecord, FocusSessionCategory } from './focusHistory';
@@ -197,6 +209,10 @@ export type State = {
   plannerTaskStudySeconds: Record<string, number>;
   recordedFocusSessionIds: string[];
   focusHistory: FocusHistoryRecord[];
+  journalEntries?: unknown[];
+  journalSettings?: Record<string, unknown>;
+  boostState?: Record<string, unknown>;
+  boostStateUpdatedAt?: string;
   studyLog: Record<string, number>;
   results: TestResult[];
   chat: ChatMsg[];
@@ -647,6 +663,8 @@ export type Action =
   | { type: 'settings'; patch: Partial<State['settings']> }
   | { type: 'saveNote'; note: UserNote }
   | { type: 'deleteNote'; id: string }
+  | { type: 'syncJournal'; entries: unknown[]; settings: Record<string, unknown> }
+  | { type: 'syncBoost'; data: Record<string, unknown>; updatedAt: string }
   | { type: 'toggleStar'; id: string }
   | { type: 'toggleBookmark'; id: string }
   | { type: 'progress'; id: string; percent: number; title: string }
@@ -1016,6 +1034,18 @@ export function reducer(state: State, action: Action): State {
     }
     case 'deleteNote':
       return { ...state, notes: state.notes.filter((n) => n.id !== action.id) };
+    case 'syncJournal':
+      return {
+        ...state,
+        journalEntries: action.entries,
+        journalSettings: action.settings,
+      };
+    case 'syncBoost':
+      return {
+        ...state,
+        boostState: action.data,
+        boostStateUpdatedAt: action.updatedAt,
+      };
     case 'toggleStar':
       return {
         ...state,
@@ -1552,27 +1582,35 @@ function errorMessage(error: unknown, fallback: string) {
 export function classifyAuthFailure(error: unknown): Exclude<AuthLifecycleStatus, 'session_restoring' | 'authenticated' | 'signed_out'> {
   const record = isRecord(error) ? error : {};
   const status = typeof record.status === 'number' ? record.status : undefined;
+  const name = typeof record.name === 'string' ? record.name.toLowerCase() : '';
   const code = typeof record.code === 'string' ? record.code.toLowerCase() : '';
   const message = errorMessage(error, '').toLowerCase();
+  if (
+    name.includes('retryablefetch') ||
+    status === 0 ||
+    (typeof status === 'number' && status >= 500) ||
+    message.includes('network') ||
+    message.includes('fetch') ||
+    message.includes('offline') ||
+    message.includes('timeout') ||
+    message.includes('timed out') ||
+    message.includes('aborted') ||
+    message.includes('failed to reach') ||
+    message.includes('could not be reached')
+  ) return 'network_unavailable';
   if (
     status === 401 ||
     status === 403 ||
     code.includes('invalid') ||
     code.includes('expired') ||
     code.includes('refresh_token_not_found') ||
+    code.includes('user_not_found') ||
     message.includes('invalid refresh token') ||
+    message.includes('refresh token not found') ||
+    message.includes('invalid_grant') ||
     message.includes('jwt expired') ||
     message.includes('token has expired')
   ) return 'token_refresh_failed';
-  if (
-    message.includes('network') ||
-    message.includes('fetch') ||
-    message.includes('offline') ||
-    message.includes('timeout') ||
-    message.includes('timed out') ||
-    message.includes('failed to reach') ||
-    message.includes('could not be reached')
-  ) return 'network_unavailable';
   return 'profile_fetch_failed';
 }
 
@@ -2020,6 +2058,7 @@ export function accountSyncStateFromDocument(document: AccountSyncDocument): Par
     'plannerDefaultOverrides', 'plannerDeletedDefaults', 'plannerSettings', 'plannerScheduleItems',
     'plannerScheduleCompletions', 'plannerCompletions', 'plannerMinutesCredited', 'plannerTaskStudySeconds',
     'recordedFocusSessionIds', 'focusHistory', 'studyLog', 'results', 'chat', 'notifications',
+    'journalEntries', 'journalSettings', 'boostState', 'boostStateUpdatedAt',
   ];
   for (const key of accountKeys) {
     if (document[key] === undefined) continue;
@@ -2198,6 +2237,22 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           JSON.stringify(document.focusHistory),
         ).catch(() => undefined);
       }
+      if (Array.isArray(document.journalEntries)) {
+        void AsyncStorage.setItem(
+          getUserScopedStorageKey('study_sakha_journal_entries_v1', userId),
+          JSON.stringify(document.journalEntries),
+        ).catch(() => undefined);
+      }
+      if (document.journalSettings && typeof document.journalSettings === 'object') {
+        void AsyncStorage.setItem(
+          getUserScopedStorageKey('study_sakha_journal_settings_v1', userId),
+          JSON.stringify(document.journalSettings),
+        ).catch(() => undefined);
+      }
+      if (document.boostState && typeof document.boostState === 'object') {
+        const boostKey = `study_sakha_boost_centre_v1:user:${encodeURIComponent(userId)}:study_sakha_boost_centre_v1`;
+        void AsyncStorage.setItem(boostKey, JSON.stringify(document.boostState)).catch(() => undefined);
+      }
       const profile = document.profile;
       if (profile && typeof profile === 'object') {
         const profileRecord = profile as Record<string, unknown>;
@@ -2220,7 +2275,13 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       userId,
       accountSyncDocumentFromState(state),
       applyRemoteDocument,
-      (status) => { if (active) setSyncStatus(status); },
+      (status) => {
+        if (!active) return;
+        setSyncStatus(status);
+        if (status === 'synced' || status === 'syncing') {
+          void retryPendingStudyMemberActivities(userId).catch(() => undefined);
+        }
+      },
     ).catch((error: unknown) => {
       console.error('Account synchronization could not be initialized:', error);
       if (active) setSyncStatus('offline');
@@ -2251,29 +2312,100 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
 
     let active = true;
     let requestId = 0;
+    let localSessionRestored = false;
+
+    const buildUserFromAuth = (
+      authUser: NonNullable<SupabaseSession['user']>,
+      profile?: { display_name?: string | null; exam_id?: string | null; joined_at?: string | null; avatar_path?: string | null } | null,
+      isAdmin = false,
+    ): User => {
+      const metadata = authUser.user_metadata ?? {};
+      const examValue = profile?.exam_id ?? metadata.exam_id;
+      const exam: ExamId = isExamId(examValue) ? examValue : 'upsc';
+      return {
+        id: authUser.id,
+        name: profile?.display_name || metadata.display_name || authUser.email || 'Aspirant',
+        email: authUser.email ?? '',
+        role: isAdmin ? 'admin' : 'learner',
+        exam,
+        joined: profile?.joined_at?.slice(0, 10) ?? authUser.created_at.slice(0, 10),
+        photoUri: typeof profile?.avatar_path === 'string' ? profile.avatar_path : undefined,
+        birthday: typeof metadata.birthday === 'string' ? metadata.birthday : undefined,
+        phoneNumber: typeof metadata.phone_number === 'string' ? metadata.phone_number : undefined,
+        currentCity: typeof metadata.current_city === 'string' ? metadata.current_city : undefined,
+        examFocus: typeof metadata.exam_focus === 'string' ? metadata.exam_focus : undefined,
+      };
+    };
+
     const resolveSession = async (session: SupabaseSession | null, currentRequestId: number) => {
       if (!session) {
+        // Never sign out an already restored local user if we are offline.
+        if (localSessionRestored || stateRef.current.user) {
+          const online = await checkConnectivity();
+          if (!active || currentRequestId !== requestId) return;
+          if (!online) {
+            dispatch({ type: 'authTransientFailure', status: 'network_unavailable' });
+            return;
+          }
+        }
+        await clearPersistedUserSnapshot();
         if (active && currentRequestId === requestId) dispatch({ type: 'authResolved', user: null });
         return;
       }
 
       // A persisted Supabase session already contains an authenticated user.
-      // Keep that identity available while remote verification/profile reads
-      // recover from a temporary connectivity failure.
+      // Restore/keep that identity available immediately while remote verification runs.
       let authUser = session.user;
+      if (authUser && !stateRef.current.user) {
+        const quickUser = buildUserFromAuth(authUser);
+        await savePersistedUserSnapshot(quickUser);
+        localSessionRestored = true;
+        if (active && currentRequestId === requestId) dispatch({ type: 'authResolved', user: quickUser });
+      }
+
       try {
-        const { data: authData, error: authError } = await supabase.auth.getUser(session.access_token);
+        let { data: authData, error: authError } = await supabase.auth.getUser(session.access_token);
         if (authError) {
           const failure = classifyAuthFailure(authError);
           if (failure === 'token_refresh_failed') {
-            if (active && currentRequestId === requestId) dispatch({ type: 'authResolved', user: null });
+            // Access token may simply be expired while offline/reconnecting; try refreshing.
+            const online = await checkConnectivity();
+            if (!online) {
+              reportNetworkFailure();
+              if (active && currentRequestId === requestId && (authUser || stateRef.current.user)) {
+                dispatch({ type: 'authTransientFailure', status: 'network_unavailable' });
+              }
+              return;
+            }
+            const refreshed = await supabase.auth.refreshSession();
+            if (refreshed.error) {
+              const refreshFailure = classifyAuthFailure(refreshed.error);
+              if (refreshFailure === 'network_unavailable') {
+                reportNetworkFailure();
+                if (active && currentRequestId === requestId && (authUser || stateRef.current.user)) {
+                  dispatch({ type: 'authTransientFailure', status: 'network_unavailable' });
+                }
+                return;
+              }
+              await clearPersistedUserSnapshot();
+              if (active && currentRequestId === requestId) dispatch({ type: 'authResolved', user: null });
+              return;
+            }
+            if (refreshed.data.user) {
+              authUser = refreshed.data.user;
+            }
+          } else if (failure === 'network_unavailable') {
+            reportNetworkFailure();
+            if (active && currentRequestId === requestId) {
+              dispatch({ type: 'authTransientFailure', status: 'network_unavailable' });
+            }
             return;
-          }
-          if (active && currentRequestId === requestId) {
+          } else if (active && currentRequestId === requestId) {
             dispatch({ type: 'authTransientFailure', status: failure });
           }
         } else if (authData.user) {
           authUser = authData.user;
+          reportNetworkSuccess();
         }
 
         if (!authUser) throw new Error('Unable to verify the current account.');
@@ -2283,47 +2415,45 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           supabase.rpc('is_admin'),
         ]);
         if (profileResult.error) {
-          console.error('Supabase profile lookup failed:', profileResult.error);
-          if (active && currentRequestId === requestId) dispatch({ type: 'authTransientFailure', status: 'profile_fetch_failed' });
+          const profileFailure = classifyAuthFailure(profileResult.error);
+          if (profileFailure === 'network_unavailable') reportNetworkFailure();
+          if (active && currentRequestId === requestId) {
+            dispatch({ type: 'authTransientFailure', status: profileFailure === 'network_unavailable' ? 'network_unavailable' : 'profile_fetch_failed' });
+          }
+        } else {
+          reportNetworkSuccess();
         }
         if (adminResult.error) console.error('Supabase administrator role lookup failed:', adminResult.error);
-        const profile = profileResult.data;
-        const metadata = authUser.user_metadata ?? {};
-        const examValue = profile?.exam_id ?? metadata.exam_id;
-        const exam: ExamId = isExamId(examValue) ? examValue : 'upsc';
-        const user: User = {
-          id: authUser.id,
-          name: profile?.display_name || metadata.display_name || authUser.email || 'Aspirant',
-          email: authUser.email ?? '',
-          role: !adminResult.error && adminResult.data === true ? 'admin' : 'learner',
-          exam,
-          joined: profile?.joined_at?.slice(0, 10) ?? authUser.created_at.slice(0, 10),
-          photoUri: typeof profile?.avatar_path === 'string' ? profile.avatar_path : undefined,
-          birthday: typeof metadata.birthday === 'string' ? metadata.birthday : undefined,
-          phoneNumber: typeof metadata.phone_number === 'string' ? metadata.phone_number : undefined,
-          currentCity: typeof metadata.current_city === 'string' ? metadata.current_city : undefined,
-          examFocus: typeof metadata.exam_focus === 'string' ? metadata.exam_focus : undefined,
-        };
+        const user = buildUserFromAuth(authUser, profileResult.data, !adminResult.error && adminResult.data === true);
+        await savePersistedUserSnapshot(user);
         if (active && currentRequestId === requestId) dispatch({ type: 'authResolved', user });
       } catch (error) {
         console.error('Supabase session verification failed:', error);
         const failure = classifyAuthFailure(error);
+        if (failure === 'network_unavailable') reportNetworkFailure();
         if (active && currentRequestId === requestId) {
-          if (failure === 'token_refresh_failed') dispatch({ type: 'authResolved', user: null });
-          else if (authUser) dispatch({ type: 'authTransientFailure', status: failure });
-          else dispatch({ type: 'authResolved', user: null });
+          if (failure === 'token_refresh_failed') {
+            await clearPersistedUserSnapshot();
+            dispatch({ type: 'authResolved', user: null });
+          } else if (authUser || stateRef.current.user) {
+            dispatch({ type: 'authTransientFailure', status: failure });
+          } else {
+            dispatch({ type: 'authResolved', user: null });
+          }
         }
       }
     };
 
-    const initialRequestId = ++requestId;
     const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
       if (!active) return;
       const currentRequestId = ++requestId;
       if (!session) {
         if (event === 'SIGNED_OUT') {
-          dispatch({ type: 'authResolved', user: null });
-        } else if (event === 'INITIAL_SESSION' && !stateRef.current.user) {
+          localSessionRestored = false;
+          void clearPersistedUserSnapshot().then(() => {
+            if (active && currentRequestId === requestId) dispatch({ type: 'authResolved', user: null });
+          });
+        } else if (event === 'INITIAL_SESSION' && !stateRef.current.user && !localSessionRestored) {
           dispatch({ type: 'authResolved', user: null });
         }
         return;
@@ -2333,27 +2463,58 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       }, 0);
     });
 
-    void supabase.auth.getSession().then(({ data, error }) => {
-      if (!active) return;
-      if (initialRequestId !== requestId) return;
-      if (error) {
-        console.error('Supabase session restore failed:', error);
+    const verifyStoredSession = async (currentRequestId: number) => {
+      try {
+        const { data, error } = await supabase.auth.getSession();
+        if (!active || currentRequestId !== requestId) return;
+        if (error) {
+          const failure = classifyAuthFailure(error);
+          if (failure === 'network_unavailable') reportNetworkFailure();
+          if (stateRef.current.user || localSessionRestored) {
+            dispatch({ type: 'authTransientFailure', status: failure === 'token_refresh_failed' ? 'network_unavailable' : failure });
+          } else {
+            dispatch({ type: 'authResolved', user: null });
+          }
+          return;
+        }
+        await resolveSession(data.session, currentRequestId);
+      } catch (error) {
+        if (!active || currentRequestId !== requestId) return;
         const failure = classifyAuthFailure(error);
-        if (stateRef.current.user) dispatch({ type: 'authTransientFailure', status: failure });
-        else dispatch({ type: 'authResolved', user: null });
-        return;
+        if (failure === 'network_unavailable') reportNetworkFailure();
+        if (stateRef.current.user || localSessionRestored) {
+          dispatch({ type: 'authTransientFailure', status: failure === 'token_refresh_failed' ? 'network_unavailable' : failure });
+        } else {
+          dispatch({ type: 'authResolved', user: null });
+        }
       }
-      void resolveSession(data.session, initialRequestId);
-    }).catch((error: unknown) => {
-      if (!active || initialRequestId !== requestId) return;
-      console.error('Supabase session restore failed:', error);
-      const failure = classifyAuthFailure(error);
-      if (stateRef.current.user) dispatch({ type: 'authTransientFailure', status: failure });
-      else dispatch({ type: 'authResolved', user: null });
+    };
+
+    const initialRequestId = ++requestId;
+    void readPersistedUserSnapshot().then((persistedUser) => {
+      if (!active) return;
+      if (persistedUser) {
+        localSessionRestored = true;
+        // Restore authenticated user immediately from SecureStore without waiting on network.
+        dispatch({ type: 'authResolved', user: persistedUser });
+      }
+      void verifyStoredSession(initialRequestId);
+    });
+
+    let wasOnline = true;
+    const unsubscribeConnectivity = subscribeConnectivity((conn) => {
+      if (!active) return;
+      const becameOnline = !wasOnline && conn.isOnline;
+      wasOnline = conn.isOnline;
+      if (becameOnline && stateRef.current.user && stateRef.current.authStatus !== 'authenticated') {
+        const retryRequestId = ++requestId;
+        void verifyStoredSession(retryRequestId);
+      }
     });
 
     return () => {
       active = false;
+      unsubscribeConnectivity();
       subscription.unsubscribe();
     };
   }, []);
@@ -2770,9 +2931,18 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     if (!supabaseConfigured) return { ok: false, error: 'Authentication is not configured for this app.' };
     // A user-requested logout is authoritative locally even if the remote
     // revoke request is temporarily unavailable.
+    await clearPersistedUserSnapshot();
     dispatch({ type: 'authResolved', user: null });
-    const { error } = await supabase.auth.signOut();
-    return error ? { ok: false, error: error.message } : { ok: true };
+    try {
+      const { error } = await supabase.auth.signOut();
+      if (error) {
+        await supabase.auth.signOut({ scope: 'local' }).catch(() => undefined);
+      }
+      return error ? { ok: false, error: error.message } : { ok: true };
+    } catch {
+      await supabase.auth.signOut({ scope: 'local' }).catch(() => undefined);
+      return { ok: true };
+    }
   }, [dispatch]);
 
   const saveProfile = useCallback(async (
@@ -2824,12 +2994,14 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       });
       if (error) throw error;
 
+      const nextUserPatch = {
+        ...patch,
+        email: data.user.email ?? state.user.email,
+      };
+      await savePersistedUserSnapshot({ ...state.user, ...nextUserPatch });
       dispatch({
         type: 'updateProfile',
-        patch: {
-          ...patch,
-          email: data.user.email ?? state.user.email,
-        },
+        patch: nextUserPatch,
       });
       return { ok: true, emailChangePending: emailChanged };
     } catch (error) {

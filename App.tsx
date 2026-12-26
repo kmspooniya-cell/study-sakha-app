@@ -20,6 +20,7 @@ import { FocusSessionProvider, useOptionalFocusSession } from './lib/focusSessio
 import type { FocusCompletionPayload } from './lib/focusSession';
 import { subscribeFocusLockEvent } from './lib/focusLockNative';
 import { StoreProvider, useStore } from './lib/store';
+import { useConnectivity } from './lib/connectivity';
 import { SSDSThemeProvider } from './lib/ssdsThemeBridge';
 import { ThemeProvider, useTheme } from './lib/theme';
 import type {
@@ -245,7 +246,8 @@ export function AuthenticatedStackNavigator() {
 // 2. ROOT STACK NAVIGATOR
 // ----------------------------------------------------
 function Navigation() {
-  const { state, dispatch, authStatus } = useStore();
+  const { state, dispatch, authStatus, syncStatus } = useStore();
+  const connectivity = useConnectivity();
   const { colors, scheme, reduceMotion } = useTheme();
   const focus = useOptionalFocusSession();
   const [showBrandIntro, setShowBrandIntro] = useState(true);
@@ -541,12 +543,28 @@ function Navigation() {
   if (!state.authReady) return <Splash />;
   if (showBrandIntro) return <BrandIntro onFinished={finishBrandIntro} />;
 
+  const bannerMessage = (() => {
+    if (!state.user) return null;
+    if (!connectivity.isOnline || authStatus === 'network_unavailable' || syncStatus === 'offline') {
+      return syncStatus === 'pending'
+        ? 'Offline – Working with locally saved data · Sync pending'
+        : 'Offline – Working with locally saved data';
+    }
+    if (syncStatus === 'syncing') return 'Syncing – Synchronization in progress';
+    if (syncStatus === 'pending') return 'Sync pending – Waiting for sync';
+    if (syncStatus === 'error') return 'Sync failed – Automatic retry pending';
+    if (authStatus === 'profile_fetch_failed') {
+      return 'Some account details are temporarily unavailable. Your session remains active.';
+    }
+    return null;
+  })();
+
   return (
     <View style={{ flex: 1, minHeight: 0 }}>
-      {state.user && (authStatus === 'network_unavailable' || authStatus === 'profile_fetch_failed') ? (
-        <View style={{ minHeight: 30, paddingHorizontal: 14, paddingVertical: 6, backgroundColor: colors.warningBackground }}>
+      {bannerMessage ? (
+        <View style={{ minHeight: 28, paddingHorizontal: 14, paddingVertical: 5, backgroundColor: colors.warningBackground }}>
           <Text style={{ color: colors.warning, fontSize: 12, textAlign: 'center' }}>
-            {authStatus === 'network_unavailable' ? 'You are offline. Your account is safe; reconnecting will resume sync.' : 'Some account details are temporarily unavailable. Your session remains active.'}
+            {bannerMessage}
           </Text>
         </View>
       ) : null}
