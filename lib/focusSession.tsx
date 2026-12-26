@@ -164,7 +164,8 @@ export function isValidFocusSessionSetup(value: unknown): value is FocusSessionS
     if (!isNonNegativeFiniteNumber(value.pomodoro.breakMinutes) ||
       value.pomodoro.breakMinutes < 1 ||
       value.pomodoro.breakMinutes > 45) return false;
-    if (!Number.isInteger(value.pomodoro.rounds) ||
+    if (typeof value.pomodoro.rounds !== 'number' ||
+      !Number.isInteger(value.pomodoro.rounds) ||
       ![2, 3, 4, 6].includes(value.pomodoro.rounds)) return false;
   }
   if (value.startInBreak !== undefined && typeof value.startInBreak !== 'boolean') return false;

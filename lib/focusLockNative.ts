@@ -164,7 +164,7 @@ export function buildFocusLockSchedules(
       rangeUntil: item.rangeUntil,
       startTime,
       endTime,
-      recurrence: item.recurrence ?? 'none',
+      recurrence: (item.recurrence ?? 'none') as FocusLockSchedule['recurrence'],
       repeatDays: item.repeatDays,
       repeatUntil: item.repeatUntil,
       strategy,

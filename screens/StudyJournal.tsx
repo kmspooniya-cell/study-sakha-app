@@ -2619,7 +2619,7 @@ Complete Reflection
 <SafeAreaView style={{ flex: 1, backgroundColor: colors.surface }}>
 <KeyboardAvoidingView
 style={{ flex: 1, padding: 18 }}
-behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+behavior={Platform.OS === 'ios' ? 'padding' : Platform.OS === 'android' ? 'height' : undefined}
 >
 <ResponsiveContainer variant="reading" padded={false} style={{ flex: 1 }} contentStyle={{ flex: 1 }}>
 <View style={[styles.rowBetween, { paddingBottom: 12, borderBottomWidth: 1, borderBottomColor: colors.border }]}>

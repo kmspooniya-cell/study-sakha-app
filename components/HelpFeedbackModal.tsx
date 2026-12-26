@@ -11,6 +11,7 @@ import {
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useResponsiveLayout } from '../study-sakha-design-system-native/src/theme/tokens/dimensions';
 import {
   cleanupTemporaryScreenshot,
   createClientRequestId,
@@ -50,6 +51,7 @@ function HelpFeedbackModalInner({
 }: HelpFeedbackModalProps) {
   const { scheme, colors } = useTheme();
   const insets = useSafeAreaInsets();
+  const { height, isTabletOrLarger, isShortViewport } = useResponsiveLayout();
 
   const [step, setStep] = useState<1 | 2 | 3>(initialStep);
   const [category, setCategory] = useState<FeedbackCategory>(initialCategory);
@@ -279,21 +281,26 @@ function HelpFeedbackModalInner({
     >
       <KeyboardAvoidingView
         behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-        style={{ flex: 1, backgroundColor: 'rgba(0, 0, 0, 0.75)', justifyContent: 'flex-end' }}
+        style={[
+          { flex: 1, backgroundColor: 'rgba(0, 0, 0, 0.75)', justifyContent: 'flex-end' },
+          isTabletOrLarger && { justifyContent: 'center', alignItems: 'center', padding: 24 },
+        ]}
       >
         <View
           testID="help-feedback-modal"
           style={{
             width: '100%',
+            maxWidth: isTabletOrLarger ? 560 : undefined,
             borderTopLeftRadius: 24,
             borderTopRightRadius: 24,
+            ...(isTabletOrLarger ? { borderRadius: 24 } : {}),
             padding: 24,
-            paddingBottom: Math.max(24, insets.bottom + 12),
+            paddingBottom: isTabletOrLarger ? 24 : Math.max(24, insets.bottom + 12),
             borderWidth: 1,
-            borderBottomWidth: 0,
+            borderBottomWidth: isTabletOrLarger ? 1 : 0,
             backgroundColor: scheme === 'dark' ? '#141416' : colors.surface,
             borderColor: colors.border,
-            maxHeight: '88%',
+            maxHeight: Math.round(height * (isShortViewport ? 0.92 : 0.88)),
           }}
         >
           {/* Modal Header with Back & Close */}

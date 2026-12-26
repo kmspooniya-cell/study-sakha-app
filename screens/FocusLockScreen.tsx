@@ -26,6 +26,7 @@ import {
   View,
   ScrollView,
   Modal,
+  KeyboardAvoidingView,
   StatusBar,
   StyleSheet,
   Platform,
@@ -1137,7 +1138,7 @@ export function EmergencyAccessModal({
   };
 
   return (
-    <Modal visible={open} animationType="slide" transparent>
+    <Modal visible={open} animationType="slide" transparent onRequestClose={handleClose}>
       <View
         style={[
           styles.modalBackdropBottom,
@@ -3033,7 +3034,7 @@ export default function FocusLockScreen() {
         </SSDSSurface>
       </SafeAreaView>
 
-      <Modal visible={limitTargetApp !== null} transparent animationType="fade">
+      <Modal visible={limitTargetApp !== null} transparent animationType="fade" onRequestClose={() => setLimitTargetApp(null)}>
         <View style={styles.modalBackdropCenter}>
           <View
             style={[
@@ -3073,7 +3074,7 @@ export default function FocusLockScreen() {
       </Modal>
 
       {/* Extreme Mode Confirmation Modal */}
-      <Modal visible={pendingExtremeConfirm} transparent animationType="fade">
+      <Modal visible={pendingExtremeConfirm} transparent animationType="fade" onRequestClose={() => setPendingExtremeConfirm(false)}>
         <View style={styles.modalBackdropCenter}>
           <View
             style={[
@@ -3121,8 +3122,22 @@ export default function FocusLockScreen() {
       </Modal>
 
       {/* Exit PIN Setup Modal */}
-      <Modal visible={showPinSetupModal} transparent animationType="fade">
-        <View style={styles.modalBackdropCenter}>
+      <Modal
+        visible={showPinSetupModal}
+        transparent
+        animationType="fade"
+        statusBarTranslucent
+        onRequestClose={() => {
+          setShowPinSetupModal(false);
+          setPinDraft('');
+          setPinConfirmDraft('');
+          setPinSetupError('');
+        }}
+      >
+        <KeyboardAvoidingView
+          behavior={Platform.OS === 'ios' ? 'padding' : Platform.OS === 'android' ? 'height' : undefined}
+          style={styles.modalBackdropCenter}
+        >
           <View
             style={[
               styles.centerModalCard,
@@ -3136,6 +3151,7 @@ export default function FocusLockScreen() {
               },
             ]}
           >
+            <ScrollView style={{ width: '100%' }} contentContainerStyle={{ gap: 10 }} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
             <Text style={[styles.textBaseExtraBold, { color: theme.textPrimary }]}>Set 4-Digit Exit PIN</Text>
             <Text style={[styles.textXsMutedCenter, { color: theme.textMuted }]}>
               Required to authorize Emergency Access in Strict Mode. Stored securely on this device.
@@ -3207,8 +3223,9 @@ export default function FocusLockScreen() {
                 Save PIN
               </SSDSButton>
             </View>
+            </ScrollView>
           </View>
-        </View>
+        </KeyboardAvoidingView>
       </Modal>
 
       {/* Core Modals */}

@@ -135,7 +135,7 @@ export const BottomSheet: React.FC<BottomSheetProps> = ({
             paddingRight: Math.max(16, insets.right),
           },
         ]}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        behavior={Platform.OS === 'ios' ? 'padding' : Platform.OS === 'android' ? 'height' : undefined}
       >
         {/* Dimmed Backdrop */}
         <Animated.View

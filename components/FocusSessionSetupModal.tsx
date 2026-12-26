@@ -19,6 +19,7 @@ import {
 } from 'react-native';
 import Svg, { Circle, Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useResponsiveLayout } from '../study-sakha-design-system-native/src/theme/tokens/dimensions';
 import { Button, Txt } from './ui';
 import type { PlannerScheduleItem, PlannerTask } from '../lib/store';
 import { useStore } from '../lib/store';
@@ -379,7 +380,7 @@ export function FocusSessionSetupModal({
   onOpenSubjectPreferences,
 }: Props) {
   const { colors, scheme } = useTheme();
-  const { height } = useWindowDimensions();
+  const { height, isTabletOrLarger, isShortViewport } = useResponsiveLayout();
   const insets = useSafeAreaInsets();
   const { state, dispatch, streak } = useStore();
   const navigation = useContext(NavigationContext);
@@ -753,7 +754,17 @@ export function FocusSessionSetupModal({
         keyboardVerticalOffset={Platform.OS === 'ios' ? insets.top : 0}
         style={styles.keyboardRoot}
       >
-        <View style={[styles.bottomSheetBackdrop, { backgroundColor: overlayBg, paddingTop: insets.top }]}>
+        <View
+          style={[
+            styles.bottomSheetBackdrop,
+            { backgroundColor: overlayBg, paddingTop: insets.top },
+            isTabletOrLarger && {
+              justifyContent: 'center',
+              paddingHorizontal: Math.max(20, insets.left, insets.right),
+              paddingBottom: Math.max(16, insets.bottom),
+            },
+          ]}
+        >
           <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: isDark ? 'rgba(5,10,8,0.62)' : 'rgba(14,24,21,0.46)', opacity: scrimOpacity }]} />
           <Pressable
             accessibilityRole="button"
@@ -766,11 +777,12 @@ export function FocusSessionSetupModal({
             style={[
               styles.bottomSheetCard,
               {
-                maxHeight: usableHeight * 0.92,
-                height: subView === 'schedule' ? usableHeight * 0.92 : undefined,
-                paddingBottom: Math.max(24, insets.bottom + 16),
+                maxHeight: usableHeight * (isShortViewport ? 0.94 : 0.9),
+                height: subView === 'schedule' ? usableHeight * (isShortViewport ? 0.94 : 0.9) : undefined,
+                paddingBottom: isTabletOrLarger ? 20 : Math.max(24, insets.bottom + 16),
                 backgroundColor: surfaceBg,
                 borderColor: colors.border,
+                ...(isTabletOrLarger ? { borderRadius: 26, borderBottomWidth: 1 } : {}),
                 transform: [{ translateY: sheetTranslateY }],
               },
             ]}

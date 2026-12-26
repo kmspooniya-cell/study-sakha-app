@@ -54,11 +54,38 @@ export const DARK_COLORS: typeof COLORS = {
 
 export function useGroupColors(): typeof COLORS {
   const legacyTheme = useTheme();
-  let ssds = legacyTheme.colors;
+  let ssds: ReturnType<typeof useSSDSTheme>['tokens']['colors'] | null = null;
   try {
     ssds = useSSDSTheme().tokens.colors;
   } catch {
     // Settings screens are also rendered in isolated tests without the SSDS provider.
+  }
+  if (!ssds) {
+    const c = legacyTheme.colors;
+    return {
+      bg: c.bg,
+      surface: c.surface,
+      surfaceMuted: c.surfaceAlt,
+      primary: c.blue,
+      primarySoft: c.tint,
+      primaryBorder: c.border,
+      ink: c.text,
+      inkSecondary: c.textMuted,
+      muted: c.textFaint,
+      border: c.border,
+      divider: c.separator,
+      success: c.green,
+      successSoft: c.successBackground,
+      warning: c.amber,
+      warningSoft: c.warningBackground,
+      danger: c.danger,
+      dangerSoft: c.dangerBackground,
+      dangerBorder: c.danger,
+      purple: c.violet,
+      purpleSoft: c.accentSoft,
+      teal: c.teal,
+      tealSoft: c.tealTint,
+    };
   }
   return {
     bg: ssds.background,

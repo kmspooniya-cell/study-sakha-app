@@ -171,7 +171,7 @@ export function ActiveSessionBar({
     expandProgress.value = animate(expanded ? 1 : 0);
 
     if (expanded) {
-      const anchored = getAnchoredExpandedPosition(baseCollapsed, expandedWidth, width, height, insets);
+      const anchored = getAnchoredExpandedPosition(baseCollapsed, expandedWidth, width, height, insets, tabletRailClearance);
       posX.value = animate(anchored.x);
       posY.value = animate(anchored.y);
     } else {
@@ -191,6 +191,7 @@ export function ActiveSessionBar({
     posY,
     reduceMotion,
     shouldHide,
+    tabletRailClearance,
     width,
   ]);
 

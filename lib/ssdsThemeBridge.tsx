@@ -3,10 +3,10 @@ import {
   ThemeProvider as RawSSDSThemeProvider,
   useTheme as useRawSSDSTheme,
   type AppearanceConfig,
-  type ColorTokens,
   type PresetId,
   type ThemeContextValue,
 } from '../study-sakha-design-system-native/src/theme/ThemeProvider';
+import type { ColorTokens } from '../study-sakha-design-system-native/src/theme/tokens/colors';
 import { useStore, type State } from './store';
 
 const VALID_HEX_REGEX = /^#[0-9a-f]{6}$/i;

@@ -144,7 +144,7 @@ export default function TestResultScreen() {
               from="#FFFFFF"
               to="#C9F4EC"
             >
-              <SSDSText variant="DisplayTitle" color="#FFFFFF">
+              <SSDSText variant="ScreenTitle" color="#FFFFFF">
                 {result.score.toFixed(1)}
               </SSDSText>
               <SSDSText variant="Caption" color="rgba(255,255,255,0.8)">

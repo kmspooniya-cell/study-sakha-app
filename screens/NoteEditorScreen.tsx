@@ -417,7 +417,7 @@ export default function NoteEditorScreen() {
                             gap: 6,
                             paddingHorizontal: 11,
                             height: 32,
-                            borderRadius: tokens.radius.pill,
+                            borderRadius: tokens.radius.full,
                             backgroundColor: tokens.colors.primaryLight,
                           }}
                         >

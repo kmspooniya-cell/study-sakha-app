@@ -26,6 +26,7 @@ import {
   Animated,
   BackHandler,
   Easing,
+  KeyboardAvoidingView,
   Modal,
   Platform,
   Pressable,
@@ -4777,7 +4778,7 @@ export const BoostCentreModule: React.FC<BoostCentreModuleProps> = ({
           : theme.cyanAccent;
 
       return (
-        <Modal visible animationType="slide" statusBarTranslucent>
+        <Modal visible animationType="slide" statusBarTranslucent onRequestClose={() => setPlayer(null)}>
           <SafeAreaView style={[styles.playerRoot, { backgroundColor: theme.bgApp }]}>
             <View style={styles.playerCompletionWrap}>
               <View
@@ -4855,7 +4856,7 @@ export const BoostCentreModule: React.FC<BoostCentreModuleProps> = ({
       };
 
       return (
-        <Modal visible animationType="slide" statusBarTranslucent>
+        <Modal visible animationType="slide" statusBarTranslucent onRequestClose={requestExit}>
           <SafeAreaView style={[styles.playerRoot, { backgroundColor: theme.bgApp }]}>
             <View style={styles.playerInner}>
               <View style={styles.sectionHeaderRow}>
@@ -4997,7 +4998,7 @@ export const BoostCentreModule: React.FC<BoostCentreModuleProps> = ({
       const progressPct = Math.round((player.elapsedSec / player.totalSec) * 100);
 
       return (
-        <Modal visible animationType="slide" statusBarTranslucent>
+        <Modal visible animationType="slide" statusBarTranslucent onRequestClose={requestExit}>
           <SafeAreaView style={[styles.playerRoot, { backgroundColor: bgTint }]}>
             <View style={styles.playerInner}>
               <View style={styles.sectionHeaderRow}>
@@ -5136,7 +5137,7 @@ export const BoostCentreModule: React.FC<BoostCentreModuleProps> = ({
     // Active Eye Care Player
     const pct = Math.round(((player.totalSec - player.remainingSec) / player.totalSec) * 100);
     return (
-      <Modal visible animationType="slide" statusBarTranslucent>
+      <Modal visible animationType="slide" statusBarTranslucent onRequestClose={requestExit}>
         <SafeAreaView style={[styles.playerRoot, { backgroundColor: theme.bgApp }]}>
           <View style={styles.playerInner}>
             <View style={styles.sectionHeaderRow}>
@@ -5336,8 +5337,10 @@ export const BoostCentreModule: React.FC<BoostCentreModuleProps> = ({
         visible={editingHydrationId !== null}
         transparent
         animationType="fade"
+        statusBarTranslucent
         onRequestClose={() => setEditingHydrationId(null)}
       >
+        <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : Platform.OS === 'android' ? 'height' : undefined} style={{ flex: 1 }}>
         <Pressable style={styles.modalBackdrop} onPress={() => setEditingHydrationId(null)}>
           <Pressable style={[styles.modalCard, { backgroundColor: theme.bgSurface, borderColor: theme.border }]}>
             <Text style={{ fontSize: 17, fontWeight: '800', color: theme.textPrimary }}>Edit Water Entry</Text>
@@ -5360,6 +5363,7 @@ export const BoostCentreModule: React.FC<BoostCentreModuleProps> = ({
             </View>
           </Pressable>
         </Pressable>
+        </KeyboardAvoidingView>
       </Modal>
 
       {/* Hydration Settings Modal */}
@@ -5367,8 +5371,10 @@ export const BoostCentreModule: React.FC<BoostCentreModuleProps> = ({
         visible={hydrationSettingsVisible}
         transparent
         animationType="fade"
+        statusBarTranslucent
         onRequestClose={() => setHydrationSettingsVisible(false)}
       >
+        <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : Platform.OS === 'android' ? 'height' : undefined} style={{ flex: 1 }}>
         <Pressable
           style={styles.modalBackdrop}
           onPress={() => setHydrationSettingsVisible(false)}
@@ -5379,6 +5385,7 @@ export const BoostCentreModule: React.FC<BoostCentreModuleProps> = ({
               { backgroundColor: theme.bgSurface, borderColor: theme.border },
             ]}
           >
+            <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: 14 }}>
             <View style={styles.sectionHeaderRow}>
               <Text style={{ fontSize: 16, fontWeight: '800', color: theme.textPrimary }}>
                 Hydration Goal Settings
@@ -5481,8 +5488,10 @@ export const BoostCentreModule: React.FC<BoostCentreModuleProps> = ({
                 <Text style={styles.primaryBtnText}>Save Settings</Text>
               </TouchableOpacity>
             </View>
+            </ScrollView>
           </Pressable>
         </Pressable>
+        </KeyboardAvoidingView>
       </Modal>
 
       {/* Sleep Log / Edit Modal */}
@@ -5490,8 +5499,10 @@ export const BoostCentreModule: React.FC<BoostCentreModuleProps> = ({
         visible={sleepLogModalVisible}
         transparent
         animationType="fade"
+        statusBarTranslucent
         onRequestClose={() => setSleepLogModalVisible(false)}
       >
+        <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : Platform.OS === 'android' ? 'height' : undefined} style={{ flex: 1 }}>
         <Pressable
           style={styles.modalBackdrop}
           onPress={() => setSleepLogModalVisible(false)}
@@ -5502,6 +5513,7 @@ export const BoostCentreModule: React.FC<BoostCentreModuleProps> = ({
               { backgroundColor: theme.bgSurface, borderColor: theme.border },
             ]}
           >
+            <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: 14 }}>
             <View style={styles.sectionHeaderRow}>
               <Text style={{ fontSize: 16, fontWeight: '800', color: theme.textPrimary }}>
                 {editingSleepId ? 'Edit Sleep Record' : 'Log Your Sleep'}
@@ -5638,8 +5650,10 @@ export const BoostCentreModule: React.FC<BoostCentreModuleProps> = ({
                 <Text style={styles.primaryBtnText}>Save Record</Text>
               </TouchableOpacity>
             </View>
+            </ScrollView>
           </Pressable>
         </Pressable>
+        </KeyboardAvoidingView>
       </Modal>
 
       {/* Sleep Goal Target Modal */}

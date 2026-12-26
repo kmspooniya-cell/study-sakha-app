@@ -150,7 +150,7 @@ export function AdaptiveModal({
     >
       <KeyboardAvoidingView
         style={[styles.flex, rootStyle]}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        behavior={Platform.OS === 'ios' ? 'padding' : Platform.OS === 'android' ? 'height' : undefined}
       >
         <Pressable
           accessible={false}

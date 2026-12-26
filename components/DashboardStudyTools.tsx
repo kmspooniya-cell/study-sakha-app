@@ -1,7 +1,9 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  KeyboardAvoidingView,
   Modal,
+  Platform,
   Pressable,
   ScrollView,
   Text,
@@ -843,7 +845,8 @@ export function CustomStudyPlan({
         animationType="slide"
         onRequestClose={() => setModal(false)}
       >
-        <View
+        <KeyboardAvoidingView
+          behavior={Platform.OS === 'ios' ? 'padding' : Platform.OS === 'android' ? 'height' : undefined}
           style={{
             flex: 1,
             justifyContent: 'center',
@@ -857,6 +860,9 @@ export function CustomStudyPlan({
           >
             <View
               style={{
+                width: '100%',
+                maxWidth: 560,
+                alignSelf: 'center',
                 backgroundColor: colors.surface,
                 borderRadius: 20,
                 padding: 20,
@@ -1017,7 +1023,7 @@ export function CustomStudyPlan({
             </Pressable>
             </View>
           </ScrollView>
-        </View>
+        </KeyboardAvoidingView>
       </Modal>
 
       <Modal
@@ -1027,7 +1033,7 @@ export function CustomStudyPlan({
         onRequestClose={() => setDeleteTask(null)}
       >
         <View style={{ flex: 1, justifyContent: 'center', padding: 20, backgroundColor: 'rgba(0,0,0,0.5)' }}>
-          <View style={{ backgroundColor: colors.surface, borderRadius: 18, padding: 20, gap: 12 }}>
+          <View style={{ width: '100%', maxWidth: 420, alignSelf: 'center', backgroundColor: colors.surface, borderRadius: 18, padding: 20, gap: 12 }}>
             <Text style={{ color: colors.text, fontSize: 18, fontWeight: '800' }}>Delete task?</Text>
             <Text style={{ color: colors.textMuted }}>{deleteTaskRecord?.label}</Text>
             <View style={{ flexDirection: 'row', justifyContent: 'flex-end', gap: 10 }}>

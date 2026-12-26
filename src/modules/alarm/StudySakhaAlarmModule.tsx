@@ -3589,11 +3589,11 @@ return (
   onRequestClose={closeEditorModal}
 >
   <KeyboardAvoidingView
-    behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-    style={styles.modalOverlay}
+    behavior={Platform.OS === 'ios' ? 'padding' : Platform.OS === 'android' ? 'height' : undefined}
+    style={[styles.modalOverlay, isTabletOrLarger && { justifyContent: 'center', paddingHorizontal: 24 }]}
   >
     <Pressable style={styles.modalBackdropOverlay} onPress={closeEditorModal} />
-    <View style={[styles.modalSheet, { backgroundColor: G.surface }]}>
+    <View style={[styles.modalSheet, { backgroundColor: G.surface }, isTabletOrLarger && { maxWidth: 540, width: '100%', alignSelf: 'center', borderRadius: 24 }]}>
       <View style={[styles.modalHandle, { backgroundColor: G.borderStrong }]} />
       <View style={styles.modalHeaderRow}>
         <Text style={[styles.modalTitle, { color: G.text }]}>{modalTitle}</Text>

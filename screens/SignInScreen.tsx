@@ -253,7 +253,7 @@ export default function SignInScreen() {
                   </View>
 
                   <SSDSText
-                    variant="DisplayTitle"
+                    variant="ScreenTitle"
                     color="#FFFFFF"
                     style={{ fontSize: 34, lineHeight: 42 }}
                   >

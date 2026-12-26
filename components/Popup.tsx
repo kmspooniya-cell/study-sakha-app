@@ -80,7 +80,7 @@ export function Popup({
             paddingRight: Math.max(isSheet ? 0 : spacing.md, insets.right),
           },
         ]}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        behavior={Platform.OS === 'ios' ? 'padding' : Platform.OS === 'android' ? 'height' : undefined}
       >
         <Pressable
           accessibilityRole="button"

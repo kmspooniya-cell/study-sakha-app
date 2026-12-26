@@ -305,7 +305,7 @@ export function getPlannerScheduleOccurrence(
   const progressPercent = plannedSeconds && plannedSeconds > 0
     ? Math.min(100, Math.round((actualSeconds / plannedSeconds) * 100))
     : 0;
-  const completed = Boolean(state.plannerScheduleCompletions[id]) ||
+  const completed = Boolean(state.plannerScheduleCompletions?.[id]) ||
     (item.completed === true && (!item.recurrence || item.recurrence === 'none')) ||
     (plannedSeconds !== null && plannedSeconds > 0 && actualSeconds >= plannedSeconds);
 
