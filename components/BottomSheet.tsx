@@ -14,6 +14,7 @@ import {
   useWindowDimensions,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useAndroidKeyboardOverlap } from '../hooks/useAndroidKeyboardOverlap';
 import { useResponsiveLayout } from '../study-sakha-design-system-native/src/theme/tokens/dimensions';
 import { useTheme } from '../lib/theme';
 
@@ -37,18 +38,28 @@ export const BottomSheet: React.FC<BottomSheetProps> = ({
   const insets = useSafeAreaInsets();
   const { height, isTabletOrLarger, isShortViewport } = useResponsiveLayout();
   const isCenteredDialog = isTabletOrLarger && !forceBottomSheet;
-  const usableHeight = Math.max(240, height - insets.top - insets.bottom);
+  const [rendered, setRendered] = useState(isOpen);
+  const { containerRef, keyboardOverlap } = useAndroidKeyboardOverlap(rendered);
+  const usableHeight = Math.max(
+    240,
+    height - insets.top - insets.bottom - (Platform.OS === 'android' ? keyboardOverlap : 0),
+  );
   const clampedMaxHeight = Math.min(
     usableHeight * (isShortViewport ? 0.94 : 0.9),
-    Math.round(height * (isShortViewport ? 0.92 : 0.86)),
+    Math.round(Math.max(240, height - (Platform.OS === 'android' ? keyboardOverlap : 0)) * (isShortViewport ? 0.92 : 0.86)),
   );
-  const [rendered, setRendered] = useState(isOpen);
-  const backdropOpacity = useRef(new Animated.Value(0)).current;
-  const translateY = useRef(new Animated.Value(600)).current;
+  const wasOpenRef = useRef(isOpen);
+  const backdropOpacity = useRef(new Animated.Value(isOpen ? 1 : 0)).current;
+  const translateY = useRef(new Animated.Value(isOpen ? 0 : 600)).current;
 
   useEffect(() => {
-    if (isOpen) {
+    const wasOpen = wasOpenRef.current;
+    wasOpenRef.current = isOpen;
+
+    if (isOpen && (!wasOpen || !rendered)) {
       setRendered(true);
+      backdropOpacity.setValue(0);
+      translateY.setValue(isCenteredDialog ? 30 : 600);
       Animated.parallel([
         Animated.timing(backdropOpacity, {
           toValue: 1,
@@ -62,7 +73,7 @@ export const BottomSheet: React.FC<BottomSheetProps> = ({
           useNativeDriver: true,
         }),
       ]).start();
-    } else if (rendered) {
+    } else if (!isOpen && wasOpen && rendered) {
       Animated.parallel([
         Animated.timing(backdropOpacity, {
           toValue: 0,
@@ -70,7 +81,7 @@ export const BottomSheet: React.FC<BottomSheetProps> = ({
           useNativeDriver: true,
         }),
         Animated.timing(translateY, {
-          toValue: 600,
+          toValue: isCenteredDialog ? 30 : 600,
           duration: 230,
           easing: Easing.in(Easing.cubic),
           useNativeDriver: true,
@@ -79,7 +90,7 @@ export const BottomSheet: React.FC<BottomSheetProps> = ({
         if (finished) setRendered(false);
       });
     }
-  }, [isOpen, rendered, backdropOpacity, translateY]);
+  }, [isOpen, rendered, isCenteredDialog, backdropOpacity, translateY]);
 
   const panResponder = useMemo(
     () =>
@@ -125,18 +136,23 @@ export const BottomSheet: React.FC<BottomSheetProps> = ({
       onRequestClose={onClose}
     >
       <KeyboardAvoidingView
-        style={[
-          styles.sheetRoot,
-          isCenteredDialog && {
-            justifyContent: 'center',
-            paddingTop: Math.max(16, insets.top),
-            paddingBottom: Math.max(16, insets.bottom),
-            paddingLeft: Math.max(16, insets.left),
-            paddingRight: Math.max(16, insets.right),
-          },
-        ]}
-        behavior={Platform.OS === 'ios' ? 'padding' : Platform.OS === 'android' ? 'height' : undefined}
+        style={styles.flex}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
       >
+        <View
+          ref={containerRef}
+          style={[
+            styles.sheetRoot,
+            Platform.OS === 'android' && keyboardOverlap > 0 ? { paddingBottom: keyboardOverlap } : null,
+            isCenteredDialog && {
+              justifyContent: 'center',
+              paddingTop: Math.max(16, insets.top),
+              paddingBottom: Math.max(16, insets.bottom, Platform.OS === 'android' ? keyboardOverlap : 0),
+              paddingLeft: Math.max(16, insets.left),
+              paddingRight: Math.max(16, insets.right),
+            },
+          ]}
+        >
         {/* Dimmed Backdrop */}
         <Animated.View
           style={[
@@ -191,12 +207,16 @@ export const BottomSheet: React.FC<BottomSheetProps> = ({
             {children}
           </ScrollView>
         </Animated.View>
+        </View>
       </KeyboardAvoidingView>
     </Modal>
   );
 };
 
 const styles = StyleSheet.create({
+  flex: {
+    flex: 1,
+  },
   sheetRoot: {
     flex: 1,
     justifyContent: 'flex-end',

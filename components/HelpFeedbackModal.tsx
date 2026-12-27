@@ -11,6 +11,7 @@ import {
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useAndroidKeyboardOverlap } from '../hooks/useAndroidKeyboardOverlap';
 import { useResponsiveLayout } from '../study-sakha-design-system-native/src/theme/tokens/dimensions';
 import {
   cleanupTemporaryScreenshot,
@@ -52,6 +53,8 @@ function HelpFeedbackModalInner({
   const { scheme, colors } = useTheme();
   const insets = useSafeAreaInsets();
   const { height, isTabletOrLarger, isShortViewport } = useResponsiveLayout();
+  const { containerRef, keyboardOverlap } = useAndroidKeyboardOverlap(visible);
+  const androidOverlap = Platform.OS === 'android' ? keyboardOverlap : 0;
 
   const [step, setStep] = useState<1 | 2 | 3>(initialStep);
   const [category, setCategory] = useState<FeedbackCategory>(initialCategory);
@@ -280,12 +283,16 @@ function HelpFeedbackModalInner({
       onRequestClose={handleRequestClose}
     >
       <KeyboardAvoidingView
-        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-        style={[
-          { flex: 1, backgroundColor: 'rgba(0, 0, 0, 0.75)', justifyContent: 'flex-end' },
-          isTabletOrLarger && { justifyContent: 'center', alignItems: 'center', padding: 24 },
-        ]}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        style={{ flex: 1 }}
       >
+        <View
+          ref={containerRef}
+          style={[
+            { flex: 1, backgroundColor: 'rgba(0, 0, 0, 0.75)', justifyContent: 'flex-end', paddingBottom: androidOverlap },
+            isTabletOrLarger && { justifyContent: 'center', alignItems: 'center', padding: 24, paddingBottom: Math.max(24, androidOverlap) },
+          ]}
+        >
         <View
           testID="help-feedback-modal"
           style={{
@@ -300,7 +307,7 @@ function HelpFeedbackModalInner({
             borderBottomWidth: isTabletOrLarger ? 1 : 0,
             backgroundColor: scheme === 'dark' ? '#141416' : colors.surface,
             borderColor: colors.border,
-            maxHeight: Math.round(height * (isShortViewport ? 0.92 : 0.88)),
+            maxHeight: Math.round(Math.max(240, height - androidOverlap) * (isShortViewport ? 0.92 : 0.88)),
           }}
         >
           {/* Modal Header with Back & Close */}
@@ -748,6 +755,7 @@ function HelpFeedbackModalInner({
               </View>
             </>
           )}
+        </View>
         </View>
       </KeyboardAvoidingView>
     </Modal>

@@ -19,6 +19,7 @@ import {
 } from 'react-native';
 import Svg, { Circle, Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useAndroidKeyboardOverlap } from '../hooks/useAndroidKeyboardOverlap';
 import { useResponsiveLayout } from '../study-sakha-design-system-native/src/theme/tokens/dimensions';
 import { Button, Txt } from './ui';
 import type { PlannerScheduleItem, PlannerTask } from '../lib/store';
@@ -380,8 +381,9 @@ export function FocusSessionSetupModal({
   onOpenSubjectPreferences,
 }: Props) {
   const { colors, scheme } = useTheme();
-  const { height, isTabletOrLarger, isShortViewport } = useResponsiveLayout();
+  const { width, height, isTabletOrLarger, isShortViewport } = useResponsiveLayout();
   const insets = useSafeAreaInsets();
+  const { containerRef, keyboardOverlap } = useAndroidKeyboardOverlap(visible);
   const { state, dispatch, streak } = useStore();
   const navigation = useContext(NavigationContext);
   const [subView, setSubView] = useState<SetupSubView>('setup');
@@ -444,13 +446,13 @@ export function FocusSessionSetupModal({
       setPomoBreakText(String(value.pomodoro?.breakMinutes ?? 5));
       setPomoRounds(value.pomodoro?.rounds ?? 4);
       scrimOpacity.setValue(0);
-      sheetTranslateY.setValue(30);
+      sheetTranslateY.setValue(Math.max(320, Math.round(height * 0.45)));
       Animated.parallel([
         Animated.timing(scrimOpacity, { toValue: 1, duration: 260, easing: Easing.out(Easing.ease), useNativeDriver: true }),
-        Animated.timing(sheetTranslateY, { toValue: 0, duration: 340, easing: Easing.out(Easing.cubic), useNativeDriver: true }),
+        Animated.timing(sheetTranslateY, { toValue: 0, duration: 320, easing: Easing.out(Easing.cubic), useNativeDriver: true }),
       ]).start();
     }
-  }, [value.durationMinutes, value.selection, visible]);
+  }, [height, value.durationMinutes, value.selection, visible]);
 
   const close = () => {
     if (closingRef.current) return;
@@ -459,7 +461,7 @@ export function FocusSessionSetupModal({
     navigateSubView('setup');
     Animated.parallel([
       Animated.timing(scrimOpacity, { toValue: 0, duration: 220, easing: Easing.in(Easing.ease), useNativeDriver: true }),
-      Animated.timing(sheetTranslateY, { toValue: 30, duration: 260, easing: Easing.in(Easing.cubic), useNativeDriver: true }),
+      Animated.timing(sheetTranslateY, { toValue: Math.max(320, Math.round(height * 0.45)), duration: 260, easing: Easing.in(Easing.cubic), useNativeDriver: true }),
     ]).start(({ finished }) => {
       if (finished) onClose();
     });
@@ -734,7 +736,11 @@ export function FocusSessionSetupModal({
     onContinue(setup);
   };
 
-  const usableHeight = Math.max(0, height - insets.top - insets.bottom);
+  const androidOverlap = Platform.OS === 'android' ? keyboardOverlap : 0;
+  const usableHeight = Math.max(240, height - insets.top - insets.bottom - androidOverlap);
+  const tabletSheetMaxWidth = isTabletOrLarger
+    ? Math.min(640, Math.max(480, width - Math.max(32, insets.left + insets.right)))
+    : 620;
   const showZeroCompleteBanner = Boolean(
     selectedScheduleSummary?.plannedSeconds &&
     selectedScheduleSummary.isTaskComplete &&
@@ -750,18 +756,22 @@ export function FocusSessionSetupModal({
       onRequestClose={handleRequestClose}
     >
       <KeyboardAvoidingView
-        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
         keyboardVerticalOffset={Platform.OS === 'ios' ? insets.top : 0}
         style={styles.keyboardRoot}
       >
         <View
+          ref={containerRef}
+          testID="focus-session-backdrop"
           style={[
             styles.bottomSheetBackdrop,
-            { backgroundColor: overlayBg, paddingTop: insets.top },
+            {
+              backgroundColor: overlayBg,
+              paddingTop: insets.top,
+              paddingBottom: androidOverlap,
+            },
             isTabletOrLarger && {
-              justifyContent: 'center',
               paddingHorizontal: Math.max(20, insets.left, insets.right),
-              paddingBottom: Math.max(16, insets.bottom),
             },
           ]}
         >
@@ -777,12 +787,12 @@ export function FocusSessionSetupModal({
             style={[
               styles.bottomSheetCard,
               {
+                maxWidth: tabletSheetMaxWidth,
                 maxHeight: usableHeight * (isShortViewport ? 0.94 : 0.9),
                 height: subView === 'schedule' ? usableHeight * (isShortViewport ? 0.94 : 0.9) : undefined,
-                paddingBottom: isTabletOrLarger ? 20 : Math.max(24, insets.bottom + 16),
+                paddingBottom: Math.max(24, insets.bottom + 16),
                 backgroundColor: surfaceBg,
                 borderColor: colors.border,
-                ...(isTabletOrLarger ? { borderRadius: 26, borderBottomWidth: 1 } : {}),
                 transform: [{ translateY: sheetTranslateY }],
               },
             ]}

@@ -1076,7 +1076,13 @@ export function FocusSessionProvider({
     if (!isValidFocusSessionSetup(requestedSetup)) return startSession(requestedSetup, roomFocus);
     const active = sessionRef.current;
     if (active) return requestedSetup.sessionId === active.id ? active : null;
-    if (!focusLockNative) throw new Error('Android Focus Lock is unavailable.');
+    const focusLockExplicitlyRequested = requestedSetup.focusLock?.enabled === true;
+    if (!focusLockNative) {
+      if (focusLockExplicitlyRequested) {
+        throw new Error('Android Focus Lock is unavailable.');
+      }
+      return startSession(requestedSetup, roomFocus);
+    }
 
     const sessionId = requestedSetup.sessionId ?? createFocusSessionId();
     const setup: FocusSessionSetup = {
@@ -1100,7 +1106,10 @@ export function FocusSessionProvider({
         ),
       ]);
       if (!status.accessibilityEnabled || !status.serviceRunning) {
-        throw new Error('Android Focus Lock monitoring is unavailable.');
+        if (focusLockExplicitlyRequested) {
+          throw new Error('Android Focus Lock monitoring is unavailable.');
+        }
+        return startSession({ ...requestedSetup, sessionId }, roomFocus);
       }
       const selectedAppIds = requestedSetup.focusLock?.strategy === 'allow' && Array.isArray(requestedSetup.focusLock?.selectedAppIds)
         ? requestedSetup.focusLock.selectedAppIds
@@ -1154,6 +1163,10 @@ export function FocusSessionProvider({
         void stopNativeFocusLock(sessionId, true).catch((cleanupError) => {
           console.error('Focus Lock cleanup after a failed timer start could not be confirmed:', cleanupError);
         });
+      }
+      if (!focusLockExplicitlyRequested) {
+        console.warn('Focus Lock protection unavailable; starting standard focus session:', error);
+        return startSession({ ...requestedSetup, sessionId }, roomFocus);
       }
       throw error;
     }

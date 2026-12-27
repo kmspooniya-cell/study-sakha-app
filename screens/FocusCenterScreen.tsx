@@ -211,7 +211,8 @@ function FocusCenterContent({ focus }: { focus: FocusSessionContextValue }) {
         navigation.setParams({ focusSession: undefined });
       } catch (error) {
         console.error('Focus session could not be started:', error);
-        Alert.alert('Focus session unavailable', 'This focus session could not be started. Please try again.');
+        const detail = error instanceof Error && error.message ? error.message : 'Please try again.';
+        Alert.alert('Focus session unavailable', `This focus session could not be started. ${detail}`);
       } finally {
         startInFlightRef.current = false;
       }

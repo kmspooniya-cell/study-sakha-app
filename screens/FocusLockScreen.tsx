@@ -3135,7 +3135,7 @@ export default function FocusLockScreen() {
         }}
       >
         <KeyboardAvoidingView
-          behavior={Platform.OS === 'ios' ? 'padding' : Platform.OS === 'android' ? 'height' : undefined}
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
           style={styles.modalBackdropCenter}
         >
           <View

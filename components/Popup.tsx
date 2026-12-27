@@ -13,6 +13,7 @@ import {
   ViewStyle,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useAndroidKeyboardOverlap } from '../hooks/useAndroidKeyboardOverlap';
 import { useResponsiveLayout } from '../study-sakha-design-system-native/src/theme/tokens/dimensions';
 import { radii, shadow, spacing, useTheme } from '../lib/theme';
 
@@ -44,11 +45,13 @@ export function Popup({
   const { colors } = useTheme();
   const { height, isTabletOrLarger, isShortViewport } = useResponsiveLayout();
   const insets = useSafeAreaInsets();
+  const { containerRef, keyboardOverlap } = useAndroidKeyboardOverlap(visible);
   const isSheet = presentation === 'sheet' && !isTabletOrLarger;
-  const usableHeight = Math.max(240, height - insets.top - insets.bottom);
+  const androidOverlap = Platform.OS === 'android' ? keyboardOverlap : 0;
+  const usableHeight = Math.max(240, height - insets.top - insets.bottom - androidOverlap);
   const clampedMaxHeight = Math.min(
     usableHeight * (isSheet ? 0.96 : 0.9),
-    Math.round(height * (isShortViewport ? 0.92 : 0.88)),
+    Math.round(Math.max(240, height - androidOverlap) * (isShortViewport ? 0.92 : 0.88)),
   );
   const content = scrollable ? (
     <ScrollView
@@ -70,18 +73,22 @@ export function Popup({
       onRequestClose={onClose}
     >
       <KeyboardAvoidingView
-        style={[
-          styles.root,
-          isSheet ? styles.sheetRoot : styles.centerRoot,
-          {
-            paddingTop: Math.max(isSheet ? 0 : spacing.md, insets.top),
-            paddingBottom: Math.max(isSheet ? 0 : spacing.md, insets.bottom),
-            paddingLeft: Math.max(isSheet ? 0 : spacing.md, insets.left),
-            paddingRight: Math.max(isSheet ? 0 : spacing.md, insets.right),
-          },
-        ]}
-        behavior={Platform.OS === 'ios' ? 'padding' : Platform.OS === 'android' ? 'height' : undefined}
+        style={styles.flex}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
       >
+        <View
+          ref={containerRef}
+          style={[
+            styles.root,
+            isSheet ? styles.sheetRoot : styles.centerRoot,
+            {
+              paddingTop: Math.max(isSheet ? 0 : spacing.md, insets.top),
+              paddingBottom: Math.max(isSheet ? 0 : spacing.md, insets.bottom, androidOverlap),
+              paddingLeft: Math.max(isSheet ? 0 : spacing.md, insets.left),
+              paddingRight: Math.max(isSheet ? 0 : spacing.md, insets.right),
+            },
+          ]}
+        >
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="Close"
@@ -102,6 +109,7 @@ export function Popup({
           <PopupHeader title={title} subtitle={subtitle} onClose={onClose} />
           {content}
           {actions ? <View style={[styles.actions, { borderTopColor: colors.borderSubtle }]}>{actions}</View> : null}
+        </View>
         </View>
       </KeyboardAvoidingView>
     </Modal>
@@ -185,6 +193,7 @@ export function PopupConfirmation({
 }
 
 const styles = StyleSheet.create({
+  flex: { flex: 1 },
   root: { flex: 1 },
   sheetRoot: { justifyContent: 'flex-end', alignItems: 'center' },
   centerRoot: { justifyContent: 'center', alignItems: 'center', padding: spacing.md },

@@ -302,7 +302,7 @@ export const PrimaryExamBottomSheet: React.FC<PrimaryExamBottomSheetProps> = ({
     >
       <KeyboardAvoidingView
         style={styles.modalRoot}
-        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
         keyboardVerticalOffset={Platform.OS === 'ios' ? insets.top : 0}
       >
         <View style={[styles.backdropContainer, { paddingTop: insets.top }]}>

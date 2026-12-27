@@ -846,7 +846,7 @@ export function CustomStudyPlan({
         onRequestClose={() => setModal(false)}
       >
         <KeyboardAvoidingView
-          behavior={Platform.OS === 'ios' ? 'padding' : Platform.OS === 'android' ? 'height' : undefined}
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
           style={{
             flex: 1,
             justifyContent: 'center',

@@ -5340,7 +5340,7 @@ export const BoostCentreModule: React.FC<BoostCentreModuleProps> = ({
         statusBarTranslucent
         onRequestClose={() => setEditingHydrationId(null)}
       >
-        <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : Platform.OS === 'android' ? 'height' : undefined} style={{ flex: 1 }}>
+        <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1 }}>
         <Pressable style={styles.modalBackdrop} onPress={() => setEditingHydrationId(null)}>
           <Pressable style={[styles.modalCard, { backgroundColor: theme.bgSurface, borderColor: theme.border }]}>
             <Text style={{ fontSize: 17, fontWeight: '800', color: theme.textPrimary }}>Edit Water Entry</Text>
@@ -5374,7 +5374,7 @@ export const BoostCentreModule: React.FC<BoostCentreModuleProps> = ({
         statusBarTranslucent
         onRequestClose={() => setHydrationSettingsVisible(false)}
       >
-        <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : Platform.OS === 'android' ? 'height' : undefined} style={{ flex: 1 }}>
+        <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1 }}>
         <Pressable
           style={styles.modalBackdrop}
           onPress={() => setHydrationSettingsVisible(false)}
@@ -5502,7 +5502,7 @@ export const BoostCentreModule: React.FC<BoostCentreModuleProps> = ({
         statusBarTranslucent
         onRequestClose={() => setSleepLogModalVisible(false)}
       >
-        <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : Platform.OS === 'android' ? 'height' : undefined} style={{ flex: 1 }}>
+        <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1 }}>
         <Pressable
           style={styles.modalBackdrop}
           onPress={() => setSleepLogModalVisible(false)}

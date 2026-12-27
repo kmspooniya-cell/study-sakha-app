@@ -11,6 +11,7 @@ import {
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useAndroidKeyboardOverlap } from '../../hooks/useAndroidKeyboardOverlap';
 import { useResponsiveLayout } from '../../study-sakha-design-system-native/src/theme/tokens/dimensions';
 import { radii, shadow, spacing, useTheme } from '../../lib/theme';
 
@@ -63,14 +64,16 @@ export function AdaptiveModal({
   const { width, height, isCompact, isTabletOrLarger, isShortViewport } = useResponsiveLayout();
   const insets = useSafeAreaInsets();
   const { colors, f } = useTheme();
+  const { containerRef, keyboardOverlap } = useAndroidKeyboardOverlap(visible);
 
   const isSideSheet = isTabletOrLarger && tabletPresentation === 'sideSheet';
   const isBottomSheet = isCompact && compactPresentation === 'bottomSheet';
 
-  const usableHeight = Math.max(240, height - insets.top - insets.bottom);
+  const androidOverlap = Platform.OS === 'android' ? keyboardOverlap : 0;
+  const usableHeight = Math.max(240, height - insets.top - insets.bottom - androidOverlap);
   const clampedMaxHeight = Math.min(
     usableHeight,
-    Math.round(height * (isShortViewport ? 0.92 : 0.85)),
+    Math.round(Math.max(240, height - androidOverlap) * (isShortViewport ? 0.92 : 0.85)),
   );
   const targetMaxWidth = SIZE_MAX_WIDTH[size];
   const sideSheetWidth = Math.min(440, Math.round(width * 0.45));
@@ -97,7 +100,7 @@ export function AdaptiveModal({
           styles.centerRoot,
           {
             paddingTop: Math.max(spacing?.md ?? 16, insets.top),
-            paddingBottom: Math.max(spacing?.md ?? 16, insets.bottom),
+            paddingBottom: Math.max(spacing?.md ?? 16, insets.bottom, androidOverlap),
             paddingLeft: Math.max(spacing?.md ?? 16, insets.left),
             paddingRight: Math.max(spacing?.md ?? 16, insets.right),
           },
@@ -149,9 +152,17 @@ export function AdaptiveModal({
       onRequestClose={onClose}
     >
       <KeyboardAvoidingView
-        style={[styles.flex, rootStyle]}
-        behavior={Platform.OS === 'ios' ? 'padding' : Platform.OS === 'android' ? 'height' : undefined}
+        style={styles.flex}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
       >
+        <View
+          ref={containerRef}
+          style={[
+            styles.flex,
+            rootStyle,
+            (isBottomSheet || isSideSheet) && androidOverlap > 0 ? { paddingBottom: androidOverlap } : null,
+          ]}
+        >
         <Pressable
           accessible={false}
           style={[styles.backdrop, { backgroundColor: colors.overlay }]}
@@ -205,6 +216,7 @@ export function AdaptiveModal({
               {footer}
             </View>
           ) : null}
+        </View>
         </View>
       </KeyboardAvoidingView>
     </Modal>

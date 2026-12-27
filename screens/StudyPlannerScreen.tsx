@@ -45,6 +45,7 @@ import { ReminderVerticalPopup } from '../src/features/planner/components/Remind
 import { submitStudyMemberActivityToJoinedGroups } from '../lib/groupRooms';
 import { ResponsiveContainer, SplitView } from '../components/layout';
 import { useResponsiveLayout } from '../study-sakha-design-system-native/src/theme/tokens/dimensions';
+import { useAndroidKeyboardOverlap } from '../hooks/useAndroidKeyboardOverlap';
 import { useTheme as useAppTheme } from '../lib/theme';
 import { Shell } from '../components/Shell';
 import GeminiPlannerSchedule from '../components/GeminiPlannerSchedule';
@@ -1499,6 +1500,7 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
   // Bottom sheet state
   const [sheetOpen, setSheetOpen] = useState(false);
   const [sheetMounted, setSheetMounted] = useState(false);
+  const { containerRef: sheetContainerRef, keyboardOverlap: androidSheetKeyboardOverlap } = useAndroidKeyboardOverlap(sheetMounted);
 
   useEffect(() => {
     if (Platform.OS !== 'web' || typeof window === 'undefined' || typeof document === 'undefined') {
@@ -1885,6 +1887,10 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
 
   const closeBottomSheet = useCallback(() => {
     setSheetOpen(false);
+    setSelectPicker(null);
+    setCoverPhotoModalOpen(false);
+    setReminderPopupVisible(false);
+    setFormError('');
     plannerFocusedInputRef.current = null;
     webFocusedInputRef.current = null;
     if (plannerScrollTimerRef.current) {
@@ -4857,6 +4863,7 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
       <Modal
         visible={sheetMounted}
         transparent
+        statusBarTranslucent
         animationType="none"
         onRequestClose={() => {
           if (plannerSettingsOpen && plannerSettingsFromPopup) {
@@ -4867,56 +4874,68 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
         }}
       >
         <KeyboardAvoidingView
-          behavior={Platform.OS === 'ios' ? 'padding' : Platform.OS === 'android' ? 'height' : undefined}
-          style={[
-            {
-              flex: 1,
-              justifyContent: isSm ? 'center' : 'flex-end',
-              alignItems: 'center',
-              ...(isSm ? { paddingHorizontal: 16 } : {}),
-            },
-            Platform.OS === 'web' && [
-              { paddingBottom: webKeyboardInset },
-              WEB_KEYBOARD_WRAPPER_TRANSITION,
-            ],
-          ]}
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+          style={{ flex: 1 }}
         >
-          <Animated.View
+          <View
+            ref={sheetContainerRef}
+            testID="planner-sheet-backdrop"
             style={[
-              StyleSheet.absoluteFill,
-              { backgroundColor: theme.backdrop, opacity: sheetBackdropOpacity },
-            ]}
-          >
-            <Pressable style={StyleSheet.absoluteFill} onPress={closeBottomSheet} />
-          </Animated.View>
-
-          <Animated.View
-            style={[
-              styles.bottomSheetPanel,
-              Platform.OS === 'web'
-                ? [
-                    {
-                      height: webViewportHeight
-                        ? Math.round(webViewportHeight * (plannerKeyboardVisible ? 0.96 : 0.9))
-                        : '90%',
-                      maxHeight: webViewportHeight
-                        ? Math.round(webViewportHeight * (plannerKeyboardVisible ? 0.96 : 0.9))
-                        : ('90dvh' as any),
-                    },
-                    WEB_SHEET_PANEL_TRANSITION,
-                  ]
-                : {
-                    height: isSm ? undefined : '92%',
-                    maxHeight: Math.round(height * (isShortViewport ? 0.92 : 0.88)),
-                  },
               {
-                backgroundColor: theme.bgSurface,
-                borderTopColor: theme.borderDefault,
-                ...(isSm ? { maxWidth: 560, borderRadius: 24, borderWidth: 1 } : {}),
-                transform: [{ translateY: sheetTranslateY }],
+                flex: 1,
+                justifyContent: 'flex-end',
+                alignItems: 'center',
+                paddingTop: insets.top,
+                paddingBottom: Platform.OS === 'android' ? androidSheetKeyboardOverlap : 0,
               },
+              Platform.OS === 'web' && [
+                { paddingBottom: webKeyboardInset },
+                WEB_KEYBOARD_WRAPPER_TRANSITION,
+              ],
             ]}
           >
+            <Animated.View
+              style={[
+                StyleSheet.absoluteFill,
+                { backgroundColor: theme.backdrop, opacity: sheetBackdropOpacity },
+              ]}
+            >
+              <Pressable style={StyleSheet.absoluteFill} onPress={closeBottomSheet} />
+            </Animated.View>
+
+            <Animated.View
+              testID="planner-bottom-sheet"
+              style={[
+                styles.bottomSheetPanel,
+                Platform.OS === 'web'
+                  ? [
+                      {
+                        height: webViewportHeight
+                          ? Math.round(webViewportHeight * (plannerKeyboardVisible ? 0.96 : 0.9))
+                          : '90%',
+                        maxHeight: webViewportHeight
+                          ? Math.round(webViewportHeight * (plannerKeyboardVisible ? 0.96 : 0.9))
+                          : ('90dvh' as any),
+                      },
+                      WEB_SHEET_PANEL_TRANSITION,
+                    ]
+                  : (() => {
+                      const availableNativeSheetHeight = Math.max(
+                        260,
+                        height - insets.top - (Platform.OS === 'android' ? androidSheetKeyboardOverlap : 0),
+                      );
+                      return {
+                        height: Math.round(availableNativeSheetHeight * (isShortViewport ? 0.94 : 0.9)),
+                        maxHeight: Math.round(availableNativeSheetHeight * (isShortViewport ? 0.94 : 0.92)),
+                      };
+                    })(),
+                {
+                  backgroundColor: theme.bgSurface,
+                  borderTopColor: theme.borderDefault,
+                  transform: [{ translateY: sheetTranslateY }],
+                },
+              ]}
+            >
             {/* Drag Handle Pill */}
             <View style={{ paddingTop: 12, paddingBottom: 4, alignItems: 'center', flexShrink: 0 }}>
               <View style={{ width: 44, height: 6, borderRadius: 999, backgroundColor: theme.dragHandle }} />
@@ -4945,6 +4964,7 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
               </View>
             )}
           </Animated.View>
+          </View>
         </KeyboardAvoidingView>
       </Modal>
 

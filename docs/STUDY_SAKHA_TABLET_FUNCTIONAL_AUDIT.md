@@ -186,3 +186,44 @@ Execute on a physical Android tablet (or Android tablet emulator) using an EAS `
 1. **Android SDK / Physical Tablet Hardware:** Required to execute Gradle native build and the 8-item physical tablet verification checklist above.
 2. **EAS Build Environment Variables:** `EXPO_PUBLIC_SUPABASE_URL`, `EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY`, and `EXPO_PUBLIC_API_BASE_URL` must be configured in the build environment before running `eas build`.
 3. **Final Verdict:** **CONDITIONALLY READY** — Code-level repairs, source TypeScript validation, Expo web bundling, and tablet/modal regression tests are verified; physical Android tablet and native APK verification remain pending.
+
+---
+
+## Critical Tablet Bottom Sheet, Keyboard Flickering & Focus Session Repair
+
+### 1. Root Causes of the Four Critical Issues
+
+1. **Issue 1 — Focus Session Setup Opening as Centered Dialog on Tablets:**
+   - `components/FocusSessionSetupModal.tsx` applied `isTabletOrLarger` overrides (`justifyContent: 'center'`, `borderRadius: 26`, `borderBottomWidth: 1`) to its backdrop and card, overriding the bottom-sheet layout on tablets, and used a small `30dp` `sheetTranslateY` delta instead of a full bottom-sheet slide.
+2. **Issue 2 — Study Planner Bottom Sheet Opening Collapsed / Incorrectly Positioned:**
+   - `screens/StudyPlannerScreen.tsx` set `height: isSm ? undefined : '92%'` and `justifyContent: isSm ? 'center' : 'flex-end'` with `maxWidth: 560, borderRadius: 24` on tablet viewports (`isSm`). Because `renderBottomSheetContent()` renders `<ScrollView style={{ flex: 1, minHeight: 0 }}>` children, setting `height: undefined` on the parent `Animated.View` caused the flex `ScrollView` to collapse on tablets.
+3. **Issue 3 — Focus Centre Failing to Open (`"Focus session unavailable"`):**
+   - `screens/FocusCenterScreen.tsx` unconditionally invokes `startProtectedSession(setup, roomFocus)` in `lib/focusSession.tsx`. On Android, `startProtectedSession` unconditionally forced `focusLock.enabled = true` and threw `'Android Focus Lock is unavailable.'` or `'Android Focus Lock monitoring is unavailable.'` whenever `focusLockNative` was absent or Android Accessibility monitoring was disabled—even for standard Focus Sessions started from Focus Session Setup (which deletes `sessionSetup.focusLock`).
+4. **Issue 4 — Rapid Bottom-Sheet Flickering When `TextInput` Is Pressed:**
+   - `app.json` configures `"softwareKeyboardLayoutMode": "resize"` (`adjustResize`). Adding `KeyboardAvoidingView` `behavior="height"` on Android across `BottomSheet.tsx`, `Popup.tsx`, `AdaptiveModal.tsx`, `FocusSessionSetupModal.tsx`, `StudyPlannerScreen.tsx`, `HelpFeedbackModal.tsx`, `PrimaryExamBottomSheet.tsx`, `DashboardStudyTools.tsx`, and screen modals caused `KeyboardAvoidingView` to recalculate its height on `onLayout` while `adjustResize` and `Modal` layout updated simultaneously, creating a rapid layout oscillation loop.
+   - Additionally, `components/BottomSheet.tsx` included `rendered` in its `useEffect` dependency array (`[isOpen, rendered, backdropOpacity, translateY]`), causing the opening animation to restart when `setRendered(true)` ran.
+
+### 2. Files Modified & Exact Code-Level Fixes
+
+- **`hooks/useAndroidKeyboardOverlap.ts`** *(new shared hook)*: Measures actual overlap between a `Modal`/screen root `View` and the Android soft keyboard via `Keyboard.addListener('keyboardDidShow' | 'keyboardDidHide')` + `measureInWindow`, deduplicated via `overlapRef` so `onLayout` never enters an oscillation loop and `adjustResize` is never double-counted.
+- **`components/BottomSheet.tsx`**: Replaced Android `KeyboardAvoidingView` `behavior="height"` with `behavior={Platform.OS === 'ios' ? 'padding' : undefined}` + `useAndroidKeyboardOverlap(rendered)`, subtracted `keyboardOverlap` from `usableHeight`, and fixed `useEffect` with `wasOpenRef` so `setRendered(true)` does not restart opening animations.
+- **`components/Popup.tsx`** & **`components/layout/AdaptiveModal.tsx`**: Replaced Android `KeyboardAvoidingView` `behavior="height"` with `behavior={Platform.OS === 'ios' ? 'padding' : undefined}` + `useAndroidKeyboardOverlap(visible)`, clamping `usableHeight` above the keyboard without remounting or oscillating.
+- **`components/FocusSessionSetupModal.tsx`**: Removed tablet centered-dialog overrides so the modal remains bottom-anchored (`justifyContent: 'flex-end'`, `borderTopLeftRadius: 30`, `borderTopRightRadius: 30`, `borderBottomWidth: 0`) with responsive tablet `maxWidth` (`Math.min(640, Math.max(480, width - horizontalInsets))`), smooth bottom-sheet `sheetTranslateY` animation, and `useAndroidKeyboardOverlap(visible)` instead of Android `behavior="height"`.
+- **`screens/StudyPlannerScreen.tsx`**: Anchored `planner-bottom-sheet` to the bottom (`justifyContent: 'flex-end'`) on both mobile and tablet with explicit numeric `height` and `maxHeight` derived from `availableNativeSheetHeight`, replaced Android `behavior="height"` with `useAndroidKeyboardOverlap(sheetMounted)`, and cleared `selectPicker`, `coverPhotoModalOpen`, `reminderPopupVisible`, and `formError` in `closeBottomSheet` so reopening never retains stale state.
+- **`components/HelpFeedbackModal.tsx`**, **`components/home/PrimaryExamBottomSheet.tsx`**, **`components/DashboardStudyTools.tsx`**, **`screens/BoostScreen.tsx`**, **`screens/FocusLockScreen.tsx`**, **`screens/GroupsScreen.tsx`**, **`screens/ProfileScreen.tsx`**, **`screens/StudyJournal.tsx`**: Removed Android `KeyboardAvoidingView` `behavior="height"` (and wired `useAndroidKeyboardOverlap` in `HelpFeedbackModal.tsx`).
+- **`lib/focusSession.tsx`** & **`screens/FocusCenterScreen.tsx`**: Updated `startProtectedSession` to fall back to `startSession` on Android when `focusLock.enabled !== true` and Focus Lock native/accessibility monitoring is unavailable, while still throwing the explicit underlying error when `focusLock.enabled === true` is required. Updated `FocusCenterScreen.tsx` to log and surface the actual `error.message` in `Alert.alert('Focus session unavailable', ...)`.
+
+### 3. Tests Added & Verification Results
+
+- **Added `test/tabletCriticalFixes.test.tsx`** and **expanded `test/tabletModalKeyboardAudit.test.tsx`**:
+  - Verified `FocusSessionSetupModal` opens as a bottom-anchored sheet (`justifyContent: 'flex-end'`, `borderBottomWidth: 0`) in tablet portrait (`900x1200`) and landscape (`1180x760`) with all controls preserved.
+  - Verified `StudyPlannerScreen` `Add Plan` opens a bottom-anchored sheet (`testID="planner-bottom-sheet"`) with positive numeric height, all 5 categories (`Tasks`, `Classes`, `Exams`, `Vacations`, `Activities`), category switching, and clean state reset on close/reopen.
+  - Verified `startProtectedSession` starts standard Focus Sessions on Android when Focus Lock monitoring is disabled/unavailable, and throws the underlying error only when `focusLock.enabled === true` is explicitly required.
+  - Verified `BottomSheet`, `Popup`, `AdaptiveModal`, `FocusSessionSetupModal`, and `StudyPlannerScreen` do not use Android `behavior="height"`, do not remount `Modal` on `TextInput` focus/keyboard events, and do not restart `Animated.parallel` opening animations.
+- **Targeted Jest Suites (`tabletModalKeyboardAudit`, `tabletCriticalFixes`, `focusSessionSetupModal`, `plannerBottomSheetRedesign`, `responsivePopup`):** **5/5 suites passed (30/30 tests)**.
+- **ESLint (`hooks/useAndroidKeyboardOverlap.ts`, `components/BottomSheet.tsx`, `components/Popup.tsx`, `components/layout/AdaptiveModal.tsx`, `test/tabletModalKeyboardAudit.test.tsx`, `test/tabletCriticalFixes.test.tsx`):** **0 errors**.
+- **TypeScript (`pnpm run lint` / `tsc --noEmit`):** **0 errors** in application source files (193 pre-existing errors in 12 unrelated `test/*.test.tsx` files).
+- **Expo Web Export (`HOME=/tmp pnpm run build:web`):** Passed (exit code 0, `Exported: dist`).
+- **Pre-existing `test/focusSessionSetup.test.tsx`:** Failed 6/21 tests standalone due to pre-existing stopwatch/room status expectation mismatches unrelated to this change.
+- **Native Android Verification:** **NOT VERIFIED** (`ANDROID_HOME` unset, `adb` unavailable in container; physical Android tablet testing still required).
+

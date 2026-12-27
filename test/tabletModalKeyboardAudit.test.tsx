@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Dimensions, KeyboardAvoidingView, Modal, Platform, Pressable, Text, TextInput } from 'react-native';
+import { Animated, Dimensions, Keyboard, KeyboardAvoidingView, Modal, Platform, Pressable, Text, TextInput } from 'react-native';
 import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
 import { afterEach, describe, expect, it, jest } from '@jest/globals';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
@@ -39,7 +39,7 @@ describe('Tablet modal, keyboard, and layout audit regressions', () => {
     act(() => Dimensions.set({ window: originalWindow, screen: originalScreen }));
   });
 
-  it('uses height behavior on Android inside BottomSheet, Popup, and AdaptiveModal', () => {
+  it('avoids Android height KeyboardAvoidingView oscillation and uses padding on iOS inside BottomSheet, Popup, and AdaptiveModal', () => {
     Object.defineProperty(Platform, 'OS', { value: 'android', configurable: true });
     const width = 900;
     const height = 1200;
@@ -53,7 +53,7 @@ describe('Tablet modal, keyboard, and layout audit regressions', () => {
         </BottomSheet>
       </SafeAreaProvider>,
     );
-    expect(sheet.UNSAFE_getByType(KeyboardAvoidingView).props.behavior).toBe('height');
+    expect(sheet.UNSAFE_getByType(KeyboardAvoidingView).props.behavior).toBeUndefined();
 
     const popup = render(
       <SafeAreaProvider initialMetrics={metrics}>
@@ -62,7 +62,7 @@ describe('Tablet modal, keyboard, and layout audit regressions', () => {
         </Popup>
       </SafeAreaProvider>,
     );
-    expect(popup.UNSAFE_getByType(KeyboardAvoidingView).props.behavior).toBe('height');
+    expect(popup.UNSAFE_getByType(KeyboardAvoidingView).props.behavior).toBeUndefined();
 
     const adaptive = render(
       <SafeAreaProvider initialMetrics={metrics}>
@@ -71,7 +71,73 @@ describe('Tablet modal, keyboard, and layout audit regressions', () => {
         </AdaptiveModal>
       </SafeAreaProvider>,
     );
-    expect(adaptive.UNSAFE_getByType(KeyboardAvoidingView).props.behavior).toBe('height');
+    expect(adaptive.UNSAFE_getByType(KeyboardAvoidingView).props.behavior).toBeUndefined();
+
+    Object.defineProperty(Platform, 'OS', { value: 'ios', configurable: true });
+    const iosSheet = render(
+      <SafeAreaProvider initialMetrics={metrics}>
+        <BottomSheet isOpen onClose={() => undefined}>
+          <TextInput accessibilityLabel="iOS sheet input" />
+        </BottomSheet>
+      </SafeAreaProvider>,
+    );
+    expect(iosSheet.UNSAFE_getByType(KeyboardAvoidingView).props.behavior).toBe('padding');
+  });
+
+  it('does not remount Modal or restart BottomSheet opening animation on TextInput focus and keyboard events', () => {
+    Object.defineProperty(Platform, 'OS', { value: 'android', configurable: true });
+    const width = 900;
+    const height = 1200;
+    Dimensions.set({ window: { ...originalWindow, width, height }, screen: { ...originalScreen, width, height } });
+    const metrics = { frame: { x: 0, y: 0, width, height }, insets: { top: 24, right: 0, bottom: 20, left: 0 } };
+
+    const keyboardListeners: Record<string, ((event: Record<string, unknown>) => void)[]> = {};
+    const addListenerSpy = jest.spyOn(Keyboard, 'addListener').mockImplementation((eventName, cb) => {
+      keyboardListeners[eventName] = keyboardListeners[eventName] ?? [];
+      keyboardListeners[eventName].push(cb as unknown as (event: Record<string, unknown>) => void);
+      return { remove: jest.fn() } as unknown as ReturnType<typeof Keyboard.addListener>;
+    });
+    const parallelSpy = jest.spyOn(Animated, 'parallel');
+    let mountCount = 0;
+    function TrackedChild() {
+      const [text, setText] = useState('');
+      React.useEffect(() => {
+        mountCount += 1;
+      }, []);
+      return <TextInput accessibilityLabel="Tracked input" value={text} onChangeText={setText} />;
+    }
+
+    const view = render(
+      <SafeAreaProvider initialMetrics={metrics}>
+        <BottomSheet isOpen forceBottomSheet onClose={() => undefined}>
+          <TrackedChild />
+        </BottomSheet>
+      </SafeAreaProvider>,
+    );
+
+    expect(mountCount).toBe(1);
+    const initialCalls = parallelSpy.mock.calls.length;
+
+    const input = view.getByLabelText('Tracked input');
+    act(() => {
+      fireEvent(input, 'focus');
+      (keyboardListeners.keyboardDidShow ?? []).forEach((fn) =>
+        fn({ endCoordinates: { height: 340, screenY: 860, width: 900, screenX: 0 } }),
+      );
+      fireEvent.changeText(input, 'Polity notes');
+    });
+
+    expect(mountCount).toBe(1);
+    expect(parallelSpy.mock.calls.length).toBe(initialCalls);
+    expect(view.getByLabelText('Tracked input').props.value).toBe('Polity notes');
+
+    act(() => {
+      (keyboardListeners.keyboardDidHide ?? []).forEach((fn) => fn({}));
+    });
+    expect(mountCount).toBe(1);
+    expect(parallelSpy.mock.calls.length).toBe(initialCalls);
+    addListenerSpy.mockRestore();
+    parallelSpy.mockRestore();
   });
 
   it('preserves multiline TextInput state, Save/Cancel actions, and Android hardware Back in landscape tablet viewports', async () => {

@@ -5948,7 +5948,7 @@ export default function StudySakhaGroupsRN() {
           {activeRoom && (
             <View style={{ flex: 1, backgroundColor: theme.canvas, paddingTop: insets.top }}>
               <KeyboardAvoidingView
-                behavior={Platform.OS === 'ios' ? 'padding' : Platform.OS === 'android' ? 'height' : undefined}
+                behavior={Platform.OS === 'ios' ? 'padding' : undefined}
                 style={{ flex: 1 }}
               >
               {activeRoom.id !== 'silent-focus' && (
@@ -6314,7 +6314,7 @@ export default function StudySakhaGroupsRN() {
               {showExamReflection && activeRoom.id === 'exam-simulation' && (
                 <View style={[styles.modalBackdrop, { position: 'absolute', backgroundColor: theme.overlay, justifyContent: 'center', padding: 16 }]}>
                   <KeyboardAvoidingView
-                    behavior={Platform.OS === 'ios' ? 'padding' : Platform.OS === 'android' ? 'height' : undefined}
+                    behavior={Platform.OS === 'ios' ? 'padding' : undefined}
                     style={{ width: '100%', alignItems: 'center' }}
                   >
                   <View style={[styles.modalSheet, { width: '100%', maxWidth: 480, backgroundColor: theme.surface, borderColor: theme.border, gap: 14 }]}>
