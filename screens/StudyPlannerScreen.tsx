@@ -2009,6 +2009,35 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
       const defaultStart = '09:00';
       const defaultEnd = '10:00';
       const isRep = Boolean(plan.recurrence && plan.recurrence !== 'none');
+      const resolvedStartDate = plan.date || plan.rangeFrom || occurrenceDate;
+      let resolvedEndDate = plan.category === 'vacation'
+        ? (plan.endDate || plan.rangeUntil || resolvedStartDate)
+        : (plan.endDate || resolvedStartDate);
+      const rawStartTime = plan.startTime || plan.time || defaultStart;
+      let resolvedEndTime = plan.endTime;
+
+      const parsedInitStart = !plan.allDay && (plan.startTime || plan.time) ? normalizePlannerTime(rawStartTime) : null;
+      const parsedInitEnd = !plan.allDay && resolvedEndTime ? normalizePlannerTime(resolvedEndTime) : null;
+      if (
+        plan.category !== 'vacation' &&
+        parsedInitStart?.ok && parsedInitStart.value &&
+        parsedInitEnd?.ok && parsedInitEnd.value &&
+        resolvedEndDate > resolvedStartDate
+      ) {
+        const [sh, sm] = parsedInitStart.value.split(':').map(Number);
+        const [eh, em] = parsedInitEnd.value.split(':').map(Number);
+        const startM = sh * 60 + sm;
+        const endM = eh * 60 + em;
+        if (startM < endM) {
+          const [sy, smon, sd] = resolvedStartDate.split('-').map(Number);
+          const [ey, emon, ed] = resolvedEndDate.split('-').map(Number);
+          const dayDiff = Math.round((Date.UTC(ey, emon - 1, ed) - Date.UTC(sy, smon - 1, sd)) / 86400000);
+          if (isRep || plan.durationMinutes === dayDiff * 1440 + (endM - startM)) {
+            resolvedEndDate = resolvedStartDate;
+          }
+        }
+      }
+
       const computedWindowDuration = !plan.allDay && (plan.startTime || plan.time) && plan.endTime
         ? computeMinutesBetween(plan.startTime || plan.time, plan.endTime)
         : null;
@@ -2017,11 +2046,6 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
         : typeof plan.durationMinutes === 'number' && Number.isFinite(plan.durationMinutes)
           ? plan.durationMinutes
           : null;
-
-      const resolvedStartDate = plan.date || plan.rangeFrom || occurrenceDate;
-      let resolvedEndDate = plan.endDate || plan.rangeUntil || resolvedStartDate;
-      const rawStartTime = plan.startTime || plan.time || defaultStart;
-      let resolvedEndTime = plan.endTime;
       if (!resolvedEndTime) {
         if (plan.startTime || plan.time) {
           const parsedStart = normalizePlannerTime(rawStartTime);
@@ -2151,7 +2175,7 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
       setFormError('Please select a valid date.');
       return;
     }
-    const effectiveEndDate = v.endDate && isPlannerDate(v.endDate) ? v.endDate : v.date;
+    let effectiveEndDate = v.endDate && isPlannerDate(v.endDate) ? v.endDate : v.date;
     if (effectiveEndDate < v.date) {
       setFormError('End date cannot be earlier than start date.');
       return;
@@ -2181,12 +2205,22 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
       return;
     }
 
-    const isManualRange = formDateRangeMode === 'manual';
-    const effectiveFrom = isManualRange ? v.date : v.date;
-    const effectiveUntil = isManualRange ? effectiveEndDate : '';
-
     const supportsRepeat = state.plannerSettings?.recurringTasksEnabled ?? true;
     const finalRecurrence = supportsRepeat && formRecurrenceMode === 'repeating' ? formRecurrence : 'none';
+    if (
+      finalRecurrence !== 'none' &&
+      formCategory !== 'vacation' &&
+      !v.allDay &&
+      normalizedStart.value &&
+      normalizedEnd.value
+    ) {
+      const [sh, sm] = normalizedStart.value.split(':').map(Number);
+      const [eh, em] = normalizedEnd.value.split(':').map(Number);
+      effectiveEndDate = (eh * 60 + em) > (sh * 60 + sm) ? v.date : addDaysISO(v.date, 1);
+    }
+    const isManualRange = formDateRangeMode === 'manual';
+    const effectiveFrom = isManualRange ? v.date : v.date;
+    const effectiveUntil = isManualRange ? (v.rangeUntil && isPlannerDate(v.rangeUntil) ? v.rangeUntil : effectiveEndDate) : '';
     let finalRepeatDays = [];
     if (finalRecurrence === 'weekly' || finalRecurrence === 'biweekly' || finalRecurrence === 'custom') {
       finalRepeatDays = formRepeatDays.length > 0 ? [...formRepeatDays] : [parseISODate(v.date).getDay()];
@@ -2938,8 +2972,9 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
               ...prev,
               date: data.startDateKey,
               endDate: data.endDateKey,
-              rangeFrom: data.startDateKey,
-              rangeUntil: data.endDateKey,
+              ...(formCategory === 'vacation' || formDateRangeMode !== 'manual'
+                ? { rangeFrom: data.startDateKey, rangeUntil: data.endDateKey }
+                : {}),
               startTime,
               endTime,
               allDay: data.allDay,

@@ -10,6 +10,7 @@ import {
   scheduleItemOccursOnDate,
 } from '../lib/planner';
 import { deriveStatistics } from '../lib/statistics';
+import { migratePlannerScheduleItem } from '../lib/plannerSchedule';
 import { mergeAccountDocuments } from '../lib/sync/syncConflictResolver';
 
 const dailyPlan: PlannerScheduleItem = {
@@ -327,5 +328,117 @@ describe('schedule plan occurrences', () => {
     );
     expect((merged.plannerScheduleItems as PlannerScheduleItem[])[0].title).toBe('Updated Locally');
     expect((merged.plannerTaskStudySeconds as Record<string, number>)['sync-1::2026-12-28']).toBe(3600);
+  });
+
+  it('repairs 1740-minute (29h) rollover corruption for 7:00 AM - 12:00 PM on 2026-12-28 while preserving valid durations', () => {
+    const corrupted = migratePlannerScheduleItem({
+      id: 'corrupted-1740',
+      category: 'Tasks',
+      title: 'Morning Study',
+      date: '2026-12-28',
+      endDate: '2026-12-29',
+      startTime: '07:00',
+      endTime: '12:00',
+      durationMinutes: 1740,
+      duration: 1740,
+      durationLabel: '1740 min',
+      allDay: false,
+    });
+
+    expect(corrupted).not.toBeNull();
+    expect(corrupted?.endDate).toBeUndefined();
+    expect(corrupted?.durationMinutes).toBe(300);
+    expect(corrupted?.duration).toBe(300);
+    expect(corrupted?.durationLabel).toBe('300 min');
+
+    // Even before migration, getSchedulePlanDurationSeconds guards against the 24h rollover artifact
+    const unmigrated: PlannerScheduleItem = {
+      id: 'raw-1740',
+      category: 'Tasks',
+      title: 'Morning Study',
+      date: '2026-12-28',
+      endDate: '2026-12-29',
+      startTime: '07:00',
+      endTime: '12:00',
+      durationMinutes: 1740,
+      allDay: false,
+    };
+    expect(getSchedulePlanDurationSeconds(unmigrated)).toBe(300 * 60);
+
+    // Repeating task with erroneous endDate from rangeUntil is also repaired
+    const corruptedRepeating = migratePlannerScheduleItem({
+      id: 'corrupted-rep',
+      category: 'Tasks',
+      title: 'Daily Morning',
+      date: '2026-12-28',
+      endDate: '2026-12-29',
+      startTime: '07:00',
+      endTime: '12:00',
+      durationMinutes: 1740,
+      recurrence: 'daily',
+    });
+    expect(corruptedRepeating?.endDate).toBeUndefined();
+    expect(corruptedRepeating?.durationMinutes).toBe(300);
+
+    // Legitimate overnight session (10:00 PM - 2:00 AM) is preserved
+    const overnight = migratePlannerScheduleItem({
+      id: 'legit-overnight',
+      category: 'Tasks',
+      title: 'Night Revision',
+      date: '2026-12-28',
+      endDate: '2026-12-29',
+      startTime: '22:00',
+      endTime: '02:00',
+      durationMinutes: 240,
+    });
+    expect(overnight?.endDate).toBe('2026-12-29');
+    expect(overnight?.durationMinutes).toBe(240);
+    expect(getSchedulePlanDurationSeconds(overnight!)).toBe(240 * 60);
+
+    // Independently configured durationMinutes is preserved by migration
+    const independent = migratePlannerScheduleItem({
+      id: 'independent-180',
+      category: 'Tasks',
+      title: 'Focused Block',
+      date: '2026-12-28',
+      startTime: '07:00',
+      endTime: '12:00',
+      durationMinutes: 180,
+    });
+    expect(independent?.durationMinutes).toBe(180);
+
+    // Progress calculation for 1 hour focused out of 5 hours (300 min) planned = 20%, not 3%
+    const state = makeState({
+      plannerScheduleItems: [corrupted!],
+      focusHistory: [
+        {
+          id: 'sess-1h',
+          sessionId: 'sess-1h',
+          taskId: 'corrupted-1740',
+          scheduleId: 'corrupted-1740',
+          scheduleOccurrenceId: 'corrupted-1740::2026-12-28',
+          date: '2026-12-28',
+          completedAt: '2026-12-28T08:00:00.000Z',
+          focusedSeconds: 3600,
+          actualSeconds: 3600,
+          status: 'saved_early',
+          sessionType: 'study',
+        },
+      ],
+    });
+    const occ = getPlannerScheduleOccurrence(state, corrupted!, '2026-12-28', '2026-12-28');
+    expect(occ.plannedSeconds).toBe(18000);
+    expect(occ.actualSeconds).toBe(3600);
+    expect(occ.progressPercent).toBe(20);
+
+    const stats = deriveStatistics(state, state.focusHistory as any, {
+      startDate: '2026-12-28',
+      endDate: '2026-12-28',
+    });
+    expect(stats.plannedVsActual.plannedMinutes).toBe(300);
+    expect(stats.tasks[0]).toMatchObject({
+      plannedMinutes: 300,
+      actualMinutes: 60,
+    });
   });
 });

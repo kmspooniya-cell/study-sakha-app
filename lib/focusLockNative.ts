@@ -6,6 +6,7 @@ export type InstalledFocusApp = {
   name: string;
   iconBase64?: string;
   category?: string;
+  isSystemApp?: boolean;
 };
 
 export type ReminderSuspendDuration = 'rest_of_day' | 'till_tomorrow' | '7_days';

@@ -463,7 +463,86 @@ export function migratePlannerScheduleItem(value: unknown): PlannerScheduleItem 
     result.timeSlots = normalizedSlots;
   }
 
+  sanitizeCorruptedScheduleDuration(result);
+
   return result;
+}
+
+function parseCanonicalTimeMinutes(time: string): number {
+  const [h, m] = time.split(':').map(Number);
+  return h * 60 + m;
+}
+
+/**
+ * Repairs persisted schedule records corrupted by the 24-hour end-date rollover
+ * bug (e.g. 07:00-12:00 saved with endDate = date + 1 and durationMinutes = 1740)
+ * without overwriting legitimate overnight sessions or independently configured durations.
+ */
+function sanitizeCorruptedScheduleDuration(item: PlannerScheduleItem): void {
+  if (item.category === 'Vacations' || item.allDay === true) return;
+  const startStr = item.startTime || item.time;
+  const endStr = item.endTime;
+  if (!startStr || !endStr) return;
+
+  const startMin = parseCanonicalTimeMinutes(startStr);
+  const endMin = parseCanonicalTimeMinutes(endStr);
+  if (startMin >= endMin) return;
+
+  const windowMinutes = endMin - startMin;
+  const startDateStr = item.date || item.fromDate;
+  const isRepeating = Boolean(item.recurrence && item.recurrence !== 'none');
+
+  if (isRepeating) {
+    if (startDateStr && item.endDate && item.endDate > startDateStr) {
+      delete item.endDate;
+    }
+    if (item.durationMinutes !== undefined && item.durationMinutes >= 1440) {
+      item.durationMinutes = windowMinutes;
+      if (typeof item.duration === 'number' && item.duration >= 1440) {
+        item.duration = windowMinutes;
+      }
+      if (item.durationLabel && /^\d+\s*min/i.test(item.durationLabel)) {
+        item.durationLabel = `${windowMinutes} min`;
+      }
+    }
+    return;
+  }
+
+  let dayDiff = 0;
+  if (startDateStr && item.endDate && item.endDate > startDateStr) {
+    const startUtc = Date.parse(`${startDateStr}T00:00:00Z`);
+    const endUtc = Date.parse(`${item.endDate}T00:00:00Z`);
+    if (Number.isFinite(startUtc) && Number.isFinite(endUtc) && endUtc > startUtc) {
+      dayDiff = Math.round((endUtc - startUtc) / 86400000);
+    }
+  }
+
+  const rolledOverMinutes = (dayDiff > 0 ? dayDiff : 1) * 1440 + windowMinutes;
+  const matchesRolloverDuration =
+    item.durationMinutes === rolledOverMinutes ||
+    (dayDiff === 1 && item.durationMinutes === undefined);
+
+  if (dayDiff >= 1 && matchesRolloverDuration) {
+    delete item.endDate;
+    item.durationMinutes = windowMinutes;
+    if (typeof item.duration === 'number' && item.duration === rolledOverMinutes) {
+      item.duration = windowMinutes;
+    }
+    if (item.durationLabel === `${rolledOverMinutes} min`) {
+      item.durationLabel = `${windowMinutes} min`;
+    }
+    return;
+  }
+
+  if (dayDiff === 0 && item.durationMinutes === 1440 + windowMinutes) {
+    item.durationMinutes = windowMinutes;
+    if (typeof item.duration === 'number' && item.duration === 1440 + windowMinutes) {
+      item.duration = windowMinutes;
+    }
+    if (item.durationLabel === `${1440 + windowMinutes} min`) {
+      item.durationLabel = `${windowMinutes} min`;
+    }
+  }
 }
 
 export const normalizePlannerScheduleItem = migratePlannerScheduleItem;

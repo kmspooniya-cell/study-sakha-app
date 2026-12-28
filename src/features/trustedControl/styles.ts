@@ -16,6 +16,17 @@ export const styles = StyleSheet.create({
   },
 
   /* Headers */
+  appHeaderWrap: {
+    borderBottomWidth: 1,
+  },
+  appHeaderInner: {
+    minHeight: 56,
+    paddingVertical: 10,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+  },
   appHeader: {
     minHeight: 62,
     paddingHorizontal: 16,

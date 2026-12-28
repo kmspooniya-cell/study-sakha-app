@@ -168,7 +168,11 @@ export function isValidTime24(value: string): boolean {
 export function createDefaultStudentConfig(studentId: string): StudentConfig {
   return {
     studentId,
-    apps: DEFAULT_APPS_CATALOG.map((a) => ({ ...a })),
+    apps: [],
+    catalogStatus: 'not_synced',
+    catalogSyncedAt: null,
+    catalogError: null,
+    catalogPlatform: null,
     blockingMode: 'Strong Block',
     focusLockEnabled: true,
     scheduledProtection: true,

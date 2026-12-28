@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useContext, useEffect, useRef, useState } from 'react';
 import {
   Animated,
   Easing,
@@ -9,6 +9,11 @@ import {
   View,
   type ViewStyle,
 } from 'react-native';
+import {
+  SafeAreaInsetsContext,
+  SafeAreaView,
+  useSafeAreaInsets,
+} from 'react-native-safe-area-context';
 import { isValidTime24 } from '../constants';
 import { styles } from '../styles';
 import { getToneColors } from '../theme';
@@ -459,6 +464,85 @@ export const ToastOverlay: React.FC<{
       >
         <Text style={styles.toastText}>{toast.message}</Text>
       </Animated.View>
+    </View>
+  );
+};
+
+const ZERO_INSETS = { top: 0, right: 0, bottom: 0, left: 0 };
+const HAS_SAFE_AREA_CONTEXT = Boolean(
+  SafeAreaInsetsContext && typeof SafeAreaInsetsContext === 'object'
+);
+
+export function useTrustedControlSafeInsets() {
+  return HAS_SAFE_AREA_CONTEXT
+    ? (useContext(SafeAreaInsetsContext) ?? ZERO_INSETS)
+    : useSafeAreaInsets();
+}
+
+export const TrustedControlScreenRoot: React.FC<{
+  backgroundColor: string;
+  children: React.ReactNode;
+}> = ({ backgroundColor, children }) => (
+  <SafeAreaView
+    edges={['left', 'right', 'bottom']}
+    style={[styles.safeRoot, { backgroundColor }]}
+  >
+    {children}
+  </SafeAreaView>
+);
+
+export const TrustedControlHeader: React.FC<{
+  theme: ThemeTokens;
+  title: string;
+  subtitle?: string | null;
+  onBack: () => void;
+  backLabel?: string;
+  rightSlot?: React.ReactNode;
+}> = ({ theme, title, subtitle, onBack, backLabel = 'Back', rightSlot }) => {
+  const insets = useTrustedControlSafeInsets();
+  const horizontalPad = 16;
+
+  return (
+    <View
+      testID="trusted-control-header"
+      style={[
+        styles.appHeaderWrap,
+        {
+          backgroundColor: theme.surface,
+          borderBottomColor: theme.border,
+          paddingTop: insets.top,
+          paddingLeft: Math.max(horizontalPad, insets.left),
+          paddingRight: Math.max(horizontalPad, insets.right),
+        },
+      ]}
+    >
+      <View style={styles.appHeaderInner}>
+        <View style={[styles.rowGap10, styles.flex1]}>
+          <TouchableOpacity
+            onPress={onBack}
+            style={[styles.headerSquareBtn, { backgroundColor: theme.surfaceMuted }]}
+            accessibilityRole="button"
+            accessibilityLabel={backLabel}
+            hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+          >
+            <AppIcon name="arrowLeft" size={16} color={theme.textPrimary} />
+          </TouchableOpacity>
+          <View style={styles.flex1}>
+            <Text style={[styles.tScreenTitle, { color: theme.textPrimary }]} numberOfLines={1}>
+              {title}
+            </Text>
+            {!!subtitle && (
+              <Text
+                style={[styles.tCaption, { color: theme.textMuted, marginTop: 2 }]}
+                numberOfLines={1}
+              >
+                {subtitle}
+              </Text>
+            )}
+          </View>
+        </View>
+        {rightSlot ? <View style={styles.rowGap8}>{rightSlot}</View> : null}
+      </View>
     </View>
   );
 };

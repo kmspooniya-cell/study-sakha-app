@@ -26,6 +26,13 @@ const mockChannel = jest.fn(() => ({
   subscribe: jest.fn().mockReturnThis(),
 }));
 const mockRemoveChannel = jest.fn();
+const mockGetInstalledApps = jest.fn();
+
+jest.mock('../lib/focusLockNative', () => ({
+  focusLockNative: {
+    getInstalledApps: (...args: unknown[]) => mockGetInstalledApps(...args),
+  },
+}));
 
 jest.mock('@react-native-async-storage/async-storage', () =>
   require('@react-native-async-storage/async-storage/jest/async-storage-mock')
@@ -437,5 +444,150 @@ describe('ConfirmAuthSheetModal — Opening, Safe Area, Scrolling, Acknowledgeme
 
     expect(timingSpy).toHaveBeenCalled();
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('Trusted Control — Header SafeArea Positioning & Complete Student App Catalog', () => {
+  it('uses TrustedControlScreenRoot + TrustedControlHeader (no react-native SafeAreaView) across all 4 screens', () => {
+    const screenFiles = [
+      '../src/features/trustedControl/screens/TrustedControlHubScreen.tsx',
+      '../src/features/trustedControl/screens/IncomingRequestDetailScreen.tsx',
+      '../src/features/trustedControl/screens/ManageStudentDashboardScreen.tsx',
+      '../src/features/trustedControl/screens/RevokedSuccessScreen.tsx',
+    ];
+
+    for (const rel of screenFiles) {
+      const src = fs.readFileSync(path.resolve(__dirname, rel), 'utf8');
+      expect(src).toContain('TrustedControlScreenRoot');
+      expect(src).toContain('TrustedControlHeader');
+      expect(src).toContain('useSmartAndroidBack');
+      const rnImport = src.match(/import\s*\{[\s\S]*?\}\s*from\s*'react-native';/);
+      expect(rnImport?.[0] || '').not.toContain('SafeAreaView');
+    }
+
+    const primitivesSrc = fs.readFileSync(
+      path.resolve(__dirname, '../src/features/trustedControl/components/Primitives.tsx'),
+      'utf8'
+    );
+    expect(primitivesSrc).toContain("from 'react-native-safe-area-context'");
+    expect(primitivesSrc).toContain('paddingTop: insets.top');
+  });
+
+  it('positions TrustedControlHeader below Android status bar insets on phones and tablets', () => {
+    const { TrustedControlHeader } = require('../src/features/trustedControl/components/Primitives');
+    const onBack = jest.fn();
+
+    const phoneView = render(
+      <SafeAreaInsetsContext.Provider value={{ top: 36, right: 0, bottom: 20, left: 0 }}>
+        <TrustedControlHeader
+          theme={LIGHT_THEME}
+          title="Trusted Control"
+          subtitle="@aarav"
+          onBack={onBack}
+        />
+      </SafeAreaInsetsContext.Provider>
+    );
+
+    const header = phoneView.getByTestId('trusted-control-header');
+    const flatStyle = StyleSheet.flatten(header.props.style);
+    expect(flatStyle.paddingTop).toBe(36);
+    expect(phoneView.getByText('Trusted Control')).toBeTruthy();
+    expect(phoneView.getByText('@aarav')).toBeTruthy();
+    fireEvent.press(phoneView.getByLabelText('Back'));
+    expect(onBack).toHaveBeenCalledTimes(1);
+
+    const tabletView = render(
+      <SafeAreaInsetsContext.Provider value={{ top: 28, right: 16, bottom: 16, left: 16 }}>
+        <TrustedControlHeader
+          theme={LIGHT_THEME}
+          title="Managing Diya's Focus Lock"
+          onBack={jest.fn()}
+        />
+      </SafeAreaInsetsContext.Provider>
+    );
+    const tabletHeaderStyle = StyleSheet.flatten(
+      tabletView.getByTestId('trusted-control-header').props.style
+    );
+    expect(tabletHeaderStyle.paddingTop).toBe(28);
+    expect(tabletHeaderStyle.paddingLeft).toBe(16);
+    expect(tabletHeaderStyle.paddingRight).toBe(16);
+  });
+
+  it('enforces sync_student_installed_apps RPC security and preserves Controller blocking flags', () => {
+    const migration = fs.readFileSync(
+      path.resolve(__dirname, '../supabase/migrations/202612280001_trusted_control_app_catalog.sql'),
+      'utf8'
+    );
+    expect(migration).toContain('create or replace function public.sync_student_installed_apps');
+    expect(migration).toContain('security definer');
+    expect(migration).toContain('set search_path = pg_catalog, public');
+    expect(migration).toContain("coalesce((existing_item->>'blocked')::boolean, false)");
+    expect(migration).toContain("coalesce((existing_item->>'permanentlyProtected')::boolean, false)");
+    expect(migration).toContain('revoke all on function public.sync_student_installed_apps');
+    expect(migration).toContain('grant execute on function public.sync_student_installed_apps');
+
+    const moduleKt = fs.readFileSync(
+      path.resolve(
+        __dirname,
+        '../native/focus-lock/android/java/com/anonymous/agonpreview/FocusLockModule.kt'
+      ),
+      'utf8'
+    );
+    expect(moduleKt).toContain('putBoolean("isSystemApp"');
+  });
+
+  it('discovers >10 student device apps on Android and does not fall back to DEFAULT_APPS_CATALOG', async () => {
+    const { Platform } = require('react-native');
+    const origOs = Platform.OS;
+    Platform.OS = 'android';
+
+    const mockApps = Array.from({ length: 18 }, (_, i) => ({
+      packageId: `com.example.app${i + 1}`,
+      name: `Student App ${i + 1}`,
+      category: i % 2 === 0 ? 'Productivity' : 'Social',
+      isSystemApp: i >= 14,
+      iconBase64: 'iVBORw0KGgo=',
+    }));
+
+    mockGetInstalledApps.mockResolvedValue(mockApps);
+
+    const rpcCalls: Array<{ fn: string; args: Record<string, unknown> }> = [];
+    mockRpc.mockImplementation(async (fn: string, args: Record<string, unknown>) => {
+      rpcCalls.push({ fn, args });
+      if (fn === 'sync_student_installed_apps') {
+        return { data: '2026-12-28T07:50:00.000Z', error: null };
+      }
+      return { data: [], error: null };
+    });
+
+    try {
+      let capturedCtx: ReturnType<typeof useTrustedControl> | null = null;
+      const Probe = () => {
+        capturedCtx = useTrustedControl();
+        return (
+          <Text testID="app-count">
+            {`${capturedCtx.currentUserConfig.apps.length}:${capturedCtx.currentUserConfig.catalogStatus}`}
+          </Text>
+        );
+      };
+
+      const view = render(
+        <TrustedControlProvider>
+          <Probe />
+        </TrustedControlProvider>
+      );
+
+      await waitFor(() => {
+        expect(view.getByTestId('app-count').props.children).toBe('18:synchronized');
+      });
+
+      expect(mockGetInstalledApps).toHaveBeenCalled();
+      const syncCall = rpcCalls.find((c) => c.fn === 'sync_student_installed_apps');
+      expect(syncCall).toBeTruthy();
+      expect(Array.isArray(syncCall?.args.p_apps)).toBe(true);
+      expect((syncCall?.args.p_apps as unknown[]).length).toBe(18);
+    } finally {
+      Platform.OS = origOs;
+    }
   });
 });

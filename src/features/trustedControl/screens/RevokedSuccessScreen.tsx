@@ -1,12 +1,15 @@
 import React from 'react';
-import { SafeAreaView, ScrollView, Text, TouchableOpacity, View } from 'react-native';
+import { ScrollView, Text, View } from 'react-native';
 import { useNavigation, useRoute } from '@react-navigation/native';
+import { useSmartAndroidBack } from '../../../../components/Shell';
 import type { AppNavigation, AppRoute } from '../../../../lib/navigation';
 import { AppIcon } from '../components/AppIcon';
 import {
   ActionButton,
   MetaStrip,
   ScreenAnimatedView,
+  TrustedControlHeader,
+  TrustedControlScreenRoot,
 } from '../components/Primitives';
 import { formatDateTime } from '../constants';
 import { styles } from '../styles';
@@ -16,34 +19,19 @@ export const RevokedSuccessScreen: React.FC = () => {
   const theme = useTrustedControlTheme();
   const navigation = useNavigation<AppNavigation>();
   const route = useRoute<AppRoute<'RevokedSuccess'>>();
+  useSmartAndroidBack();
   const { studentName, revokedAt } = route.params;
   const successColors = getToneColors(theme, 'success');
 
   return (
-    <SafeAreaView style={[styles.safeRoot, { backgroundColor: theme.bg }]}>
-      <View
-        style={[
-          styles.appHeader,
-          { backgroundColor: theme.surface, borderBottomColor: theme.border },
-        ]}
-      >
-        <View style={[styles.rowGap10, styles.flex1]}>
-          <TouchableOpacity
-            onPress={() =>
-              navigation.navigate('TrustedControlHub', { initialTab: 'people_i_control' })
-            }
-            style={[styles.headerSquareBtn, { backgroundColor: theme.surfaceMuted }]}
-            accessibilityLabel="Back"
-          >
-            <AppIcon name="arrowLeft" size={16} color={theme.textPrimary} />
-          </TouchableOpacity>
-          <View style={styles.flex1}>
-            <Text style={[styles.tScreenTitle, { color: theme.textPrimary }]} numberOfLines={1}>
-              Control Returned
-            </Text>
-          </View>
-        </View>
-      </View>
+    <TrustedControlScreenRoot backgroundColor={theme.bg}>
+      <TrustedControlHeader
+        theme={theme}
+        title="Control Returned"
+        onBack={() =>
+          navigation.navigate('TrustedControlHub', { initialTab: 'people_i_control' })
+        }
+      />
 
       <ScrollView style={styles.flex1} showsVerticalScrollIndicator={false}>
         <ScreenAnimatedView animKey="revoked_ok" style={styles.screenStack}>
@@ -106,6 +94,6 @@ export const RevokedSuccessScreen: React.FC = () => {
           </View>
         </ScreenAnimatedView>
       </ScrollView>
-    </SafeAreaView>
+    </TrustedControlScreenRoot>
   );
 };

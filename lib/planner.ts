@@ -95,7 +95,10 @@ export function getSchedulePlanDurationSeconds(
         if (Number.isFinite(startUtc) && Number.isFinite(endUtc) && endUtc > startUtc) {
           const dayDiff = Math.round((endUtc - startUtc) / 86400000);
           const span = dayDiff * 1440 + (endMinutes - startMinutes);
-          if (span > 0) durationMinutes = span;
+          const isCorruptedRollover =
+            startMinutes < endMinutes &&
+            (numericDuration === span || (dayDiff === 1 && numericDuration === null));
+          if (span > 0 && !isCorruptedRollover) durationMinutes = span;
         }
       }
       if (durationMinutes > 0) return durationMinutes * 60;

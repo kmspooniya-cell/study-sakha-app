@@ -1,6 +1,7 @@
 import React, { useCallback, useState } from 'react';
-import { SafeAreaView, ScrollView, Text, TouchableOpacity, View } from 'react-native';
+import { ScrollView, Text, View } from 'react-native';
 import { useNavigation, useRoute } from '@react-navigation/native';
+import { useSmartAndroidBack } from '../../../../components/Shell';
 import type { AppNavigation, AppRoute } from '../../../../lib/navigation';
 import { AppIcon } from '../components/AppIcon';
 import { AcceptControlDialog, DeclineRequestDialog } from '../components/Modals';
@@ -10,6 +11,8 @@ import {
   Badge,
   ScreenAnimatedView,
   ToastOverlay,
+  TrustedControlHeader,
+  TrustedControlScreenRoot,
 } from '../components/Primitives';
 import { MAX_MANAGED_STUDENTS, formatDateTime } from '../constants';
 import { styles } from '../styles';
@@ -20,6 +23,7 @@ export const IncomingRequestDetailScreen: React.FC = () => {
   const theme = useTrustedControlTheme();
   const navigation = useNavigation<AppNavigation>();
   const route = useRoute<AppRoute<'IncomingRequestDetail'>>();
+  useSmartAndroidBack();
   const { authId } = route.params;
 
   const {
@@ -64,28 +68,12 @@ export const IncomingRequestDetailScreen: React.FC = () => {
   ];
 
   return (
-    <SafeAreaView style={[styles.safeRoot, { backgroundColor: theme.bg }]}>
-      <View
-        style={[
-          styles.appHeader,
-          { backgroundColor: theme.surface, borderBottomColor: theme.border },
-        ]}
-      >
-        <View style={[styles.rowGap10, styles.flex1]}>
-          <TouchableOpacity
-            onPress={() => navigation.goBack()}
-            style={[styles.headerSquareBtn, { backgroundColor: theme.surfaceMuted }]}
-            accessibilityLabel="Back"
-          >
-            <AppIcon name="arrowLeft" size={16} color={theme.textPrimary} />
-          </TouchableOpacity>
-          <View style={styles.flex1}>
-            <Text style={[styles.tScreenTitle, { color: theme.textPrimary }]} numberOfLines={1}>
-              Control Request
-            </Text>
-          </View>
-        </View>
-      </View>
+    <TrustedControlScreenRoot backgroundColor={theme.bg}>
+      <TrustedControlHeader
+        theme={theme}
+        title="Control Request"
+        onBack={() => navigation.goBack()}
+      />
 
       <ScrollView style={styles.flex1} showsVerticalScrollIndicator={false}>
         {!req ? (
@@ -237,6 +225,6 @@ export const IncomingRequestDetailScreen: React.FC = () => {
         opacity={toastOpacity}
         translateY={toastTranslateY}
       />
-    </SafeAreaView>
+    </TrustedControlScreenRoot>
   );
 };

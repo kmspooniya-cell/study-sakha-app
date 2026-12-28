@@ -2,12 +2,19 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { getUserScopedStorageKey } from '../../../lib/store';
 import { supabase, supabaseConfigured } from '../../../lib/supabase';
 import {
-  DEFAULT_APPS_CATALOG,
   LOCKED_STUDENT_STATES,
+  computeAvatarBg,
+  computeInitials,
   createDefaultStudentConfig,
   toStudentProfile,
 } from './constants';
-import type { AppCatalogItem, AuthorizationRecord, Student, StudentConfig } from './types';
+import type {
+  AppCatalogItem,
+  AppCatalogStatus,
+  AuthorizationRecord,
+  Student,
+  StudentConfig,
+} from './types';
 
 const TRUSTED_CONTROL_CACHE_KEY = 'study-sakha-trusted-control-cache-v1';
 
@@ -54,29 +61,88 @@ export async function saveCachedTrustedControlSnapshot(
   }
 }
 
+const VALID_CATALOG_STATUSES: AppCatalogStatus[] = [
+  'not_synced',
+  'discovering',
+  'synchronized',
+  'no_apps',
+  'permission_unavailable',
+  'discovery_failed',
+  'sync_pending',
+];
+
 function parseAppsArray(rawApps: unknown): AppCatalogItem[] {
-  if (!Array.isArray(rawApps) || rawApps.length === 0) {
-    return DEFAULT_APPS_CATALOG.map((a) => ({ ...a }));
+  if (!Array.isArray(rawApps)) {
+    return [];
   }
   return rawApps
     .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
-    .map((item) => ({
-      id: typeof item.id === 'string' ? item.id : String(item.id ?? ''),
-      name: typeof item.name === 'string' ? item.name : 'App',
-      category: typeof item.category === 'string' ? item.category : 'App',
-      color: typeof item.color === 'string' ? item.color : '#2B4C7E',
-      abbr: typeof item.abbr === 'string' ? item.abbr : 'AP',
-      blocked: Boolean(item.blocked),
-    }))
+    .map((item) => {
+      const id =
+        typeof item.id === 'string' && item.id.trim().length > 0
+          ? item.id.trim()
+          : typeof item.packageId === 'string' && item.packageId.trim().length > 0
+            ? item.packageId.trim()
+            : '';
+      const name =
+        typeof item.name === 'string' && item.name.trim().length > 0
+          ? item.name.trim()
+          : id || 'App';
+      return {
+        id,
+        packageId:
+          typeof item.packageId === 'string' && item.packageId.trim().length > 0
+            ? item.packageId.trim()
+            : id,
+        name,
+        category:
+          typeof item.category === 'string' && item.category.trim().length > 0
+            ? item.category.trim()
+            : 'Installed app',
+        color:
+          typeof item.color === 'string' && item.color.trim().length > 0
+            ? item.color.trim()
+            : computeAvatarBg(id || name),
+        abbr:
+          typeof item.abbr === 'string' && item.abbr.trim().length > 0
+            ? item.abbr.trim()
+            : computeInitials(name),
+        iconBase64:
+          typeof item.iconBase64 === 'string' && item.iconBase64.length > 0
+            ? item.iconBase64
+            : undefined,
+        isSystemApp: typeof item.isSystemApp === 'boolean' ? item.isSystemApp : undefined,
+        blocked: Boolean(item.blocked),
+        permanentlyProtected: Boolean(item.permanentlyProtected),
+      };
+    })
     .filter((item) => item.id.length > 0);
 }
 
 function mapConfigRow(studentId: string, row: Record<string, unknown> | null): StudentConfig {
   const base = createDefaultStudentConfig(studentId);
   if (!row) return base;
+  const apps = parseAppsArray(row.apps);
+  const rawCatalogStatus =
+    typeof row.apps_catalog_status === 'string' ? row.apps_catalog_status : undefined;
+  const catalogSyncedAt =
+    typeof row.apps_catalog_synced_at === 'string' ? row.apps_catalog_synced_at : null;
+  let catalogStatus: AppCatalogStatus = base.catalogStatus ?? 'not_synced';
+  if (rawCatalogStatus && VALID_CATALOG_STATUSES.includes(rawCatalogStatus as AppCatalogStatus)) {
+    catalogStatus = rawCatalogStatus as AppCatalogStatus;
+  } else if (catalogSyncedAt) {
+    catalogStatus = apps.length > 0 ? 'synchronized' : 'no_apps';
+  } else if (apps.length > 0) {
+    catalogStatus = 'synchronized';
+  }
   return {
     studentId,
-    apps: parseAppsArray(row.apps),
+    apps,
+    catalogStatus,
+    catalogSyncedAt,
+    catalogError: typeof row.apps_catalog_error === 'string' ? row.apps_catalog_error : null,
+    catalogPlatform:
+      typeof row.apps_catalog_platform === 'string' ? row.apps_catalog_platform : null,
     blockingMode: typeof row.blocking_mode === 'string' ? row.blocking_mode : base.blockingMode,
     focusLockEnabled:
       typeof row.focus_lock_enabled === 'boolean'
@@ -278,6 +344,25 @@ export async function updateManagedStudentFocusConfig(
   const { data, error } = await supabase.rpc('update_managed_student_focus_config', {
     p_student_user_id: studentUserId,
     p_config: config,
+  });
+  if (error) throw error;
+  return typeof data === 'string' ? data : new Date().toISOString();
+}
+
+export async function syncStudentInstalledApps(
+  apps: AppCatalogItem[],
+  catalogStatus: AppCatalogStatus,
+  catalogError: string | null = null,
+  platform = 'android'
+): Promise<string> {
+  if (!supabaseConfigured) {
+    throw new Error('Supabase is not configured');
+  }
+  const { data, error } = await supabase.rpc('sync_student_installed_apps', {
+    p_apps: apps,
+    p_catalog_status: catalogStatus,
+    p_catalog_error: catalogError,
+    p_catalog_platform: platform,
   });
   if (error) throw error;
   return typeof data === 'string' ? data : new Date().toISOString();

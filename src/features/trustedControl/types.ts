@@ -35,18 +35,35 @@ export interface Student {
   avatarBg: string;
 }
 
+export type AppCatalogStatus =
+  | 'not_synced'
+  | 'discovering'
+  | 'synchronized'
+  | 'no_apps'
+  | 'permission_unavailable'
+  | 'discovery_failed'
+  | 'sync_pending';
+
 export interface AppCatalogItem {
   id: string;
+  packageId?: string;
   name: string;
   category: string;
   color: string;
   abbr: string;
+  iconBase64?: string;
+  isSystemApp?: boolean;
   blocked: boolean;
+  permanentlyProtected?: boolean;
 }
 
 export interface StudentConfig {
   studentId: string;
   apps: AppCatalogItem[];
+  catalogStatus?: AppCatalogStatus;
+  catalogSyncedAt?: string | null;
+  catalogError?: string | null;
+  catalogPlatform?: string | null;
   blockingMode: string;
   focusLockEnabled: boolean;
   scheduledProtection: boolean;

@@ -498,7 +498,10 @@ const StudySakhaScheduleSection = forwardRef<StudySakhaScheduleRef, StudySakhaSc
     const [draftCustomUnit, setDraftCustomUnit] = useState<CustomRepeatUnit>('week');
     const [draftCustomWeekdays, setDraftCustomWeekdays] = useState<number[]>([baseDate.getDay()]);
 
+    const endDateManuallySetRef = useRef<boolean>(false);
+
     const applyInitialValues = useCallback((values: ScheduleInitialValues, fallbackDate: Date) => {
+      endDateManuallySetRef.current = false;
       const nextStartDate = parseInitialDate(values.startDate, fallbackDate);
       const nextEndDate = parseInitialDate(values.endDate, nextStartDate);
       const nextStartMin = parseInitialTime(values.startTime, 9 * 60);
@@ -626,15 +629,12 @@ const StudySakhaScheduleSection = forwardRef<StudySakhaScheduleRef, StudySakhaSc
     // ------------------------------------------------------------------------
     const applyDurationFromStart = useCallback(
       (sDate: Date, sMin: number, newDurationMins: number) => {
+        endDateManuallySetRef.current = false;
         const clamped = Math.max(5, Math.min(1440, newDurationMins));
-        const startMs = sDate.getTime() + sMin * 60000;
-        const endDtObj = new Date(startMs + clamped * 60000);
-        const nextEndDate = makeDate(
-          endDtObj.getFullYear(),
-          endDtObj.getMonth(),
-          endDtObj.getDate()
-        );
-        const nextEndMin = endDtObj.getHours() * 60 + endDtObj.getMinutes();
+        const totalMins = sMin + clamped;
+        const dayOffset = Math.floor(totalMins / 1440);
+        const nextEndMin = totalMins % 1440;
+        const nextEndDate = addDays(sDate, dayOffset);
 
         setDurationMin(clamped);
         setEndDate(nextEndDate);
@@ -651,6 +651,7 @@ const StudySakhaScheduleSection = forwardRef<StudySakhaScheduleRef, StudySakhaSc
       () => ({
         getData: buildPublicData,
         setDate: (dateObj: Date) => {
+          endDateManuallySetRef.current = false;
           const dt = makeDate(dateObj.getFullYear(), dateObj.getMonth(), dateObj.getDate());
           setStartDate(dt);
           setEndDate(dt);
@@ -660,6 +661,7 @@ const StudySakhaScheduleSection = forwardRef<StudySakhaScheduleRef, StudySakhaSc
           applyDurationFromStart(startDate, startMin, mins);
         },
         reset: (dateObj?: Date) => {
+          endDateManuallySetRef.current = false;
           const dt = dateObj
             ? makeDate(dateObj.getFullYear(), dateObj.getMonth(), dateObj.getDate())
             : today;
@@ -689,16 +691,20 @@ const StudySakhaScheduleSection = forwardRef<StudySakhaScheduleRef, StudySakhaSc
       if (target === 'start') {
         let nextEndDate = endDate;
         let nextEndMin = endMin;
-        if (endDate.getTime() < dateValue.getTime()) {
-          nextEndDate = dateValue;
-        }
-        if (!allDay && toKey(dateValue) === toKey(nextEndDate) && nextEndMin <= startMin) {
-          const shifted = startMin + 60;
-          if (shifted >= 1440) {
-            nextEndDate = addDays(dateValue, 1);
-            nextEndMin = shifted % 1440;
-          } else {
-            nextEndMin = shifted;
+        if (!endDateManuallySetRef.current) {
+          nextEndDate = !allDay && startMin >= endMin ? addDays(dateValue, 1) : dateValue;
+        } else {
+          if (endDate.getTime() < dateValue.getTime()) {
+            nextEndDate = dateValue;
+          }
+          if (!allDay && toKey(dateValue) === toKey(nextEndDate) && nextEndMin <= startMin) {
+            const shifted = startMin + 60;
+            if (shifted >= 1440) {
+              nextEndDate = addDays(dateValue, 1);
+              nextEndMin = shifted % 1440;
+            } else {
+              nextEndMin = shifted;
+            }
           }
         }
         setStartDate(dateValue);
@@ -709,6 +715,7 @@ const StudySakhaScheduleSection = forwardRef<StudySakhaScheduleRef, StudySakhaSc
       }
 
       const nextStartDate = dateValue.getTime() < startDate.getTime() ? dateValue : startDate;
+      endDateManuallySetRef.current = toKey(dateValue) > toKey(nextStartDate);
       setEndDate(dateValue);
       if (nextStartDate.getTime() !== startDate.getTime()) setStartDate(nextStartDate);
       setDurationMin(computeScheduleDurationMinutes(nextStartDate, startMin, dateValue, endMin, allDay));
@@ -718,7 +725,20 @@ const StudySakhaScheduleSection = forwardRef<StudySakhaScheduleRef, StudySakhaSc
       if (target === 'start') {
         let nextEndDate = endDate;
         let nextEndMin = endMin;
-        if (toKey(startDate) === toKey(endDate) && endMin <= minutes) {
+        if (!endDateManuallySetRef.current) {
+          if (minutes < endMin) {
+            nextEndDate = makeDate(startDate.getFullYear(), startDate.getMonth(), startDate.getDate());
+          } else {
+            const shifted = minutes + 60;
+            if (shifted >= 1440) {
+              nextEndDate = addDays(startDate, 1);
+              nextEndMin = shifted % 1440;
+            } else {
+              nextEndDate = makeDate(startDate.getFullYear(), startDate.getMonth(), startDate.getDate());
+              nextEndMin = shifted;
+            }
+          }
+        } else if (toKey(startDate) === toKey(endDate) && endMin <= minutes) {
           const shifted = minutes + 60;
           if (shifted >= 1440) {
             nextEndDate = addDays(startDate, 1);
@@ -735,8 +755,15 @@ const StudySakhaScheduleSection = forwardRef<StudySakhaScheduleRef, StudySakhaSc
         return;
       }
 
+      let nextEndDate = endDate;
+      if (!endDateManuallySetRef.current) {
+        nextEndDate = minutes > startMin
+          ? makeDate(startDate.getFullYear(), startDate.getMonth(), startDate.getDate())
+          : addDays(startDate, 1);
+      }
       setEndMin(minutes);
-      setDurationMin(computeScheduleDurationMinutes(startDate, startMin, endDate, minutes, allDay));
+      if (nextEndDate.getTime() !== endDate.getTime()) setEndDate(nextEndDate);
+      setDurationMin(computeScheduleDurationMinutes(startDate, startMin, nextEndDate, minutes, allDay));
       setSelectedTimeframeId(findMatchingTimeframeId(startMin, minutes, timeframes));
     }, [allDay, endDate, endMin, findMatchingTimeframeId, startDate, startMin, timeframes]);
 
@@ -747,6 +774,7 @@ const StudySakhaScheduleSection = forwardRef<StudySakhaScheduleRef, StudySakhaSc
           return;
         }
         if (allDay) setAllDay(false);
+        endDateManuallySetRef.current = false;
 
         const nextStartMin = time24ToMinutes(tf.start, startMin);
         const nextEndMin = time24ToMinutes(tf.end, endMin);

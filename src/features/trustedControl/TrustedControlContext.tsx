@@ -7,6 +7,8 @@ import {
   LOCKED_STUDENT_STATES,
   MAX_MANAGED_STUDENTS,
   PENDING_REQUEST_STATES,
+  computeAvatarBg,
+  computeInitials,
   createDefaultStudentConfig,
   isoNow,
   toStudentProfile,
@@ -21,9 +23,12 @@ import {
   searchTrustedControlStudents,
   sendTrustedControlRequest,
   subscribeTrustedControlChanges,
+  syncStudentInstalledApps,
   updateManagedStudentFocusConfig,
 } from './trustedControlService';
 import type {
+  AppCatalogItem,
+  AppCatalogStatus,
   AuthorizationRecord,
   RevokedInfo,
   Student,
@@ -55,6 +60,7 @@ interface TrustedControlContextValue {
   getStudentProfile: (id: string | null | undefined) => Student | null;
   getStudentConfig: (studentId: string) => StudentConfig;
   refresh: () => Promise<void>;
+  syncOwnAppCatalog: (force?: boolean) => Promise<void>;
   searchStudents: (query: string) => Promise<Student[]>;
   sendRequest: (candidate: Student) => Promise<boolean>;
   cancelRequest: (authId: string) => Promise<void>;
@@ -94,10 +100,15 @@ export const TrustedControlProvider: React.FC<{ children: React.ReactNode }> = (
   );
 
   const fallbackUserRef = useRef(fallbackUser);
+  const studentConfigsRef = useRef(studentConfigs);
   useEffect(() => {
     activeUserIdRef.current = userId;
     fallbackUserRef.current = fallbackUser;
   }, [fallbackUser, userId]);
+
+  useEffect(() => {
+    studentConfigsRef.current = studentConfigs;
+  }, [studentConfigs]);
 
   const currentUser = useMemo<Student>(
     () => profiles[userId] || fallbackUser,
@@ -171,7 +182,26 @@ export const TrustedControlProvider: React.FC<{ children: React.ReactNode }> = (
         ...snapshot.profiles,
         [targetUserId]: snapshot.profiles[targetUserId] || fallbackUserRef.current,
       });
-      setStudentConfigs(snapshot.studentConfigs);
+      setStudentConfigs((prev) => {
+        const prevMine = prev[targetUserId];
+        const nextMine = snapshot.studentConfigs[targetUserId];
+        const merged = { ...snapshot.studentConfigs };
+        if (
+          prevMine &&
+          prevMine.apps.length > 0 &&
+          (!nextMine || nextMine.apps.length === 0)
+        ) {
+          merged[targetUserId] = {
+            ...(nextMine || prevMine),
+            apps: prevMine.apps,
+            catalogStatus: prevMine.catalogStatus,
+            catalogSyncedAt: prevMine.catalogSyncedAt,
+            catalogError: prevMine.catalogError,
+            catalogPlatform: prevMine.catalogPlatform,
+          };
+        }
+        return merged;
+      });
     } catch {
       // Keep cached state on transient failure; offline never auto-revokes control.
     } finally {
@@ -181,8 +211,118 @@ export const TrustedControlProvider: React.FC<{ children: React.ReactNode }> = (
     }
   }, [userId]);
 
+  const lastSyncedCatalogSigRef = useRef<string>('');
+  const syncingCatalogRef = useRef<boolean>(false);
+
+  const syncOwnAppCatalog = useCallback(
+    async (force = false) => {
+      const targetUserId = userId;
+      if (!targetUserId || Platform.OS !== 'android') return;
+      if (syncingCatalogRef.current) return;
+      syncingCatalogRef.current = true;
+
+      const updateLocalCatalog = (
+        apps: AppCatalogItem[],
+        catalogStatus: AppCatalogStatus,
+        catalogSyncedAt: string | null,
+        catalogError: string | null
+      ) => {
+        if (activeUserIdRef.current !== targetUserId) return;
+        setStudentConfigs((prev) => {
+          const base = prev[targetUserId] || createDefaultStudentConfig(targetUserId);
+          return {
+            ...prev,
+            [targetUserId]: {
+              ...base,
+              apps,
+              catalogStatus,
+              catalogSyncedAt,
+              catalogError,
+              catalogPlatform: 'android',
+            },
+          };
+        });
+      };
+
+      try {
+        if (!focusLockNative?.getInstalledApps) {
+          const sig = 'permission_unavailable';
+          if (force || lastSyncedCatalogSigRef.current !== sig) {
+            lastSyncedCatalogSigRef.current = sig;
+            const errMsg = 'Native application discovery is unavailable on this build.';
+            updateLocalCatalog([], 'permission_unavailable', null, errMsg);
+            await syncStudentInstalledApps([], 'permission_unavailable', errMsg, 'android').catch(
+              () => undefined
+            );
+          }
+          return;
+        }
+
+        const existingApps = studentConfigsRef.current[targetUserId]?.apps || [];
+        const existingById = new Map(existingApps.map((a) => [a.id, a]));
+        if (existingApps.length === 0) {
+          updateLocalCatalog([], 'discovering', null, null);
+        }
+
+        const discovered = await focusLockNative.getInstalledApps();
+        if (activeUserIdRef.current !== targetUserId) return;
+
+        const mappedApps: AppCatalogItem[] = (Array.isArray(discovered) ? discovered : [])
+          .filter((app) => Boolean(app?.packageId))
+          .map((app) => {
+            const existing = existingById.get(app.packageId);
+            const displayName = (app.name || '').trim() || app.packageId;
+            return {
+              id: app.packageId,
+              packageId: app.packageId,
+              name: displayName,
+              category: app.category || 'Installed app',
+              color: existing?.color || computeAvatarBg(app.packageId),
+              abbr: existing?.abbr || computeInitials(displayName),
+              iconBase64: app.iconBase64 || existing?.iconBase64,
+              isSystemApp: Boolean(app.isSystemApp),
+              blocked: existing?.blocked ?? false,
+              permanentlyProtected: existing?.permanentlyProtected ?? false,
+            };
+          });
+
+        const status: AppCatalogStatus = mappedApps.length === 0 ? 'no_apps' : 'synchronized';
+        const sig = `${status}:${mappedApps.map((a) => `${a.id}:${a.name}:${a.iconBase64 ? 1 : 0}`).join('|')}`;
+        if (!force && lastSyncedCatalogSigRef.current === sig) {
+          return;
+        }
+
+        updateLocalCatalog(mappedApps, status, isoNow(), null);
+        try {
+          const syncedAt = await syncStudentInstalledApps(mappedApps, status, null, 'android');
+          if (activeUserIdRef.current === targetUserId) {
+            lastSyncedCatalogSigRef.current = sig;
+            updateLocalCatalog(mappedApps, status, syncedAt, null);
+          }
+        } catch {
+          // Offline or transient RPC error: mark pending so next refresh/foreground retries
+          if (activeUserIdRef.current === targetUserId) {
+            updateLocalCatalog(mappedApps, 'sync_pending', null, 'Waiting for network to sync app catalog.');
+          }
+        }
+      } catch (err) {
+        if (activeUserIdRef.current !== targetUserId) return;
+        const message = err instanceof Error ? err.message : 'Installed apps could not be discovered.';
+        const isPermission = /permission|denied|unavailable/i.test(message);
+        const failStatus: AppCatalogStatus = isPermission ? 'permission_unavailable' : 'discovery_failed';
+        const existingApps = studentConfigsRef.current[targetUserId]?.apps || [];
+        updateLocalCatalog(existingApps, failStatus, null, message);
+        await syncStudentInstalledApps([], failStatus, message, 'android').catch(() => undefined);
+      } finally {
+        syncingCatalogRef.current = false;
+      }
+    },
+    [userId]
+  );
+
   useEffect(() => {
     // Immediately clear previous user's state on logout or account switch
+    lastSyncedCatalogSigRef.current = '';
     setAuthorizations([]);
     setProfiles({});
     setStudentConfigs({});
@@ -202,6 +342,7 @@ export const TrustedControlProvider: React.FC<{ children: React.ReactNode }> = (
       setStudentConfigs(cached.studentConfigs);
     });
     void refresh();
+    void syncOwnAppCatalog();
     const unsubscribe = subscribeTrustedControlChanges(targetUserId, () => {
       if (active && activeUserIdRef.current === targetUserId) {
         void refresh();
@@ -210,6 +351,7 @@ export const TrustedControlProvider: React.FC<{ children: React.ReactNode }> = (
     const appStateSub = AppState.addEventListener('change', (nextState) => {
       if (nextState === 'active' && active && activeUserIdRef.current === targetUserId) {
         void refresh();
+        void syncOwnAppCatalog();
       }
     });
     return () => {
@@ -217,7 +359,7 @@ export const TrustedControlProvider: React.FC<{ children: React.ReactNode }> = (
       unsubscribe();
       appStateSub.remove();
     };
-  }, [refresh, userId]);
+  }, [refresh, syncOwnAppCatalog, userId]);
 
   const persistSnapshot = useCallback(
     (
@@ -661,6 +803,7 @@ export const TrustedControlProvider: React.FC<{ children: React.ReactNode }> = (
       getStudentProfile,
       getStudentConfig,
       refresh,
+      syncOwnAppCatalog,
       searchStudents,
       sendRequest,
       cancelRequest,
@@ -700,6 +843,7 @@ export const TrustedControlProvider: React.FC<{ children: React.ReactNode }> = (
       sendRequest,
       showToast,
       studentConfigs,
+      syncOwnAppCatalog,
       toast,
       toastOpacity,
       toastTranslateY,

@@ -50,6 +50,7 @@ class FocusLockModule(private val reactContext: ReactApplicationContext) : React
           map.putString("packageId", info.packageName)
           map.putString("name", packageManager.getApplicationLabel(info).toString())
           map.putString("category", applicationCategory(info))
+          map.putBoolean("isSystemApp", (info.flags and ApplicationInfo.FLAG_SYSTEM) != 0)
           iconAsBase64(info)?.let { map.putString("iconBase64", it) }
           map
         }
@@ -877,9 +878,9 @@ class FocusLockModule(private val reactContext: ReactApplicationContext) : React
     var bitmap: Bitmap? = null
     return try {
       val drawable = packageManager.getApplicationIcon(info)
-      val created = Bitmap.createBitmap(96, 96, Bitmap.Config.ARGB_8888)
+      val created = Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888)
       bitmap = created
-      val canvas = Canvas(created); drawable.setBounds(0, 0, 96, 96); drawable.draw(canvas)
+      val canvas = Canvas(created); drawable.setBounds(0, 0, 64, 64); drawable.draw(canvas)
       val output = ByteArrayOutputStream(); created.compress(Bitmap.CompressFormat.PNG, 90, output)
       Base64.encodeToString(output.toByteArray(), Base64.NO_WRAP)
     } catch (_: Exception) {
