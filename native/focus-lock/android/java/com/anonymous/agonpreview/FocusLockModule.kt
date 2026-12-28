@@ -201,6 +201,7 @@ class FocusLockModule(private val reactContext: ReactApplicationContext) : React
         putBoolean("manualBlockingActive", manualEnabled && serviceConnected)
         putBoolean("scheduledProtectionEnabled", scheduledEnabled)
         putBoolean("scheduledBlockingActive", scheduledEnabled && serviceConnected && FocusLockProtectionSources.scheduledActive(reactContext, activeUserId))
+        putBoolean("trustedControlLocked", FocusLockProtectionSources.isTrustedControlLocked(reactContext, activeUserId))
         putBoolean("usageLimitBlockingActive", serviceConnected && FocusLockAccessibilityService.instance?.usageLimitBlockingActive == true)
         putBoolean("blockingActivityLaunchFailed", FocusLockAccessibilityService.instance?.blockingActivityLaunchFailed == true)
         putInt("blockedAttemptsToday", blockedAttemptsToday())
@@ -219,6 +220,16 @@ class FocusLockModule(private val reactContext: ReactApplicationContext) : React
       promise.resolve(null)
     } catch (error: Exception) {
       promise.reject("E_ACTIVE_USER", error.message ?: "Protection account could not be selected.", error)
+    }
+  }
+
+  @ReactMethod
+  fun setTrustedControlState(config: ReadableMap, promise: Promise) {
+    try {
+      FocusLockProtectionSources.setTrustedControlState(reactContext, org.json.JSONObject(config.toHashMap()))
+      promise.resolve(null)
+    } catch (error: Exception) {
+      promise.reject("E_TRUSTED_CONTROL", error.message ?: "Trusted Control state could not be updated.", error)
     }
   }
 

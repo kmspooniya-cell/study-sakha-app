@@ -48,6 +48,11 @@ import DashboardScreen from './screens/DashboardScreen';
 import FocusCenterScreen from './screens/FocusCenterScreen';
 import FocusCompletionScreen from './screens/FocusCompletionScreen';
 import FocusLockScreen from './screens/FocusLockScreen';
+import { TrustedControlProvider } from './src/features/trustedControl/TrustedControlContext';
+import { TrustedControlHubScreen } from './src/features/trustedControl/screens/TrustedControlHubScreen';
+import { IncomingRequestDetailScreen } from './src/features/trustedControl/screens/IncomingRequestDetailScreen';
+import { ManageStudentDashboardScreen } from './src/features/trustedControl/screens/ManageStudentDashboardScreen';
+import { RevokedSuccessScreen } from './src/features/trustedControl/screens/RevokedSuccessScreen';
 import DeviceUsageAnalyticsScreen from './screens/DeviceUsageAnalyticsScreen';
 import GroupsScreen from './screens/GroupsScreen';
 import MoreScreen from './screens/MoreScreen';
@@ -141,6 +146,10 @@ const linking: AppLinkingOptions = {
           AppGuide: 'app-guide',
           Admin: 'admin',
           FocusLock: 'focus/lock',
+          TrustedControlHub: 'focus/lock/trusted-control',
+          IncomingRequestDetail: 'focus/lock/trusted-control/request',
+          ManageStudentDashboard: 'focus/lock/trusted-control/manage',
+          RevokedSuccess: 'focus/lock/trusted-control/revoked',
           DeviceUsageAnalytics: 'focus/lock/usage-analytics',
         },
       },
@@ -233,6 +242,10 @@ export function AuthenticatedStackNavigator() {
       <AppStack.Screen name="FocusCenter" component={FocusCenterScreen} />
       <AppStack.Screen name="FocusCompletion" component={FocusCompletionScreen} />
       <AppStack.Screen name="FocusLock" component={FocusLockScreen} />
+      <AppStack.Screen name="TrustedControlHub" component={TrustedControlHubScreen} />
+      <AppStack.Screen name="IncomingRequestDetail" component={IncomingRequestDetailScreen} />
+      <AppStack.Screen name="ManageStudentDashboard" component={ManageStudentDashboardScreen} />
+      <AppStack.Screen name="RevokedSuccess" component={RevokedSuccessScreen} />
       <AppStack.Screen name="DeviceUsageAnalytics" component={DeviceUsageAnalyticsRoute} options={{ headerShown: false }} />
       <AppStack.Screen name="Profile" component={ProfileScreen} />
       <AppStack.Screen name="Settings" component={SettingsScreen} />
@@ -638,7 +651,9 @@ function Themed() {
     >
       <SSDSThemeProvider>
         <FocusSessionProvider onNavigateCompletion={handleBackgroundCompletion}>
-          <Navigation />
+          <TrustedControlProvider>
+            <Navigation />
+          </TrustedControlProvider>
         </FocusSessionProvider>
       </SSDSThemeProvider>
     </ThemeProvider>

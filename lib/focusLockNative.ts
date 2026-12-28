@@ -103,6 +103,7 @@ export type BlockingStatus = {
   manualBlockingActive?: boolean;
   scheduledProtectionEnabled?: boolean;
   scheduledBlockingActive?: boolean;
+  trustedControlLocked?: boolean;
   usageLimitBlockingActive?: boolean;
   blockingActivityLaunchFailed?: boolean;
 };
@@ -194,6 +195,11 @@ type FocusLockModule = {
   getUsageStats(): Promise<FocusAppUsage[]>;
   getBlockingStatus(): Promise<BlockingStatus>;
   setActiveUser?(userId: string): Promise<void>;
+  setTrustedControlState?(config: {
+    userId: string;
+    locked: boolean;
+    controllerId?: string;
+  }): Promise<void>;
   openAccessibilitySettings(): Promise<void>;
   openAppInfoSettings?(): Promise<void>;
   requestAccessibilityPermission(): Promise<void>;
@@ -233,11 +239,13 @@ type FocusLockModule = {
     strategy: 'block' | 'allow';
     packageIds: string[];
     allowedPackageIds?: string[];
+    trustedControlSync?: boolean;
   }): Promise<void>;
   setScheduledProtection?(config: {
     userId: string;
     enabled: boolean;
     schedules: FocusLockSchedule[];
+    trustedControlSync?: boolean;
   }): Promise<void>;
   suspendAppReminder?(packageId: string, duration: ReminderSuspendDuration): Promise<ReminderSuspensionInfo>;
   clearAppReminderSuspension?(packageId: string): Promise<void>;

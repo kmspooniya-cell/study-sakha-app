@@ -88,6 +88,20 @@ export type AppStackParamList = {
     blockedAppName?: string;
     openAllowedApps?: boolean;
   }) | undefined;
+  TrustedControlHub: (HeaderParams & {
+    initialTab?: 'my_controller' | 'people_i_control' | 'requests';
+  }) | undefined;
+  IncomingRequestDetail: HeaderParams & {
+    authId: string;
+  };
+  ManageStudentDashboard: HeaderParams & {
+    studentId: string;
+  };
+  RevokedSuccess: HeaderParams & {
+    studentName: string;
+    studentUsername: string;
+    revokedAt: string;
+  };
   DeviceUsageAnalytics: OptionalScreenParams;
   Profile: OptionalScreenParams;
   Settings: (HeaderParams & { openDetail?: string }) | undefined;
@@ -138,11 +152,26 @@ const APP_BACK_TARGETS: Partial<Record<AppStackRouteName, AppStackRouteName>> = 
   TestResult: 'Tests',
   TaskPerformance: 'Statistics',
   NotificationSettings: 'Notifications',
+  TrustedControlHub: 'FocusLock',
+  IncomingRequestDetail: 'TrustedControlHub',
+  ManageStudentDashboard: 'TrustedControlHub',
+  RevokedSuccess: 'TrustedControlHub',
 };
 
 export function shouldHideAppShell(routeName?: string, params?: unknown): boolean {
   if (!routeName) return false;
-  if (routeName === 'Notifications' || routeName === 'NotificationSettings' || routeName === 'FocusLock' || routeName === 'DeviceUsageAnalytics') return true;
+  if (
+    routeName === 'Notifications' ||
+    routeName === 'NotificationSettings' ||
+    routeName === 'FocusLock' ||
+    routeName === 'DeviceUsageAnalytics' ||
+    routeName === 'TrustedControlHub' ||
+    routeName === 'IncomingRequestDetail' ||
+    routeName === 'ManageStudentDashboard' ||
+    routeName === 'RevokedSuccess'
+  ) {
+    return true;
+  }
   if (routeName === 'Groups' && params && typeof params === 'object' && 'fullScreen' in params) {
     return Boolean((params as { fullScreen?: boolean }).fullScreen);
   }

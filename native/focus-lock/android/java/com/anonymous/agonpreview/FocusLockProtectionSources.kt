@@ -14,6 +14,7 @@ object FocusLockProtectionSources {
   const val MANUAL_KEY = "protection_manual_source"
   const val SCHEDULES_KEY = "protection_scheduled_source"
   const val SCHEDULE_EVALUATION_KEY = "protection_schedule_last_evaluated_ms"
+  const val TRUSTED_CONTROL_KEY = "protection_trusted_control_state"
 
   fun activeUserId(context: Context): String? =
     context.getSharedPreferences(FocusLockModule.PREFS, Context.MODE_PRIVATE)
@@ -34,9 +35,29 @@ object FocusLockProtectionSources {
     refreshScheduleBoundary(context)
   }
 
+  fun isTrustedControlLocked(context: Context, userId: String?): Boolean {
+    if (userId.isNullOrBlank()) return false
+    val state = readSource(context, TRUSTED_CONTROL_KEY) ?: return false
+    return state.optBoolean("locked", false) && state.optString("userId") == userId
+  }
+
+  fun setTrustedControlState(context: Context, state: JSONObject) {
+    val userId = state.optString("userId")
+    require(userId.isNotBlank() && userId == activeUserId(context)) { "Protection account changed; refresh and try again." }
+    state.put("updatedAtMs", System.currentTimeMillis())
+    context.getSharedPreferences(FocusLockModule.PREFS, Context.MODE_PRIVATE)
+      .edit()
+      .putString(TRUSTED_CONTROL_KEY, state.toString())
+      .commit()
+    FocusLockAccessibilityService.instance?.refreshLimitsAndRecheck()
+  }
+
   fun setManual(context: Context, source: JSONObject) {
     val userId = source.optString("userId")
     require(userId.isNotBlank() && userId == activeUserId(context)) { "Protection account changed; refresh and try again." }
+    if (isTrustedControlLocked(context, userId) && !source.optBoolean("trustedControlSync", false)) {
+      throw IllegalStateException("Managed by Trusted Control — only your Controller can modify Focus Lock settings.")
+    }
     if (source.optBoolean("enabled")) validateRule(source)
     source.put("updatedAtMs", System.currentTimeMillis())
     context.getSharedPreferences(FocusLockModule.PREFS, Context.MODE_PRIVATE)
@@ -49,6 +70,9 @@ object FocusLockProtectionSources {
   fun setSchedules(context: Context, source: JSONObject) {
     val userId = source.optString("userId")
     require(userId.isNotBlank() && userId == activeUserId(context)) { "Protection account changed; refresh and try again." }
+    if (isTrustedControlLocked(context, userId) && !source.optBoolean("trustedControlSync", false)) {
+      throw IllegalStateException("Managed by Trusted Control — only your Controller can modify Focus Lock schedules.")
+    }
     val schedules = source.optJSONArray("schedules") ?: JSONArray()
     if (source.optBoolean("enabled")) {
       for (index in 0 until schedules.length()) {

@@ -99,6 +99,11 @@ import {
   type NativeUninstallProtectionStatus,
   type SupabaseLikeClient,
 } from '../components/focus-lock/BlockStudySakhaUninstall';
+import { useOptionalTrustedControl } from '../src/features/trustedControl/TrustedControlContext';
+import { createDefaultStudentConfig } from '../src/features/trustedControl/constants';
+import { TrustedControlEntrySection } from '../src/features/trustedControl/components/TrustedControlEntrySection';
+import { LockedSettingDialog } from '../src/features/trustedControl/components/Modals';
+import { useTrustedControlTheme } from '../src/features/trustedControl/theme';
 import {
   APP_DAILY_LIMIT_PRESETS_MINS,
   formatUsageDuration,
@@ -1386,33 +1391,26 @@ export default function FocusLockScreen() {
   // Analytics State
   const [analyticsRange, setAnalyticsRange] = useState<AnalyticsRange>('Weekly');
   const [uninstallProtectionLayers, setUninstallProtectionLayers] = useState(0);
-  const [trustedControlLocked, setTrustedControlLocked] = useState<boolean | null>(null);
+  const [lockedSettingName, setLockedSettingName] = useState<string | null>(null);
+  const tcTheme = useTrustedControlTheme();
+  const trustedControlCtx = useOptionalTrustedControl();
+  const incomingLockedAuth = trustedControlCtx?.incomingLockedAuth ?? null;
+  const incomingPendingAuth = trustedControlCtx?.incomingPendingAuth ?? null;
+  const incomingRequests = trustedControlCtx?.incomingRequests ?? [];
+  const managedList = trustedControlCtx?.managedList ?? [];
+  const isStudentLocked = trustedControlCtx?.isStudentLocked ?? false;
+  const controllerProfile = trustedControlCtx?.controllerProfile ?? null;
+  const currentUserConfig = useMemo(
+    () => trustedControlCtx?.currentUserConfig ?? createDefaultStudentConfig(focusLockUserId || ''),
+    [focusLockUserId, trustedControlCtx?.currentUserConfig]
+  );
+  const trustedControlLocked = !focusLockUserId ? true : isStudentLocked;
   const handleUninstallStatusChange = useCallback(
     (_status: NativeUninstallProtectionStatus, activeLayers: number) => {
       setUninstallProtectionLayers(activeLayers);
     },
     []
   );
-
-  useEffect(() => {
-    if (!focusLockUserId) {
-      setTrustedControlLocked(true);
-      return;
-    }
-    let active = true;
-    void supabase
-      .from('trusted_control_authorizations')
-      .select('student_user_id,status')
-      .eq('student_user_id', focusLockUserId)
-      .in('status', ['ACTIVE', 'CONTROLLER_OFFLINE', 'SYNC_PENDING'])
-      .then(({ data, error }) => {
-        if (!active) return;
-        setTrustedControlLocked(error ? true : Boolean(data?.length));
-      });
-    return () => {
-      active = false;
-    };
-  }, [focusLockUserId]);
 
   // Permissions & Device Controls State
   const [permissions] = useState<PermissionItem[]>(() => PermissionService.getInitialPermissions());
@@ -1430,6 +1428,21 @@ export default function FocusLockScreen() {
   const [historyRecords, setHistoryRecords] = useState<FocusHistoryRecord[]>([]);
   const [hydrated, setHydrated] = useState(false);
   const [hydratedUserId, setHydratedUserId] = useState<string | null>(null);
+
+  // Sync controller-managed Focus Lock settings when Trusted Control is active
+  useEffect(() => {
+    if (!isStudentLocked || !hydrated) return;
+    const managedBlockedIds = currentUserConfig.apps
+      .filter((a) => a.blocked)
+      .map((a) => a.id);
+    setNormalBlockedApps(managedBlockedIds);
+    setScheduledProtectionEnabled(currentUserConfig.scheduledProtection);
+  }, [
+    currentUserConfig.apps,
+    currentUserConfig.scheduledProtection,
+    hydrated,
+    isStudentLocked,
+  ]);
 
   // Modals State
   const [showEmergencyModal, setShowEmergencyModal] = useState<boolean>(false);
@@ -2134,6 +2147,24 @@ export default function FocusLockScreen() {
                 maxWidth={isExpandedOrLarger ? 1160 : 780}
                 padded={false}
               >
+                <View style={{ marginBottom: 14 }}>
+                  <TrustedControlEntrySection
+                    incomingLockedAuth={incomingLockedAuth}
+                    incomingPendingAuth={incomingPendingAuth}
+                    incomingRequestsCount={incomingRequests.length}
+                    managedCount={managedList.length}
+                    controllerProfile={controllerProfile}
+                    onPress={() => {
+                      const targetTab =
+                        incomingRequests.length > 0 && !incomingLockedAuth && !incomingPendingAuth
+                          ? 'requests'
+                          : !incomingLockedAuth && !incomingPendingAuth && managedList.length > 0
+                            ? 'people_i_control'
+                            : 'my_controller';
+                      navigation.navigate('TrustedControlHub', { initialTab: targetTab });
+                    }}
+                  />
+                </View>
                 <SplitView
                   testID="focus-lock-split-view"
                   splitAt="expanded"
@@ -2161,6 +2192,7 @@ export default function FocusLockScreen() {
                           { id: 'content', title: 'Web & Shorts', sub: 'Reels & URL guard', icon: Globe, color: '#F43F5E', bg: 'rgba(244,63,94,0.12)' },
                         ] as const).map((item) => {
                           const Icon = item.icon;
+                          const itemLocked = isStudentLocked && item.id !== 'analytics';
                           return (
                             <View
                               key={item.id}
@@ -2169,14 +2201,28 @@ export default function FocusLockScreen() {
                             >
                               <SSDSCard
                                 interactive
-                                onPress={() => item.id === 'analytics' ? navigation.navigate('DeviceUsageAnalytics') : setScreen(item.id)}
+                                onPress={() => {
+                                  if (item.id === 'analytics') {
+                                    navigation.navigate('DeviceUsageAnalytics');
+                                    return;
+                                  }
+                                  if (itemLocked) {
+                                    setLockedSettingName(item.title);
+                                    return;
+                                  }
+                                  setScreen(item.id);
+                                }}
                                 style={[styles.controlCard, { backgroundColor: theme.cardBg, borderColor: theme.border }]}
                               >
                                 <View style={styles.rowBetween}>
                                   <View style={[styles.iconBox36, { backgroundColor: item.bg }]}>
                                     <Icon size={17} color={item.color} />
                                   </View>
-                                  <ChevronRight size={16} color={theme.textMuted} />
+                                  {itemLocked ? (
+                                    <Lock size={15} color={theme.textMuted} />
+                                  ) : (
+                                    <ChevronRight size={16} color={theme.textMuted} />
+                                  )}
                                 </View>
                                 <View style={styles.disciplineControlText}>
                                   <Text style={[styles.textXsBold, { color: theme.textPrimary }]}>{item.title}</Text>
@@ -2197,8 +2243,9 @@ export default function FocusLockScreen() {
                         studentUserId={focusLockUserId || ''}
                         supabase={supabase as unknown as SupabaseLikeClient}
                         trustedControl={{
-                          locked: trustedControlLocked !== false,
-                          controllerName: trustedControlLocked === null ? 'Trusted Control status unavailable' : 'Trusted Controller',
+                          locked: trustedControlLocked,
+                          controllerName: controllerProfile?.name || 'Trusted Controller',
+                          controllerUsername: controllerProfile?.username,
                         }}
                         isOffline={false}
                         onStatusChange={handleUninstallStatusChange}
@@ -3263,6 +3310,19 @@ export default function FocusLockScreen() {
           setEmergencyPackageId(null);
         }}
         theme={theme}
+      />
+
+      {/* Trusted Control Locked Setting Explanation Dialog */}
+      <LockedSettingDialog
+        visible={Boolean(lockedSettingName)}
+        theme={tcTheme}
+        settingName={lockedSettingName || ''}
+        controllerName={controllerProfile?.name}
+        onViewDetails={() => {
+          setLockedSettingName(null);
+          navigation.navigate('TrustedControlHub', { initialTab: 'my_controller' });
+        }}
+        onClose={() => setLockedSettingName(null)}
       />
 
       {/* Floating Toast */}
