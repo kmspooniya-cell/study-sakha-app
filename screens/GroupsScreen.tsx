@@ -75,7 +75,7 @@ import {
   ChevronRight,
   UserPlus,
 } from 'lucide-react-native';
-import { useFocusEffect, useNavigation, useRoute } from '@react-navigation/native';
+import { StackActions, useFocusEffect, useNavigation, useRoute } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Shell } from '../components/Shell';
 import { ResponsiveContainer, ResponsiveGrid, SplitView } from '../components/layout';
@@ -120,7 +120,7 @@ import {
   loadPersistedGroupSettings,
 } from '../src/features/groupSettings/context/GroupSettingsContext';
 import type { SlowModeOption, SourceGroupDescriptor } from '../src/features/groupSettings/types';
-import type { AppNavigation, AppRoute } from '../lib/navigation';
+import { getAndroidBackTarget, type AppNavigation, type AppRoute, type AppStackRouteName } from '../lib/navigation';
 import { useTheme } from '../lib/theme';
 import { SSDSScreenHeader, SSDSSurface, SSDSText, useSSDSTheme } from '../lib/ssds';
 import { setAudioModeAsync, useAudioPlayer, useAudioPlayerStatus } from 'expo-audio';
@@ -2207,88 +2207,123 @@ export default function StudySakhaGroupsRN() {
     }, [])
   );
 
+  const hardwareBackHandlerRef = useRef<() => boolean>(() => false);
+  hardwareBackHandlerRef.current = () => {
+    if (
+      keyboardVisibleRef.current ||
+      (typeof Keyboard.isVisible === 'function' && Keyboard.isVisible())
+    ) {
+      Keyboard.dismiss();
+      return true;
+    }
+    if (activeRoom && !roomMinimized) {
+      setRoomMinimized(true);
+      return true;
+    }
+    if (camConsentRoom) {
+      if (!joiningRoomId) setCamConsentRoom(null);
+      return true;
+    }
+    if (invitePreviewToken) {
+      setInvitePreviewToken(null);
+      return true;
+    }
+    if (joinModalGroup) {
+      setJoinModalGroup(null);
+      return true;
+    }
+    if (showCreateModal) {
+      setShowCreateModal(false);
+      return true;
+    }
+    if (wallpaperStudioVisible) {
+      setWallpaperStudioVisible(false);
+      return true;
+    }
+    if (actionSheetMessage) {
+      setActionSheetMessage(null);
+      return true;
+    }
+    if (channelSelectorVisible) {
+      setChannelSelectorVisible(false);
+      return true;
+    }
+    if (chatSearchOpen) {
+      setChatSearchOpen(false);
+      setChatSearchQuery('');
+      return true;
+    }
+    if (showInviteModal) {
+      setShowInviteModal(false);
+      return true;
+    }
+    if (activeScreen === 'settings') {
+      if (settingsBackHandlerRef.current) {
+        return settingsBackHandlerRef.current();
+      }
+      setActiveScreen('detail');
+      return true;
+    }
+    if (selectionSheet) {
+      setSelectionSheet(null);
+      return true;
+    }
+    if (threadMessage) {
+      setThreadMessage(null);
+      return true;
+    }
+    if (activeScreen === 'dm') {
+      setActiveScreen('main');
+      setCommunityTab('friends');
+      setDirectChatFriend(null);
+      return true;
+    }
+    if (activeScreen === 'detail' && detailTab !== 'chat' && cameFromChatRef.current) {
+      cameFromChatRef.current = false;
+      setDetailTab('chat');
+      return true;
+    }
+    if (activeScreen === 'main') {
+      const navState = navigation.getState?.();
+      const previousRoutes = Array.isArray(navState?.routes)
+        ? navState.routes
+            .slice(0, navState.index ?? 0)
+            .map((item) => item.name as AppStackRouteName)
+        : [];
+      const target = getAndroidBackTarget('Groups', previousRoutes) ?? 'DashboardRoot';
+      const existsInStack =
+        Array.isArray(navState?.routes) &&
+        navState.routes.some((item) => item.name === target);
+      if (existsInStack) {
+        navigation.dispatch(StackActions.popTo(target));
+      } else if (navigation.canGoBack?.() && !navState?.routes) {
+        navigation.goBack();
+      } else {
+        navigation.navigate(target as never);
+      }
+      return true;
+    }
+    resetEphemeralChatUi();
+    setActiveScreen('main');
+    return true;
+  };
+
   useFocusEffect(
     useCallback(() => {
       returningToFocusRef.current = false;
       focusLaunchRef.current = false;
       void refreshGroups({ silent: true });
-      const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
-        if (
-          keyboardVisibleRef.current ||
-          (typeof Keyboard.isVisible === 'function' && Keyboard.isVisible())
-        ) {
-          Keyboard.dismiss();
-          return true;
-        }
-        if (wallpaperStudioVisible) {
-          setWallpaperStudioVisible(false);
-          return true;
-        }
-        if (actionSheetMessage) {
-          setActionSheetMessage(null);
-          return true;
-        }
-        if (channelSelectorVisible) {
-          setChannelSelectorVisible(false);
-          return true;
-        }
-        if (chatSearchOpen) {
-          setChatSearchOpen(false);
-          setChatSearchQuery('');
-          return true;
-        }
-        if (showInviteModal) {
-          setShowInviteModal(false);
-          return true;
-        }
-        if (activeScreen === 'settings') {
-          if (settingsBackHandlerRef.current) {
-            return settingsBackHandlerRef.current();
-          }
-          setActiveScreen('detail');
-          return true;
-        }
-        if (selectionSheet) {
-          setSelectionSheet(null);
-          return true;
-        }
-        if (threadMessage) {
-          setThreadMessage(null);
-          return true;
-        }
-        if (activeScreen === 'dm') {
-          setActiveScreen('main');
-          setCommunityTab('friends');
-          setDirectChatFriend(null);
-          return true;
-        }
-        if (activeScreen === 'detail' && detailTab !== 'chat' && cameFromChatRef.current) {
-          cameFromChatRef.current = false;
-          setDetailTab('chat');
-          return true;
-        }
-        if (activeScreen === 'main') navigation.popTo('DashboardRoot');
-        else {
-          resetEphemeralChatUi();
-          setActiveScreen('main');
-        }
-        return true;
-      });
+    }, [refreshGroups])
+  );
+
+  useFocusEffect(
+    useCallback(() => {
+      if (Platform.OS !== 'android') return undefined;
+      const subscription = BackHandler.addEventListener('hardwareBackPress', () =>
+        hardwareBackHandlerRef.current()
+      );
       return () => subscription.remove();
-    }, [
-      actionSheetMessage,
-      activeScreen,
-      channelSelectorVisible,
-      chatSearchOpen,
-      detailTab,
-      navigation,
-      refreshGroups,
-      resetEphemeralChatUi,
-      selectionSheet,
-      showInviteModal,
-      threadMessage,
-      wallpaperStudioVisible,
-    ])
+    }, [])
   );
 
   const joinedGroups = useMemo(() => groups.filter((group) => group.joined), [groups]);
@@ -5728,6 +5763,10 @@ export default function StudySakhaGroupsRN() {
     };
   }, [selectedGroup]);
 
+  const registerSettingsHardwareBack = useCallback((handler: (() => boolean) | null) => {
+    settingsBackHandlerRef.current = handler;
+  }, []);
+
   const handleHeaderBack = useCallback(() => {
     if (activeScreen === 'explore' || activeScreen === 'notifications') {
       setActiveScreen('main');
@@ -5881,9 +5920,7 @@ export default function StudySakhaGroupsRN() {
         onDisbandGroup={handleDisbandGroupFromSettings}
         onLeaveGroup={handleLeaveGroupFromSettings}
         onSendNudgeMessage={handleSendNudgeFromSettings}
-        registerHardwareBack={(handler) => {
-          settingsBackHandlerRef.current = handler;
-        }}
+        registerHardwareBack={registerSettingsHardwareBack}
       />
     ) : activeScreen === 'detail' || (showSplitMasterDetail && selectedGroup) ? (
       renderGroupDetail()

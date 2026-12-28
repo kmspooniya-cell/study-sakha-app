@@ -471,6 +471,7 @@ export function deriveStatistics(
     },
   );
 
+  const matchedSessionIds = new Set<string>();
   const taskRows: TaskStatistics[] = Array.from(scheduledInstances.values()).map(({ date, task }) => {
     const taskSessions = [
       ...(sessionsByTaskAndDate.get(taskInstanceKey(task.id, date)) ?? []),
@@ -480,6 +481,7 @@ export function deriveStatistics(
     ].filter((session, index, list) =>
       list.findIndex((candidate) => candidate.id === session.id) === index
     );
+    taskSessions.forEach((session) => matchedSessionIds.add(session.id));
     const taskActualSeconds = taskSessions.reduce((sum, session) => sum + session.actualSeconds, 0);
     const plannedMinutes = Math.max(0, Number(task.minutes) || 0);
     return {
@@ -499,11 +501,14 @@ export function deriveStatistics(
 
   const historicalKeys = new Set<string>();
   sessions.forEach((session) => {
-    if (!session.taskId) return;
+    if (!session.taskId || matchedSessionIds.has(session.id)) return;
     const key = taskInstanceKey(session.taskId, session.dateKey);
     if (scheduledInstances.has(key) || historicalKeys.has(key)) return;
     historicalKeys.add(key);
-    const historicalSessions = sessionsByTaskAndDate.get(key) ?? [];
+    const historicalSessions = (sessionsByTaskAndDate.get(key) ?? []).filter(
+      (candidate) => !matchedSessionIds.has(candidate.id),
+    );
+    if (!historicalSessions.length) return;
     const historicalActualSeconds = historicalSessions.reduce(
       (sum, item) => sum + item.actualSeconds,
       0,

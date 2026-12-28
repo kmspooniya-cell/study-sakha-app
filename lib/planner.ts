@@ -68,10 +68,41 @@ export function getScheduleOccurrenceId(scheduleId: string, date: string) {
 export function getSchedulePlanDurationSeconds(
   item: State['plannerScheduleItems'][number],
 ): number | null {
+  if (item.allDay === true || item.category === 'Vacations') return null;
+
   const numericDuration = item.durationMinutes ??
     (typeof item.duration === 'number' ? item.duration : null);
+  if (typeof numericDuration === 'number' && Number.isFinite(numericDuration) && numericDuration <= 0) {
+    return 0;
+  }
+
+  const start = item.startTime || item.time;
+  if (start && item.endTime) {
+    const startMinutes = timeToMinutes(start);
+    const endMinutes = timeToMinutes(item.endTime);
+    if (startMinutes !== null && endMinutes !== null) {
+      let durationMinutes = (endMinutes - startMinutes + 1440) % 1440;
+      const startDateStr = item.date || item.fromDate;
+      const endDateStr = item.endDate;
+      if (
+        startDateStr &&
+        endDateStr &&
+        endDateStr > startDateStr &&
+        (!item.recurrence || item.recurrence === 'none')
+      ) {
+        const startUtc = Date.parse(`${startDateStr}T00:00:00Z`);
+        const endUtc = Date.parse(`${endDateStr}T00:00:00Z`);
+        if (Number.isFinite(startUtc) && Number.isFinite(endUtc) && endUtc > startUtc) {
+          const dayDiff = Math.round((endUtc - startUtc) / 86400000);
+          const span = dayDiff * 1440 + (endMinutes - startMinutes);
+          if (span > 0) durationMinutes = span;
+        }
+      }
+      if (durationMinutes > 0) return durationMinutes * 60;
+    }
+  }
+
   if (typeof numericDuration === 'number' && Number.isFinite(numericDuration)) {
-    if (numericDuration <= 0) return 0;
     return Math.round(numericDuration * 60);
   }
 
@@ -83,13 +114,7 @@ export function getSchedulePlanDurationSeconds(
     return Math.round(amount * (/^h/i.test(labeledDuration[2]) ? 3600 : 60));
   }
 
-  const start = item.startTime || item.time;
-  if (!start || !item.endTime) return null;
-  const startMinutes = timeToMinutes(start);
-  const endMinutes = timeToMinutes(item.endTime);
-  if (startMinutes === null || endMinutes === null) return null;
-  const durationMinutes = (endMinutes - startMinutes + 1440) % 1440;
-  return durationMinutes > 0 ? durationMinutes * 60 : null;
+  return null;
 }
 
 export function isEligibleTaskFocusSession(

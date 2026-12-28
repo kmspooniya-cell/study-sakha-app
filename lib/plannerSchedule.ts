@@ -72,6 +72,7 @@ export type PlannerScheduleItem = {
   repeatDays?: number[];
   repeatUntil?: string;
   reminder?: string;
+  updatedAt?: string;
 };
 
 export type PlannerRecoveryFieldHint =
@@ -133,6 +134,7 @@ const OPTIONAL_TEXT_FIELDS = [
   'termName',
   'activityType',
   'reminder',
+  'updatedAt',
 ] as const;
 
 const CATEGORY_MAP: Record<string, PlannerScheduleCategory> = {

@@ -171,6 +171,18 @@ function dateOrdinal(dt: Date): number {
   return Date.UTC(dt.getFullYear(), dt.getMonth(), dt.getDate()) / 86400000;
 }
 
+function computeScheduleDurationMinutes(
+  sDate: Date,
+  sMin: number,
+  eDate: Date,
+  eMin: number,
+  isAllDay: boolean,
+): number {
+  if (isAllDay) return 1440;
+  const dayDiff = Math.round(dateOrdinal(eDate) - dateOrdinal(sDate));
+  return Math.max(0, dayDiff * 1440 + (eMin - sMin));
+}
+
 function addMonthsClamped(dt: Date, offset: number): Date {
   const monthIndex = dt.getFullYear() * 12 + dt.getMonth() + offset;
   const year = Math.floor(monthIndex / 12);
@@ -421,11 +433,18 @@ const StudySakhaScheduleSection = forwardRef<StudySakhaScheduleRef, StudySakhaSc
     // CORE SCHEDULE STATE
     // ------------------------------------------------------------------------
     const [allDay, setAllDay] = useState<boolean>(initialValues?.allDay ?? false);
-    const [startDate, setStartDate] = useState<Date>(parseInitialDate(initialValues?.startDate, baseDate));
-    const [startMin, setStartMin] = useState<number>(parseInitialTime(initialValues?.startTime, 9 * 60)); // 9:00 AM
-    const [endDate, setEndDate] = useState<Date>(parseInitialDate(initialValues?.endDate, baseDate));
-    const [endMin, setEndMin] = useState<number>(parseInitialTime(initialValues?.endTime, 10 * 60)); // 10:00 AM
-    const [durationMin, setDurationMin] = useState<number>(60);
+    const [startDate, setStartDate] = useState<Date>(() => parseInitialDate(initialValues?.startDate, baseDate));
+    const [startMin, setStartMin] = useState<number>(() => parseInitialTime(initialValues?.startTime, 9 * 60)); // 9:00 AM
+    const [endDate, setEndDate] = useState<Date>(() => parseInitialDate(initialValues?.endDate, parseInitialDate(initialValues?.startDate, baseDate)));
+    const [endMin, setEndMin] = useState<number>(() => parseInitialTime(initialValues?.endTime, 10 * 60)); // 10:00 AM
+    const [durationMin, setDurationMin] = useState<number>(() => {
+      const initAllDay = initialValues?.allDay ?? false;
+      const initStartDate = parseInitialDate(initialValues?.startDate, baseDate);
+      const initEndDate = parseInitialDate(initialValues?.endDate, initStartDate);
+      const initStartMin = parseInitialTime(initialValues?.startTime, 9 * 60);
+      const initEndMin = parseInitialTime(initialValues?.endTime, 10 * 60);
+      return computeScheduleDurationMinutes(initStartDate, initStartMin, initEndDate, initEndMin, initAllDay);
+    });
     const [repeat, setRepeat] = useState<RepeatOptionId>(initialValues?.repeat ?? 'Not set');
     const [customEveryNum, setCustomEveryNum] = useState<number>(initialValues?.customRepeat?.every ?? 1);
     const [customEveryUnit, setCustomEveryUnit] = useState<CustomRepeatUnit>(initialValues?.customRepeat?.unit ?? 'week');
@@ -494,9 +513,8 @@ const StudySakhaScheduleSection = forwardRef<StudySakhaScheduleRef, StudySakhaSc
       setEndDate(nextEndDate);
       setEndMin(nextEndMin);
       if (!nextAllDay) {
-        const diff = (nextEndDate.getTime() + nextEndMin * 60000)
-          - (nextStartDate.getTime() + nextStartMin * 60000);
-        setDurationMin(diff > 0 ? Math.round(diff / 60000) : 60);
+        const diff = computeScheduleDurationMinutes(nextStartDate, nextStartMin, nextEndDate, nextEndMin, false);
+        setDurationMin(diff > 0 ? diff : 60);
         setSelectedTimeframeId(findMatchingTimeframeId(nextStartMin, nextEndMin, timeframes));
       } else {
         setDurationMin(1440);
@@ -686,32 +704,14 @@ const StudySakhaScheduleSection = forwardRef<StudySakhaScheduleRef, StudySakhaSc
         setStartDate(dateValue);
         if (nextEndDate.getTime() !== endDate.getTime()) setEndDate(nextEndDate);
         if (nextEndMin !== endMin) setEndMin(nextEndMin);
-        setDurationMin(
-          allDay
-            ? 1440
-            : Math.max(
-                0,
-                Math.round(
-                  (nextEndDate.getTime() + nextEndMin * 60000 - (dateValue.getTime() + startMin * 60000)) / 60000
-                )
-              )
-        );
+        setDurationMin(computeScheduleDurationMinutes(dateValue, startMin, nextEndDate, nextEndMin, allDay));
         return;
       }
 
       const nextStartDate = dateValue.getTime() < startDate.getTime() ? dateValue : startDate;
       setEndDate(dateValue);
       if (nextStartDate.getTime() !== startDate.getTime()) setStartDate(nextStartDate);
-      setDurationMin(
-        allDay
-          ? 1440
-          : Math.max(
-              0,
-              Math.round(
-                (dateValue.getTime() + endMin * 60000 - (nextStartDate.getTime() + startMin * 60000)) / 60000
-              )
-            )
-      );
+      setDurationMin(computeScheduleDurationMinutes(nextStartDate, startMin, dateValue, endMin, allDay));
     }, [allDay, endDate, endMin, startDate, startMin]);
 
     const commitTimeValue = useCallback((target: 'start' | 'end', minutes: number) => {
@@ -730,29 +730,15 @@ const StudySakhaScheduleSection = forwardRef<StudySakhaScheduleRef, StudySakhaSc
         setStartMin(minutes);
         if (nextEndDate.getTime() !== endDate.getTime()) setEndDate(nextEndDate);
         if (nextEndMin !== endMin) setEndMin(nextEndMin);
-        setDurationMin(
-          Math.max(
-            0,
-            Math.round(
-              (nextEndDate.getTime() + nextEndMin * 60000 - (startDate.getTime() + minutes * 60000)) / 60000
-            )
-          )
-        );
+        setDurationMin(computeScheduleDurationMinutes(startDate, minutes, nextEndDate, nextEndMin, allDay));
         setSelectedTimeframeId(findMatchingTimeframeId(minutes, nextEndMin, timeframes));
         return;
       }
 
       setEndMin(minutes);
-      setDurationMin(
-        Math.max(
-          0,
-          Math.round(
-            (endDate.getTime() + minutes * 60000 - (startDate.getTime() + startMin * 60000)) / 60000
-          )
-        )
-      );
+      setDurationMin(computeScheduleDurationMinutes(startDate, startMin, endDate, minutes, allDay));
       setSelectedTimeframeId(findMatchingTimeframeId(startMin, minutes, timeframes));
-    }, [endDate, endMin, findMatchingTimeframeId, startDate, startMin, timeframes]);
+    }, [allDay, endDate, endMin, findMatchingTimeframeId, startDate, startMin, timeframes]);
 
     const handleSelectTimeframe = useCallback(
       (tf: PlannerTimeframe) => {
@@ -784,10 +770,14 @@ const StudySakhaScheduleSection = forwardRef<StudySakhaScheduleRef, StudySakhaSc
         const next = !prev;
         if (next) {
           setSelectedTimeframeId(null);
+          setDurationMin(1440);
+        } else {
+          setDurationMin(computeScheduleDurationMinutes(startDate, startMin, endDate, endMin, false));
+          setSelectedTimeframeId(findMatchingTimeframeId(startMin, endMin, timeframes));
         }
         return next;
       });
-    }, []);
+    }, [endDate, endMin, findMatchingTimeframeId, startDate, startMin, timeframes]);
 
     const openScheduleDatePicker = (target: SchedulePickerTarget) => setDatePickerTarget(target);
     const openScheduleTimePicker = (target: SchedulePickerTarget) => setTimePickerTarget(target);

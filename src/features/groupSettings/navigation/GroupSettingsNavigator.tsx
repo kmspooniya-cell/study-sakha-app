@@ -58,7 +58,7 @@ export const LEADER_ONLY_ROUTES: ReadonlySet<GroupSettingsRouteName> = new Set<G
 interface GroupSettingsStackViewProps {
   onCloseToDetail: () => void;
   onExitToMain: () => void;
-  registerHardwareBack?: (handler: () => boolean) => void;
+  registerHardwareBack?: (handler: (() => boolean) | null) => void;
 }
 
 const GroupSettingsStackView: React.FC<GroupSettingsStackViewProps> = ({
@@ -107,6 +107,9 @@ const GroupSettingsStackView: React.FC<GroupSettingsStackViewProps> = ({
       onCloseToDetail();
       return true;
     });
+    return () => {
+      registerHardwareBack(null);
+    };
   }, [onCloseToDetail, registerHardwareBack, stack.length]);
 
   const navigation = useMemo<GroupSettingsNavigation>(
@@ -181,7 +184,7 @@ export interface GroupSettingsHostProps {
   onDisbandGroup: (groupId: string) => Promise<void>;
   onLeaveGroup: (groupId: string) => Promise<void>;
   onSendNudgeMessage?: (groupId: string, text: string) => Promise<void>;
-  registerHardwareBack?: (handler: () => boolean) => void;
+  registerHardwareBack?: (handler: (() => boolean) | null) => void;
 }
 
 export const GroupSettingsHost: React.FC<GroupSettingsHostProps> = ({

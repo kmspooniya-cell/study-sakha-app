@@ -1,8 +1,9 @@
 import fs from 'fs';
 import path from 'path';
 import React from 'react';
-import { Text } from 'react-native';
-import { act, render, waitFor } from '@testing-library/react-native';
+import { Keyboard, Modal, ScrollView, StyleSheet, Text } from 'react-native';
+import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
+import { SafeAreaInsetsContext } from 'react-native-safe-area-context';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
   TrustedControlProvider,
@@ -13,7 +14,9 @@ import {
   saveCachedTrustedControlSnapshot,
 } from '../src/features/trustedControl/trustedControlService';
 import { LOCKED_STUDENT_STATES, MAX_MANAGED_STUDENTS } from '../src/features/trustedControl/constants';
-import type { AuthorizationRecord } from '../src/features/trustedControl/types';
+import { ConfirmAuthSheetModal } from '../src/features/trustedControl/components/Modals';
+import { LIGHT_THEME } from '../src/features/trustedControl/theme';
+import type { AuthorizationRecord, Student } from '../src/features/trustedControl/types';
 
 let mockCurrentUser: { id: string; name: string } | null = { id: 'user-a', name: 'Aarav Sharma' };
 const mockRpc = jest.fn();
@@ -243,5 +246,196 @@ describe('Trusted Control — Security, Dual-Role, Cache Isolation & Native Enfo
     expect(capturedCtx?.managedList).toHaveLength(0);
     expect(MAX_MANAGED_STUDENTS).toBe(5);
     expect(LOCKED_STUDENT_STATES).toContain('CONTROLLER_UNAVAILABLE');
+  });
+});
+
+describe('ConfirmAuthSheetModal — Opening, Safe Area, Scrolling, Acknowledgement & Swipe Dismissal', () => {
+  const mockStudent: Student = {
+    id: 'student-1',
+    name: 'Aarav Sharma',
+    username: '@aarav',
+    initials: 'AS',
+    avatarColor: '#2563EB',
+  };
+  const mockCandidate: Student = {
+    id: 'ctrl-1',
+    name: 'Priya Verma',
+    username: '@priya',
+    initials: 'PV',
+    avatarColor: '#7C3AED',
+  };
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  it('opens reliably from closed state, dismisses keyboard, and renders full header and scrollable body', () => {
+    const dismissSpy = jest.spyOn(Keyboard, 'dismiss').mockImplementation(jest.fn());
+    const onClose = jest.fn();
+    const onSubmit = jest.fn();
+
+    const view = render(
+      <SafeAreaInsetsContext.Provider value={{ top: 48, right: 0, bottom: 24, left: 0 }}>
+        <ConfirmAuthSheetModal
+          visible={false}
+          theme={LIGHT_THEME}
+          user={mockStudent}
+          candidate={null}
+          onClose={onClose}
+          onSubmit={onSubmit}
+        />
+      </SafeAreaInsetsContext.Provider>
+    );
+
+    expect(view.queryByText('Confirm Authorization')).toBeNull();
+
+    view.rerender(
+      <SafeAreaInsetsContext.Provider value={{ top: 48, right: 0, bottom: 24, left: 0 }}>
+        <ConfirmAuthSheetModal
+          visible
+          theme={LIGHT_THEME}
+          user={mockStudent}
+          candidate={mockCandidate}
+          onClose={onClose}
+          onSubmit={onSubmit}
+        />
+      </SafeAreaInsetsContext.Provider>
+    );
+
+    expect(dismissSpy).toHaveBeenCalled();
+    expect(view.getByText('Confirm Authorization')).toBeTruthy();
+    expect(view.getByLabelText('Close')).toBeTruthy();
+    expect(view.getByText('Priya Verma')).toBeTruthy();
+    expect(view.getByText('Send Authorization Request')).toBeTruthy();
+
+    const modal = view.UNSAFE_getByType(Modal);
+    expect(modal.props.visible).toBe(true);
+    expect(modal.props.statusBarTranslucent).toBe(true);
+    expect(modal.props.animationType).toBe('none');
+
+    const scrollView = view.UNSAFE_getByType(ScrollView);
+    expect(scrollView.props.keyboardShouldPersistTaps).toBe('handled');
+    expect(scrollView.props.bounces).toBe(false);
+  });
+
+  it.each([
+    ['small Android phone', 320, 568, { top: 24, right: 0, bottom: 16, left: 0 }],
+    ['standard Android phone', 390, 844, { top: 48, right: 0, bottom: 24, left: 0 }],
+    ['large Android tablet', 1024, 768, { top: 24, right: 0, bottom: 20, left: 0 }],
+  ])('keeps header below status bar and sheet within viewport on %s', (_label, width, height, insets) => {
+    const rn = require('react-native');
+    jest.spyOn(rn, 'useWindowDimensions').mockReturnValue({
+      width,
+      height,
+      scale: 2,
+      fontScale: 1,
+    });
+
+    const view = render(
+      <SafeAreaInsetsContext.Provider value={insets}>
+        <ConfirmAuthSheetModal
+          visible
+          theme={LIGHT_THEME}
+          user={mockStudent}
+          candidate={mockCandidate}
+          onClose={jest.fn()}
+          onSubmit={jest.fn()}
+        />
+      </SafeAreaInsetsContext.Provider>
+    );
+
+    const animatedViews = view.UNSAFE_getAllByType(rn.Animated.View);
+    const sheetContainer = animatedViews.find((node: { props: { style?: unknown } }) => {
+      const flat = StyleSheet.flatten(node.props.style);
+      return flat && typeof flat.maxHeight === 'number';
+    });
+    expect(sheetContainer).toBeTruthy();
+
+    const flatSheet = StyleSheet.flatten(sheetContainer!.props.style);
+    const expectedTopSafe = Math.max(insets.top + 12, 24);
+    expect(flatSheet.marginTop).toBeUndefined();
+    expect(flatSheet.maxHeight).toBeLessThanOrEqual(height - expectedTopSafe);
+    if (width >= 768) {
+      expect(flatSheet.maxWidth).toBe(560);
+    }
+
+    const backdropRoot = view.UNSAFE_getAllByType(rn.View).find((node: { props: { style?: unknown } }) => {
+      const flat = StyleSheet.flatten(node.props.style);
+      return flat && flat.paddingTop === expectedTopSafe;
+    });
+    expect(backdropRoot).toBeTruthy();
+  });
+
+  it('enforces mandatory acknowledgement before enabling Send Authorization Request and supports close button', () => {
+    const onClose = jest.fn();
+    const onSubmit = jest.fn();
+
+    const view = render(
+      <SafeAreaInsetsContext.Provider value={{ top: 48, right: 0, bottom: 24, left: 0 }}>
+        <ConfirmAuthSheetModal
+          visible
+          theme={LIGHT_THEME}
+          user={mockStudent}
+          candidate={mockCandidate}
+          onClose={onClose}
+          onSubmit={onSubmit}
+        />
+      </SafeAreaInsetsContext.Provider>
+    );
+
+    const submitBtn = view.getByText('Send Authorization Request');
+    fireEvent.press(submitBtn);
+    expect(onSubmit).not.toHaveBeenCalled();
+
+    const checkbox = view.getByRole('checkbox');
+    fireEvent.press(checkbox);
+    fireEvent.press(submitBtn);
+    expect(onSubmit).toHaveBeenCalledWith(mockCandidate);
+
+    fireEvent.press(view.getByLabelText('Close'));
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('supports swipe-down-to-dismiss via PanResponder release', () => {
+    const onClose = jest.fn();
+    const rn = require('react-native');
+    const capturedConfigs: Array<Record<string, (...args: unknown[]) => unknown>> = [];
+    const origCreate = rn.PanResponder.create.bind(rn.PanResponder);
+    jest.spyOn(rn.PanResponder, 'create').mockImplementation((config: unknown) => {
+      capturedConfigs.push(config as Record<string, (...args: unknown[]) => unknown>);
+      return origCreate(config);
+    });
+    const timingSpy = jest.spyOn(rn.Animated, 'timing').mockImplementation(() => ({
+      start: (cb?: (result: { finished: boolean }) => void) => cb?.({ finished: true }),
+      stop: jest.fn(),
+      reset: jest.fn(),
+    }));
+
+    render(
+      <SafeAreaInsetsContext.Provider value={{ top: 48, right: 0, bottom: 24, left: 0 }}>
+        <ConfirmAuthSheetModal
+          visible
+          theme={LIGHT_THEME}
+          user={mockStudent}
+          candidate={mockCandidate}
+          onClose={onClose}
+          onSubmit={jest.fn()}
+        />
+      </SafeAreaInsetsContext.Provider>
+    );
+
+    const headerPan = capturedConfigs[0];
+    expect(headerPan).toBeTruthy();
+    // Tapping close button should not be hijacked on touch start
+    expect(headerPan.onStartShouldSetPanResponder({}, { dy: 0, dx: 0 })).toBe(false);
+    // Dragging down should activate the pan responder
+    expect(headerPan.onMoveShouldSetPanResponder({}, { dy: 12, dx: 0 })).toBe(true);
+
+    act(() => {
+      headerPan.onPanResponderRelease({}, { dy: 140, vy: 1.1 });
+    });
+
+    expect(timingSpy).toHaveBeenCalled();
+    expect(onClose).toHaveBeenCalledTimes(1);
   });
 });

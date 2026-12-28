@@ -1,16 +1,25 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+/* eslint-disable react-hooks/refs, react-hooks/set-state-in-effect -- Native animation values and sheet mounting follow the controlled animation lifecycle. */
+import React, { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Animated,
+  Easing,
+  Keyboard,
+  KeyboardAvoidingView,
   Modal,
   PanResponder,
+  Platform,
   Pressable,
   ScrollView,
+  StyleSheet,
   Text,
   TouchableOpacity,
   View,
+  useWindowDimensions,
   type NativeScrollEvent,
   type NativeSyntheticEvent,
 } from 'react-native';
+import { SafeAreaInsetsContext } from 'react-native-safe-area-context';
+import { useAndroidKeyboardOverlap } from '../../../../hooks/useAndroidKeyboardOverlap';
 import {
   DAYS_LIST,
   PERMISSIONS_TRANSFERRED,
@@ -31,6 +40,8 @@ import type {
 import { AppIcon } from './AppIcon';
 import { ActionButton, Avatar, Badge, Callout, IconBox } from './Primitives';
 
+const ZERO_INSETS = { top: 0, right: 0, bottom: 0, left: 0 };
+
 export const ConfirmAuthSheetModal: React.FC<{
   visible: boolean;
   theme: ThemeTokens;
@@ -39,28 +50,105 @@ export const ConfirmAuthSheetModal: React.FC<{
   onClose: () => void;
   onSubmit: (candidate: Student) => void;
 }> = ({ visible, theme, user, candidate, onClose, onSubmit }) => {
+  const insets = useContext(SafeAreaInsetsContext) ?? ZERO_INSETS;
+  const { width: windowWidth, height: windowHeight } = useWindowDimensions();
+  const isOpen = visible && !!candidate;
+  const [rendered, setRendered] = useState(isOpen);
+  const [activeCandidate, setActiveCandidate] = useState<Student | null>(candidate);
   const [acknowledged, setAcknowledged] = useState(false);
-  const translateY = useRef(new Animated.Value(0)).current;
+
+  const slideDistance = Math.max(420, Math.round(windowHeight * 0.75));
+  const translateY = useRef(new Animated.Value(isOpen ? 0 : slideDistance)).current;
+  const backdropOpacity = useRef(new Animated.Value(isOpen ? 1 : 0)).current;
   const scrollOffsetRef = useRef(0);
+  const wasOpenRef = useRef(isOpen);
+  const isClosingRef = useRef(false);
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
 
+  const { containerRef, keyboardOverlap } = useAndroidKeyboardOverlap(rendered);
+
   useEffect(() => {
-    if (visible) {
+    if (candidate) {
+      setActiveCandidate(candidate);
+    }
+  }, [candidate]);
+
+  useEffect(() => {
+    const wasOpen = wasOpenRef.current;
+    wasOpenRef.current = isOpen;
+
+    if (isOpen && (!wasOpen || !rendered)) {
+      isClosingRef.current = false;
+      setRendered(true);
       setAcknowledged(false);
       scrollOffsetRef.current = 0;
-      translateY.setValue(0);
-    }
-  }, [visible, candidate?.id, translateY]);
-
-  const finishSwipe = useCallback(
-    (dy: number) => {
-      if (dy > 96) {
+      Keyboard.dismiss();
+      backdropOpacity.setValue(0);
+      translateY.setValue(slideDistance);
+      Animated.parallel([
+        Animated.timing(backdropOpacity, {
+          toValue: 1,
+          duration: 220,
+          useNativeDriver: true,
+        }),
         Animated.timing(translateY, {
-          toValue: 700,
+          toValue: 0,
+          duration: 250,
+          easing: Easing.bezier(0.22, 1, 0.36, 1),
+          useNativeDriver: true,
+        }),
+      ]).start();
+    } else if (!isOpen && wasOpen && rendered) {
+      isClosingRef.current = true;
+      Animated.parallel([
+        Animated.timing(backdropOpacity, {
+          toValue: 0,
           duration: 180,
           useNativeDriver: true,
-        }).start(() => onCloseRef.current());
+        }),
+        Animated.timing(translateY, {
+          toValue: slideDistance,
+          duration: 200,
+          easing: Easing.in(Easing.cubic),
+          useNativeDriver: true,
+        }),
+      ]).start(({ finished }) => {
+        if (finished) {
+          isClosingRef.current = false;
+          setRendered(false);
+          setActiveCandidate(null);
+        }
+      });
+    }
+  }, [isOpen, rendered, slideDistance, backdropOpacity, translateY]);
+
+  useEffect(() => {
+    if (isOpen) {
+      setAcknowledged(false);
+      scrollOffsetRef.current = 0;
+    }
+  }, [isOpen, candidate?.id]);
+
+  const finishSwipe = useCallback(
+    (dy: number, vy = 0) => {
+      if (isClosingRef.current) return;
+      if (dy > 96 || vy > 0.8) {
+        isClosingRef.current = true;
+        Animated.parallel([
+          Animated.timing(backdropOpacity, {
+            toValue: 0,
+            duration: 160,
+            useNativeDriver: true,
+          }),
+          Animated.timing(translateY, {
+            toValue: slideDistance,
+            duration: 180,
+            useNativeDriver: true,
+          }),
+        ]).start(() => {
+          onCloseRef.current();
+        });
       } else {
         Animated.spring(translateY, {
           toValue: 0,
@@ -69,19 +157,20 @@ export const ConfirmAuthSheetModal: React.FC<{
         }).start();
       }
     },
-    [translateY]
+    [backdropOpacity, slideDistance, translateY]
   );
 
   const handlePanResponder = useMemo(
     () =>
       PanResponder.create({
-        onStartShouldSetPanResponder: () => true,
-        onMoveShouldSetPanResponder: (_, g) => Math.abs(g.dy) > 4,
+        onStartShouldSetPanResponder: () => false,
+        onMoveShouldSetPanResponder: (_, g) =>
+          g.dy > 6 && Math.abs(g.dy) > Math.abs(g.dx),
         onPanResponderMove: (_, g) => {
           if (g.dy > 0) translateY.setValue(g.dy);
         },
-        onPanResponderRelease: (_, g) => finishSwipe(g.dy),
-        onPanResponderTerminate: (_, g) => finishSwipe(g.dy),
+        onPanResponderRelease: (_, g) => finishSwipe(g.dy, g.vy),
+        onPanResponderTerminate: (_, g) => finishSwipe(g.dy, g.vy),
       }),
     [translateY, finishSwipe]
   );
@@ -96,65 +185,103 @@ export const ConfirmAuthSheetModal: React.FC<{
         onPanResponderMove: (_, g) => {
           if (g.dy > 0) translateY.setValue(g.dy);
         },
-        onPanResponderRelease: (_, g) => finishSwipe(g.dy),
-        onPanResponderTerminate: (_, g) => finishSwipe(g.dy),
+        onPanResponderRelease: (_, g) => finishSwipe(g.dy, g.vy),
+        onPanResponderTerminate: (_, g) => finishSwipe(g.dy, g.vy),
       }),
     [translateY, finishSwipe]
   );
 
-  if (!visible || !candidate) return null;
+  const displayCandidate = candidate ?? activeCandidate;
+  if (!rendered || !displayCandidate) return null;
+
+  const topSafeMargin = Math.max(insets.top + 12, 24);
+  const activeKeyboardOverlap = Platform.OS === 'android' ? keyboardOverlap : 0;
+  const usableHeight = Math.max(260, windowHeight - topSafeMargin - activeKeyboardOverlap);
+  const sheetMaxHeight = Math.min(usableHeight, Math.round(windowHeight * 0.9));
+  const isTablet = windowWidth >= 768;
 
   return (
     <Modal
-      visible={visible}
+      visible={rendered}
       transparent
-      animationType="slide"
+      animationType="none"
       onRequestClose={onClose}
       statusBarTranslucent
     >
-      <View style={[styles.sheetBackdrop, { backgroundColor: theme.backdrop }]}>
-        <Pressable style={styles.sheetTopDismissArea} onPress={onClose} />
-
-        <Animated.View
+      <KeyboardAvoidingView
+        style={styles.flex1}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      >
+        <View
+          ref={containerRef}
           style={[
-            styles.confirmSheetContainer,
-            elevatedShadow(theme),
+            styles.sheetBackdrop,
             {
-              backgroundColor: theme.surface,
-              borderColor: theme.border,
-              transform: [{ translateY }],
+              paddingTop: topSafeMargin,
+              paddingBottom: activeKeyboardOverlap,
+              paddingLeft: insets.left,
+              paddingRight: insets.right,
             },
           ]}
         >
-          <View
-            {...handlePanResponder.panHandlers}
-            style={[styles.confirmSheetHeader, { borderBottomColor: theme.border }]}
+          <Animated.View
+            style={[
+              StyleSheet.absoluteFill,
+              { backgroundColor: theme.backdrop, opacity: backdropOpacity },
+            ]}
           >
-            <View style={[styles.dragHandle, { backgroundColor: theme.textPrimary }]} />
-            <View style={styles.rowBetween}>
-              <Text style={[styles.tScreenTitle, { color: theme.textPrimary }]}>
-                Confirm Authorization
-              </Text>
-              <TouchableOpacity
-                onPress={onClose}
-                style={[styles.modalCloseBtn, { backgroundColor: theme.surfaceMuted }]}
-                accessibilityLabel="Close"
-              >
-                <AppIcon name="xCircle" size={18} color={theme.textSecondary} />
-              </TouchableOpacity>
-            </View>
-          </View>
+            <Pressable style={styles.flex1} onPress={onClose} />
+          </Animated.View>
 
-          <View style={styles.flex1} {...contentPanResponder.panHandlers}>
-            <ScrollView
-              style={{ backgroundColor: theme.bg }}
-              contentContainerStyle={styles.sheetScrollBody}
-              showsVerticalScrollIndicator={false}
-              scrollEventThrottle={16}
-              onScroll={(e: NativeSyntheticEvent<NativeScrollEvent>) => {
-                scrollOffsetRef.current = e.nativeEvent.contentOffset.y;
-              }}
+          <Animated.View
+            style={[
+              styles.confirmSheetContainer,
+              elevatedShadow(theme),
+              {
+                backgroundColor: theme.surface,
+                borderColor: theme.border,
+                maxHeight: sheetMaxHeight,
+                maxWidth: isTablet ? 560 : undefined,
+                alignSelf: isTablet ? 'center' : undefined,
+                transform: [{ translateY }],
+              },
+            ]}
+          >
+            <View
+              {...handlePanResponder.panHandlers}
+              style={[styles.confirmSheetHeader, { borderBottomColor: theme.border }]}
             >
+              <View style={[styles.dragHandle, { backgroundColor: theme.textPrimary }]} />
+              <View style={styles.rowBetween}>
+                <Text
+                  style={[styles.tScreenTitle, styles.flex1, { color: theme.textPrimary }]}
+                  numberOfLines={1}
+                >
+                  Confirm Authorization
+                </Text>
+                <TouchableOpacity
+                  onPress={onClose}
+                  hitSlop={8}
+                  style={[styles.modalCloseBtn, { backgroundColor: theme.surfaceMuted }]}
+                  accessibilityLabel="Close"
+                >
+                  <AppIcon name="xCircle" size={18} color={theme.textSecondary} />
+                </TouchableOpacity>
+              </View>
+            </View>
+
+            <View style={styles.sheetScrollWrap} {...contentPanResponder.panHandlers}>
+              <ScrollView
+                style={{ backgroundColor: theme.bg }}
+                contentContainerStyle={styles.sheetScrollBody}
+                showsVerticalScrollIndicator={false}
+                bounces={false}
+                keyboardShouldPersistTaps="handled"
+                scrollEventThrottle={16}
+                onScroll={(e: NativeSyntheticEvent<NativeScrollEvent>) => {
+                  scrollOffsetRef.current = e.nativeEvent.contentOffset.y;
+                }}
+              >
               <View
                 style={[
                   styles.card,
@@ -201,10 +328,10 @@ export const ConfirmAuthSheetModal: React.FC<{
                         style={[styles.tCardTitle, { color: theme.textPrimary }]}
                         numberOfLines={1}
                       >
-                        {candidate.name}
+                        {displayCandidate.name}
                       </Text>
                     </View>
-                    <Avatar student={candidate} size="sm" />
+                    <Avatar student={displayCandidate} size="sm" />
                   </View>
                 </View>
 
@@ -219,7 +346,7 @@ export const ConfirmAuthSheetModal: React.FC<{
                     style={[styles.tCaption, { color: theme.textMuted }]}
                     numberOfLines={1}
                   >
-                    {candidate.username}
+                    {displayCandidate.username}
                   </Text>
                 </View>
               </View>
@@ -271,8 +398,8 @@ export const ConfirmAuthSheetModal: React.FC<{
                     { color: theme.warning, marginTop: 4, lineHeight: 18 },
                   ]}
                 >
-                  Once {candidate.name} accepts your request, you cannot disable or
-                  revoke their control from your device. Only {candidate.name} can
+                  Once {displayCandidate.name} accepts your request, you cannot disable or
+                  revoke their control from your device. Only {displayCandidate.name} can
                   return control to you.
                 </Text>
               </Callout>
@@ -322,6 +449,7 @@ export const ConfirmAuthSheetModal: React.FC<{
               {
                 backgroundColor: theme.surface,
                 borderTopColor: theme.border,
+                paddingBottom: Math.max(16, insets.bottom),
               },
             ]}
           >
@@ -332,11 +460,12 @@ export const ConfirmAuthSheetModal: React.FC<{
               icon="shieldLock"
               disabled={!acknowledged}
               fullWidth
-              onPress={() => onSubmit(candidate)}
+              onPress={() => onSubmit(displayCandidate)}
             />
           </View>
         </Animated.View>
-      </View>
+        </View>
+      </KeyboardAvoidingView>
     </Modal>
   );
 };

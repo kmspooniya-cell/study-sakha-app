@@ -53,6 +53,22 @@ function mergeCollection(local: unknown, remote: unknown, tombstones: Record<str
   return [...byId.values(), ...withoutId];
 }
 
+function mergeMaxNumericMap(local: unknown, remote: unknown) {
+  if (!local || typeof local !== 'object' || Array.isArray(local)) return remote;
+  if (!remote || typeof remote !== 'object' || Array.isArray(remote)) return local;
+  const localMap = local as Record<string, unknown>;
+  const remoteMap = remote as Record<string, unknown>;
+  const merged: Record<string, unknown> = { ...remoteMap, ...localMap };
+  for (const key of new Set([...Object.keys(remoteMap), ...Object.keys(localMap)])) {
+    const lVal = localMap[key];
+    const rVal = remoteMap[key];
+    if (typeof lVal === 'number' && Number.isFinite(lVal) && typeof rVal === 'number' && Number.isFinite(rVal)) {
+      merged[key] = Math.max(lVal, rVal);
+    }
+  }
+  return merged;
+}
+
 function mergeObjectMap(local: unknown, remote: unknown) {
   if (!local || typeof local !== 'object' || Array.isArray(local)) return remote;
   if (!remote || typeof remote !== 'object' || Array.isArray(remote)) return local;
@@ -85,8 +101,11 @@ export function mergeAccountDocuments(
     result[key] = mergeCollection(local[key], remote[key], tombstones[key] ?? {});
   }
 
-  for (const key of ['progress', 'planDone', 'plannerScheduleCompletions', 'plannerMinutesCredited', 'plannerTaskStudySeconds', 'studyLog']) {
+  for (const key of ['progress', 'planDone', 'plannerScheduleCompletions', 'plannerMinutesCredited']) {
     result[key] = mergeObjectMap(local[key], remote[key]);
+  }
+  for (const key of ['plannerTaskStudySeconds', 'studyLog']) {
+    result[key] = mergeMaxNumericMap(local[key], remote[key]);
   }
 
   const localIds = Array.isArray(local.recordedFocusSessionIds) ? local.recordedFocusSessionIds : [];

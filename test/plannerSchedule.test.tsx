@@ -6,8 +6,11 @@ import {
   getPlannerScheduleOccurrence,
   getPlannerScheduleOccurrences,
   getScheduleOccurrenceId,
+  getSchedulePlanDurationSeconds,
   scheduleItemOccursOnDate,
 } from '../lib/planner';
+import { deriveStatistics } from '../lib/statistics';
+import { mergeAccountDocuments } from '../lib/sync/syncConflictResolver';
 
 const dailyPlan: PlannerScheduleItem = {
   id: 'plan-1',
@@ -20,9 +23,13 @@ const dailyPlan: PlannerScheduleItem = {
 
 function makeState(overrides: Partial<State> = {}) {
   return {
+    plannerTasks: [],
     plannerScheduleItems: [dailyPlan],
     plannerScheduleCompletions: {},
     plannerTaskStudySeconds: {},
+    planDone: {},
+    plannerDefaultOverrides: {},
+    plannerDeletedDefaults: [],
     ...overrides,
   } as State;
 }
@@ -193,5 +200,132 @@ describe('schedule plan occurrences', () => {
       recurrenceRule: { frequency: 'custom', interval: 1, weekdays: [], customUnit: 'year', endType: 'never' },
     };
     expect(scheduleItemOccursOnDate(leapYear, '2028-02-29')).toBe(true);
+  });
+
+  it('derives planned duration from startTime/endTime window even if legacy durationMinutes is stale', () => {
+    const legacyMismatch: PlannerScheduleItem = {
+      id: 'window-300',
+      category: 'Tasks',
+      title: 'Morning Revision',
+      date: '2026-12-28',
+      startTime: '07:00',
+      endTime: '12:00',
+      durationMinutes: 60,
+      allDay: false,
+    };
+    expect(getSchedulePlanDurationSeconds(legacyMismatch)).toBe(300 * 60);
+
+    const state = makeState({
+      plannerScheduleItems: [legacyMismatch],
+      focusHistory: [
+        {
+          id: 'sess-1',
+          sessionId: 'sess-1',
+          taskId: 'window-300',
+          scheduleId: 'window-300',
+          scheduleOccurrenceId: 'window-300::2026-12-28',
+          date: '2026-12-28',
+          completedAt: '2026-12-28T09:00:00.000Z',
+          focusedSeconds: 90 * 60,
+          actualSeconds: 90 * 60,
+          status: 'saved_early',
+          sessionType: 'study',
+        },
+      ],
+    });
+    const occ = getPlannerScheduleOccurrence(state, legacyMismatch, '2026-12-28', '2026-12-28');
+    expect(occ.plannedSeconds).toBe(18000);
+    expect(occ.actualSeconds).toBe(5400);
+    expect(occ.progressPercent).toBe(30);
+
+    const allDayItem: PlannerScheduleItem = { ...legacyMismatch, id: 'all-day-1', allDay: true };
+    expect(getSchedulePlanDurationSeconds(allDayItem)).toBeNull();
+  });
+
+  it('does not duplicate scheduled planner task focus sessions as historical rows in statistics', () => {
+    const task: PlannerScheduleItem = {
+      id: 'plan-stats-1',
+      category: 'Tasks',
+      title: 'Polity Notes',
+      subject: 'Polity',
+      date: '2026-12-28',
+      startTime: '07:00',
+      endTime: '12:00',
+      durationMinutes: 300,
+    };
+    const sessions = [
+      {
+        id: 'focus-1',
+        sessionId: 'focus-1',
+        taskId: 'plan-stats-1',
+        scheduleId: 'plan-stats-1',
+        scheduleOccurrenceId: 'plan-stats-1::2026-12-28',
+        subject: 'Polity',
+        topic: 'Polity Notes',
+        date: '2026-12-28',
+        completedAt: '2026-12-28T10:00:00.000Z',
+        focusedSeconds: 3600,
+        actualSeconds: 3600,
+        status: 'saved_early',
+        sessionType: 'study',
+      },
+    ];
+    const state = makeState({
+      plannerScheduleItems: [task],
+      plannerTasks: [],
+      focusHistory: sessions as State['focusHistory'],
+    });
+    const stats = deriveStatistics(state, sessions, {
+      startDate: '2026-12-28',
+      endDate: '2026-12-28',
+    });
+    expect(stats.tasks).toHaveLength(1);
+    expect(stats.tasks[0]).toMatchObject({
+      taskId: 'plan-stats-1::2026-12-28',
+      plannedMinutes: 300,
+      actualMinutes: 60,
+      historical: false,
+    });
+  });
+
+  it('merges planner schedule edits by updatedAt and keeps max study seconds during account sync', () => {
+    const merged = mergeAccountDocuments(
+      {
+        schemaVersion: 1,
+        updatedAt: '2026-12-28T10:00:00.000Z',
+        plannerScheduleItems: [
+          {
+            id: 'sync-1',
+            category: 'Tasks',
+            title: 'Updated Locally',
+            date: '2026-12-28',
+            startTime: '07:00',
+            endTime: '12:00',
+            durationMinutes: 300,
+            updatedAt: '2026-12-28T10:00:00.000Z',
+          },
+        ],
+        plannerTaskStudySeconds: { 'sync-1::2026-12-28': 1800 },
+      },
+      {
+        schemaVersion: 1,
+        updatedAt: '2026-12-28T09:00:00.000Z',
+        plannerScheduleItems: [
+          {
+            id: 'sync-1',
+            category: 'Tasks',
+            title: 'Older Remote',
+            date: '2026-12-28',
+            startTime: '09:00',
+            endTime: '10:00',
+            durationMinutes: 60,
+            updatedAt: '2026-12-28T09:00:00.000Z',
+          },
+        ],
+        plannerTaskStudySeconds: { 'sync-1::2026-12-28': 3600 },
+      },
+    );
+    expect((merged.plannerScheduleItems as PlannerScheduleItem[])[0].title).toBe('Updated Locally');
+    expect((merged.plannerTaskStudySeconds as Record<string, number>)['sync-1::2026-12-28']).toBe(3600);
   });
 });

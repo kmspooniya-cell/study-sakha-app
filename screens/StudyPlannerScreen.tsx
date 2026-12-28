@@ -1,6 +1,7 @@
 // @ts-nocheck - Generated Gemini UI: React Native/JSX types are intentionally retained at the integration boundary.
 import React, { useState, useEffect, useRef, useMemo, useCallback, useContext } from 'react';
 import {
+  AppState,
   View,
   Text,
   TouchableOpacity,
@@ -731,6 +732,7 @@ function resolveSubjectsFromStore(
 }
 
 function getTimeRangeDisplay(plan) {
+  if (plan.allDay) return 'All day';
   if (plan.startTime && plan.endTime) {
     return `${formatTime12h(plan.startTime)} – ${formatTime12h(plan.endTime)}`;
   }
@@ -1379,8 +1381,22 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
     ),
     [handleHeaderBack, insets.top, isDark, openExportStudio, openPlannerSettings, theme.bgSubtle, theme.textPrimary],
   );
-  const todayObj = useMemo(() => new Date(), []);
-  const TODAY_ISO = useMemo(() => toISODate(todayObj), [todayObj]);
+  const [TODAY_ISO, setTodayIso] = useState(() => toISODate(new Date()));
+  const todayObj = useMemo(() => parseISODate(TODAY_ISO), [TODAY_ISO]);
+  useEffect(() => {
+    const refreshToday = () => {
+      const next = toISODate(new Date());
+      setTodayIso((prev) => (prev === next ? prev : next));
+    };
+    const sub = AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'active') refreshToday();
+    });
+    const timer = setInterval(refreshToday, 60000);
+    return () => {
+      sub.remove();
+      clearInterval(timer);
+    };
+  }, []);
 
   const [viewMode, setViewMode] = useState('calendar'); // 'calendar' | 'list'
   const [currentYear, setCurrentYear] = useState(todayObj.getFullYear());
@@ -1993,9 +2009,14 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
       const defaultStart = '09:00';
       const defaultEnd = '10:00';
       const isRep = Boolean(plan.recurrence && plan.recurrence !== 'none');
-      const existingDuration = typeof plan.durationMinutes === 'number' && Number.isFinite(plan.durationMinutes)
-        ? plan.durationMinutes
-        : computeMinutesBetween(plan.startTime || plan.time, plan.endTime);
+      const computedWindowDuration = !plan.allDay && (plan.startTime || plan.time) && plan.endTime
+        ? computeMinutesBetween(plan.startTime || plan.time, plan.endTime)
+        : null;
+      const existingDuration = computedWindowDuration !== null
+        ? computedWindowDuration
+        : typeof plan.durationMinutes === 'number' && Number.isFinite(plan.durationMinutes)
+          ? plan.durationMinutes
+          : null;
 
       const resolvedStartDate = plan.date || plan.rangeFrom || occurrenceDate;
       let resolvedEndDate = plan.endDate || plan.rangeUntil || resolvedStartDate;
@@ -2047,10 +2068,10 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
         repeatDays: loadedRepeatDays,
         dateRangeMode: plan.dateRangeMode || 'none',
         whereMode: plan.whereMode || 'in_person',
-        examDuration: plan.durationMinutes || existingDuration || 60,
-        plannedDuration: plan.category === 'vacation' ? null : (existingDuration ?? null),
-        durationText: plan.category === 'vacation' || existingDuration == null ? '' : String(existingDuration),
-        durationTouched: true,
+        examDuration: existingDuration || plan.durationMinutes || 60,
+        plannedDuration: plan.category === 'vacation' || plan.allDay ? null : (existingDuration ?? null),
+        durationText: plan.category === 'vacation' || plan.allDay || existingDuration == null ? '' : String(existingDuration),
+        durationTouched: false,
         vacationPreset: plan.vacationPreset || (resolvedEndDate !== resolvedStartDate ? 'custom' : '1d'),
         coverPhotoName: plan.coverPhotoName || '',
         showActivityTimeEditor: false,
@@ -2199,24 +2220,23 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
 
     const computedFromRange = (() => {
       if (v.allDay || !normalizedStart.value || !normalizedEnd.value) return null;
-      const startDt = parseISODate(v.date);
-      const endDt = parseISODate(effectiveEndDate);
+      const [sy, smon, sd] = v.date.split('-').map(Number);
+      const [ey, emon, ed] = effectiveEndDate.split('-').map(Number);
       const [sh, sm] = normalizedStart.value.split(':').map(Number);
       const [eh, em] = normalizedEnd.value.split(':').map(Number);
-      const diff = Math.round(
-        (endDt.getTime() + (eh * 60 + em) * 60000 - (startDt.getTime() + (sh * 60 + sm) * 60000)) / 60000
-      );
+      const dayDiff = Math.round((Date.UTC(ey, emon - 1, ed) - Date.UTC(sy, smon - 1, sd)) / 86400000);
+      const diff = dayDiff * 1440 + (eh * 60 + em - (sh * 60 + sm));
       return diff > 0 ? diff : null;
     })();
     const resolvedDurationMinutes = formCategory === 'vacation' || v.allDay
       ? null
-      : !formDurationTouched
+      : computedFromRange !== null
         ? computedFromRange
         : parsedDurationInput !== null
           ? Math.round(parsedDurationInput)
           : formPlannedDuration !== null
             ? Math.round(formPlannedDuration)
-            : computedFromRange;
+            : null;
     const plannedDurationLabel = resolvedDurationMinutes !== null && resolvedDurationMinutes >= 0
       ? `${resolvedDurationMinutes} min`
       : undefined;
@@ -2263,7 +2283,10 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
     };
 
     const wasEditing = Boolean(editingPlanId);
-    const scheduleItem = migratePlannerScheduleItem(planToScheduleItem(planPayload as StudyPlan));
+    const scheduleItem = migratePlannerScheduleItem({
+      ...planToScheduleItem(planPayload as StudyPlan),
+      updatedAt: new Date().toISOString(),
+    });
     if (!scheduleItem) {
       setFormError('Please check the date and time fields before saving.');
       return;
@@ -2435,6 +2458,9 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
     const dateSet = new Set<string>([TODAY_ISO, selectedDate]);
     for (let day = 1; day <= daysInMonth; day++) {
       dateSet.add(toISODate(new Date(currentYear, currentMonth, day)));
+    }
+    for (let offset = -7; offset <= 31; offset++) {
+      dateSet.add(addDaysISO(TODAY_ISO, offset));
     }
 
     const mapped: PdfStudyPlan[] = [];
@@ -3737,15 +3763,13 @@ export default function StudyPlannerScreen({ route }: { route?: AppRoute<'StudyP
       : plannedMinutes !== null && plannedMinutes > 0
         ? `${plannedMinutes}m`
         : null;
-    const focusedPercentage = occurrence.plannedSeconds && occurrence.plannedSeconds > 0
-      ? Math.round((Math.max(0, occurrence.actualSeconds) / occurrence.plannedSeconds) * 100)
-      : 0;
+    const focusedPercentage = occurrence.progressPercent;
     const focusProgressValue = plannedDisplay
       ? `${actualFocusedDisplay} focused / ${plannedDisplay} planned · ${focusedPercentage}%`
       : `${actualFocusedDisplay} focused / Not set planned · 0%`;
 
     const rows = [];
-    rows.push({ label: 'Date', value: formatFullDate(plan.date) });
+    rows.push({ label: 'Date', value: formatFullDate(occurrence.date) });
     if (plan.category === 'vacation' && plan.endDate && plan.endDate !== plan.date) {
       rows.push({ label: 'End Date', value: formatFullDate(plan.endDate) });
     }

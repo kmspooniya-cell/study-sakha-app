@@ -444,13 +444,17 @@ export const styles = StyleSheet.create({
     flex: 1,
   },
   confirmSheetContainer: {
+    width: '100%',
     maxHeight: '90%',
-    marginTop: 56,
     borderTopLeftRadius: 24,
     borderTopRightRadius: 24,
     borderTopWidth: 1,
     overflow: 'hidden',
     flexShrink: 1,
+  },
+  sheetScrollWrap: {
+    flexShrink: 1,
+    minHeight: 0,
   },
   confirmSheetHeader: {
     paddingTop: 10,
