@@ -117,8 +117,8 @@ jest.mock('../lib/supabase', () => ({
 }));
 
 jest.mock('../lib/studyFriends', () => ({
-  getStudyDirectConversation: (...args: any[]) => mockGetConversation(...args),
-  getStudyDirectMessages: (...args: any[]) => mockGetMessages(...args),
+  getStudyDirectConversation: (...args: unknown[]) => mockGetConversation(...(args as [])),
+  getStudyDirectMessages: (...args: unknown[]) => mockGetMessages(...(args as [])),
   sendStudyDirectMessage: (args: { conversationId: string; message: string }) => mockSendMessage(args),
   blockStudyUser: jest.fn(async () => undefined),
 }));

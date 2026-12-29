@@ -526,7 +526,8 @@ describe('Complete Group Settings Integration & Role Enforcement', () => {
     fireEvent.press(ui.getByTestId('settings-row-manage-members'));
     await waitFor(() => expect(ui.getByText('Priya')).toBeTruthy());
     await act(async () => {
-      fireEvent.press(ui.getByText('Co-Leader'));
+      const roleButtons = ui.getAllByText('Co-Leader');
+      fireEvent.press(roleButtons[0]);
     });
     expect(mockManageStudyGroupMembership).toHaveBeenCalledWith({
       groupId: 'grp-leader-1',

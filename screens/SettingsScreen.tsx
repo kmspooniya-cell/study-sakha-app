@@ -4654,7 +4654,12 @@ export function SettingsScreen() {
             <SSDSIcon icon={ChevronLeft} size={20} color="textPrimary" />
           </TouchableOpacity>
         ) : null}
-        <TouchableOpacity onPress={goHome} style={{ flexDirection: 'row', alignItems: 'center', marginRight: 10 }}>
+        <TouchableOpacity
+          accessibilityRole="button"
+          accessibilityLabel="Settings home"
+          onPress={goHome}
+          style={{ flexDirection: 'row', alignItems: 'center', marginRight: 10 }}
+        >
           <View style={[styles.brandIcon, { backgroundColor: activeAccent[600] }]}>
             <SSDSIcon icon={Settings} size={18} color="#ffffff" />
           </View>

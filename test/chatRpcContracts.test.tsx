@@ -2,8 +2,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { beforeEach, describe, expect, it, jest } from '@jest/globals';
 
-const mockRpc = jest.fn();
-const mockSingle = jest.fn();
+const mockRpc = jest.fn<(...args: unknown[]) => Promise<{ data: unknown; error: unknown }>>();
+const mockSingle = jest.fn<() => Promise<{ data: unknown; error: unknown }>>();
 
 jest.mock('../lib/supabase', () => ({
   supabaseConfigured: true,

@@ -33,21 +33,21 @@ jest.mock('react-native-reanimated', () => {
 });
 
 jest.mock('react-native-gesture-handler', () => {
-  const chain: Record<string, (cb?: (...args: never[]) => void) => unknown> = {
+  const chain = {
     minDistance: () => chain,
-    onStart: (cb) => {
+    onStart: (cb?: () => void) => {
       mockPanCallbacks.onStart = cb;
       return chain;
     },
-    onUpdate: (cb) => {
+    onUpdate: (cb?: (event: { translationX: number; translationY: number }) => void) => {
       mockPanCallbacks.onUpdate = cb;
       return chain;
     },
-    onEnd: (cb) => {
+    onEnd: (cb?: () => void) => {
       mockPanCallbacks.onEnd = cb;
       return chain;
     },
-    onFinalize: (cb) => {
+    onFinalize: (cb?: () => void) => {
       mockPanCallbacks.onFinalize = cb;
       return chain;
     },

@@ -92,7 +92,7 @@ function FoundationProbe({
       <SSDSScreenContainer>
         <SSDSSectionContainer>
           <SSDSSectionHeader title="Foundation" subtitle="Phase 2" icon={Home} />
-          <SSDSSurface variant="outlined" padding="md">
+          <SSDSSurface variant="outlined" padding="cardPadding">
             <SSDSStack gap={8}>
               <SSDSRow gap={8}>
                 <SSDSIcon icon={Home} size="md" color="primary" />

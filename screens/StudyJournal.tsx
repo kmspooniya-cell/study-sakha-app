@@ -792,7 +792,8 @@ console.error('StudyJournal save settings error:', err)
 if (!didHydrateRef.current) return;
 onPersist?.(state.entries, state.settings);
 }, [onPersist, settingsKey, state.entries, state.hydrated, state.settings]);
-return <JournalContext.Provider value={{ state, dispatch }}>{children}</JournalContext.Provider>;
+const journalContextValue = useMemo(() => ({ state, dispatch }), [state]);
+return <JournalContext.Provider value={journalContextValue}>{children}</JournalContext.Provider>;
 };
 function useJournalStore() {
 const ctx = useContext(JournalContext);

@@ -6,6 +6,7 @@ import {
   BackHandler,
   Alert,
   Modal,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -69,6 +70,8 @@ function FocusCenterContent({ focus }: { focus: FocusSessionContextValue }) {
     diagnosticState,
     setActiveRoomContext,
     startProtectedSession,
+    togglePause,
+    toggleBreak,
     toggleProtectedPause,
     toggleProtectedBreak,
     resetSession,
@@ -386,7 +389,12 @@ function FocusCenterContent({ focus }: { focus: FocusSessionContextValue }) {
   ]);
 
   const toggleUnifiedPause = useCallback(async () => {
-    if (!sessionRef.current || nativeActionRef.current) return;
+    const current = sessionRef.current;
+    if (!current || nativeActionRef.current) return;
+    if (!current.focusLock?.enabled || Platform.OS !== 'android') {
+      togglePause();
+      return;
+    }
     nativeActionRef.current = true;
     try {
       await toggleProtectedPause();
@@ -396,10 +404,15 @@ function FocusCenterContent({ focus }: { focus: FocusSessionContextValue }) {
     } finally {
       nativeActionRef.current = false;
     }
-  }, [sessionRef, toggleProtectedPause]);
+  }, [sessionRef, togglePause, toggleProtectedPause]);
 
   const toggleUnifiedBreak = useCallback(async () => {
-    if (!sessionRef.current || nativeActionRef.current) return;
+    const current = sessionRef.current;
+    if (!current || nativeActionRef.current) return;
+    if (!current.focusLock?.enabled || Platform.OS !== 'android') {
+      toggleBreak();
+      return;
+    }
     nativeActionRef.current = true;
     try {
       await toggleProtectedBreak();
@@ -409,7 +422,7 @@ function FocusCenterContent({ focus }: { focus: FocusSessionContextValue }) {
     } finally {
       nativeActionRef.current = false;
     }
-  }, [sessionRef, toggleProtectedBreak]);
+  }, [sessionRef, toggleBreak, toggleProtectedBreak]);
 
   if (currentSession && focusTimerController) {
     const _keepUnusedImport = getFocusedMilliseconds;

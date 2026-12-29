@@ -65,25 +65,31 @@ jest.mock('../lib/store', () => ({
     userId ? `${base}:user:${userId}` : base,
 }));
 
-jest.mock('../lib/theme', () => ({
-  useTheme: () => ({
-    scheme: 'light',
-    reduceMotion: true,
-    colors: {
-      brandPrimary: '#2B4C7E',
-      primaryLight: '#EBF1FA',
-      tint: 'rgba(235, 241, 250, 0.85)',
-      brandSecondary: '#2E6F6B',
-      tealTint: '#E7F3F2',
-      brandAccent: '#B87314',
-      accentSoft: '#FDF4E7',
-      bg: '#F7F8FA',
-      surface: '#FFFFFF',
-      surfaceAlt: '#F1F5F9',
-      border: '#E2E7EF',
-    },
-  }),
-}));
+jest.mock('../lib/theme', () => {
+  const actual = jest.requireActual<typeof import('../lib/theme')>('../lib/theme');
+  return {
+    ...actual,
+    useTheme: () => ({
+      scheme: 'light',
+      reduceMotion: true,
+      f: (size: number) => size,
+      colors: {
+        ...actual.lightPalette,
+        brandPrimary: '#2B4C7E',
+        primaryLight: '#EBF1FA',
+        tint: 'rgba(235, 241, 250, 0.85)',
+        brandSecondary: '#2E6F6B',
+        tealTint: '#E7F3F2',
+        brandAccent: '#B87314',
+        accentSoft: '#FDF4E7',
+        bg: '#F7F8FA',
+        surface: '#FFFFFF',
+        surfaceAlt: '#F1F5F9',
+        border: '#E2E7EF',
+      },
+    }),
+  };
+});
 
 jest.mock('../src/services/deviceUsageAnalytics', () => ({
   deviceUsageAnalytics: {

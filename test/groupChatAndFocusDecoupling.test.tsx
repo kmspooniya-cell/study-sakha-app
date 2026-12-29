@@ -73,22 +73,22 @@ const safeMetrics = {
 jest.mock('../lib/supabase', () => {
   const channelMock = {
     on: jest.fn().mockReturnThis(),
-    subscribe: jest.fn((callback) => {
-      if (typeof callback === 'function') callback('SUBSCRIBED', null);
+    subscribe: jest.fn((callback: unknown) => {
+      if (typeof callback === 'function') Function.prototype.call.call(callback, undefined, 'SUBSCRIBED', null);
       return channelMock;
     }),
-    unsubscribe: jest.fn().mockResolvedValue({}),
+    unsubscribe: jest.fn<() => Promise<Record<string, never>>>().mockResolvedValue({}),
   };
   return {
     supabase: {
-      rpc: jest.fn().mockResolvedValue({ data: 'msg-123', error: null }),
+      rpc: jest.fn<() => Promise<{ data: string; error: null }>>().mockResolvedValue({ data: 'msg-123', error: null }),
       from: jest.fn(() => ({
         select: jest.fn().mockReturnThis(),
         insert: jest.fn().mockReturnThis(),
         order: jest.fn().mockReturnThis(),
         limit: jest.fn().mockReturnThis(),
         eq: jest.fn().mockReturnThis(),
-        single: jest.fn().mockResolvedValue({
+        single: jest.fn<() => Promise<{ data: unknown; error: null }>>().mockResolvedValue({
           data: {
             id: 'msg-123',
             group_id: 'grp-test',
@@ -107,7 +107,7 @@ jest.mock('../lib/supabase', () => {
         }),
       })),
       channel: jest.fn(() => channelMock),
-      removeChannel: jest.fn().mockResolvedValue({}),
+      removeChannel: jest.fn<() => Promise<Record<string, never>>>().mockResolvedValue({}),
     },
     assertSupabaseConfigured: jest.fn(),
     supabaseConfigured: true,

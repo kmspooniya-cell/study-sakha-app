@@ -269,7 +269,7 @@ describe('Bottom navigation layout, Dashboard Focus Lock cleanup, and Settings b
     expect(view.getByText('Daily Study Goal')).toBeTruthy();
 
     // Tap the top-left gear button (goHome) while at navLevel 2
-    fireEvent.press(view.getByText('⚙'));
+    fireEvent.press(view.getByLabelText('Settings home'));
 
     const preventDefault = jest.fn();
     for (const listener of beforeRemoveListeners) {

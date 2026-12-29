@@ -82,6 +82,7 @@ jest.mock('@react-navigation/native', () => {
       canGoBack: mockCanGoBack,
       setParams: mockSetParams,
       replace: mockReplace,
+      addListener: jest.fn(() => () => undefined),
     }),
     useRoute: () => ({ params: {} }),
     useFocusEffect: (cb: () => void) => ReactActual.useEffect(cb, [cb]),

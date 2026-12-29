@@ -294,6 +294,8 @@ describe('schedule plan occurrences', () => {
       {
         schemaVersion: 1,
         updatedAt: '2026-12-28T10:00:00.000Z',
+        deviceId: 'device-1',
+        tombstones: {},
         plannerScheduleItems: [
           {
             id: 'sync-1',
@@ -311,6 +313,8 @@ describe('schedule plan occurrences', () => {
       {
         schemaVersion: 1,
         updatedAt: '2026-12-28T09:00:00.000Z',
+        deviceId: 'device-2',
+        tombstones: {},
         plannerScheduleItems: [
           {
             id: 'sync-1',

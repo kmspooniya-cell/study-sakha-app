@@ -44,7 +44,7 @@ describe('WhatsAppComposer', () => {
     };
     const screen = render(<WhatsAppComposer {...props} />);
 
-    fireEvent.press(screen.getByLabelText('Attach file'));
+    fireEvent.press(screen.getByLabelText('Add attachment'));
     fireEvent.press(screen.getByLabelText('Choose photo'));
     fireEvent.press(screen.getByLabelText('Open emoji picker'));
     fireEvent.press(screen.getByLabelText('Start voice message'));

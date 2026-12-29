@@ -159,7 +159,7 @@ describe('FocusLockScreen UI cleanup & feature removal', () => {
     expect(view.getByText('#exam')).toBeTruthy();
     await waitFor(() => {
       const setItem = require('@react-native-async-storage/async-storage').setItem as jest.Mock;
-      expect(setItem.mock.calls.some(([, raw]: [string, string]) => {
+      expect((setItem.mock.calls as [string, string][]).some(([, raw]) => {
         const parsed = JSON.parse(raw);
         return parsed.contentRules?.websiteBlocking === true
           && parsed.contentRules.customUrls.includes('example.com')

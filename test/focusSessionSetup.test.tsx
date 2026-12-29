@@ -503,8 +503,12 @@ describe('shared focus session setup', () => {
     expect(view.getByText('Leave')).toBeTruthy();
     fireEvent.press(view.getByText('Leave'));
     await waitFor(() => expect(mockNavigation.popTo).toHaveBeenCalledWith('DashboardRoot'));
-    expect(mockStore.dispatch).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'recordFocusStudy' }));
-    expect(mockAppendFocusHistory).not.toHaveBeenCalled();
+    expect(mockStore.dispatch).toHaveBeenCalledWith(expect.objectContaining({
+      type: 'recordFocusStudy',
+      seconds: 119,
+      status: 'saved_early',
+    }));
+    expect(mockAppendFocusHistory).toHaveBeenCalledTimes(1);
     jest.clearAllTimers();
     jest.useRealTimers();
   });
@@ -542,8 +546,12 @@ describe('shared focus session setup', () => {
     fireEvent.press(view.getByText('Leave'));
 
     await waitFor(() => expect(mockNavigation.popTo).toHaveBeenCalledWith('Groups'));
-    expect(mockStore.dispatch).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'recordFocusStudy' }));
-    expect(mockAppendFocusHistory).not.toHaveBeenCalled();
+    expect(mockStore.dispatch).toHaveBeenCalledWith(expect.objectContaining({
+      type: 'recordFocusStudy',
+      seconds: 119,
+      status: 'saved_early',
+    }));
+    expect(mockAppendFocusHistory).toHaveBeenCalledTimes(1);
     expect(getGroupRoomFocusActivity()).toBeNull();
     jest.clearAllTimers();
     jest.useRealTimers();
@@ -589,7 +597,7 @@ describe('shared focus session setup', () => {
         session: expect.objectContaining({
           focusedSeconds: 155,
           actualSeconds: 155,
-          status: 'saved_early',
+          status: 'completed',
           subject: 'History',
         }),
       }),
@@ -740,7 +748,7 @@ describe('shared focus session setup', () => {
           taskId: 'scheduled-task',
           subject: 'Polity',
           focusedSeconds: 155,
-          status: 'saved_early',
+          status: 'completed',
           groupId: 'grp-ras-mains',
         }),
       }),
@@ -760,7 +768,7 @@ describe('shared focus session setup', () => {
       taskId: 'scheduled-task',
       subject: 'Polity',
       actualSeconds: 155,
-      status: 'saved_early',
+      status: 'completed',
     }));
     expect(mockStore.dispatch).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'plannerCompletion' }));
     jest.clearAllTimers();

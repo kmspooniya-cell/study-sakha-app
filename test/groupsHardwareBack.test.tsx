@@ -309,7 +309,7 @@ function renderGroups() {
 
 describe('Groups tab Android hardware BackHandler', () => {
   const originalPlatform = Platform.OS;
-  let activeBackHandlers: Array<() => boolean> = [];
+  let activeBackHandlers: Array<(event: never) => boolean | null | undefined> = [];
   let removeMocks: jest.Mock[] = [];
 
   beforeEach(() => {
@@ -341,7 +341,7 @@ describe('Groups tab Android hardware BackHandler', () => {
     expect(activeBackHandlers.length).toBe(1);
     let handled = false;
     act(() => {
-      handled = activeBackHandlers[activeBackHandlers.length - 1]();
+      handled = Boolean(activeBackHandlers[activeBackHandlers.length - 1](undefined as never));
     });
     return handled;
   };

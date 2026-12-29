@@ -67,6 +67,10 @@ export function useNotifications(navigation: Pick<AppNavigation, 'navigate'>) {
   const undoTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pendingArchiveItemsRef = useRef<AppNotification[]>([]);
   const mountedRef = useRef(true);
+  const notificationsRef = useRef(state.notifications);
+  useEffect(() => {
+    notificationsRef.current = state.notifications;
+  }, [state.notifications]);
 
   const setSelectedFilter = useCallback((next: NotificationFilter) => {
     lastSelectedFilter = next;
@@ -128,7 +132,7 @@ export function useNotifications(navigation: Pick<AppNavigation, 'navigate'>) {
           setError(notifRes.error);
         } else {
           if (notifRes.items.length > 0) {
-            const merged = mergeNotificationCollections(state.notifications, notifRes.items);
+            const merged = mergeNotificationCollections(notificationsRef.current, notifRes.items);
             dispatch({ type: 'setNotifications', items: merged });
           }
           setHasMore(notifRes.hasMore);
@@ -148,13 +152,11 @@ export function useNotifications(navigation: Pick<AppNavigation, 'navigate'>) {
         setIsRefreshing(false);
       }
     }
-  }, [dispatch, state.notifications, userId]);
+  }, [dispatch, userId]);
 
   useEffect(() => {
     void syncWithBackend('initial');
-    // Only run initial sync on mount / user switch
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [userId]);
+  }, [syncWithBackend]);
 
   useEffect(() => {
     if (!userId) return undefined;

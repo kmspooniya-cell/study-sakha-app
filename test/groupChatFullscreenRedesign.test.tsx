@@ -344,7 +344,7 @@ describe('Phase 1 Groups & Chat Full-Screen Redesign', () => {
     });
 
     it('renders read-only banner when channel is lockedWrite and sends when writable', () => {
-      const onSend = jest.fn();
+      const onSend = jest.fn<() => void>();
       const { getByTestId, rerender } = render(
         wrap(
           <GroupChatComposer

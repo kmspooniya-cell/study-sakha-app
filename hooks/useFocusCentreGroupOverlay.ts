@@ -6,6 +6,7 @@ import type { ActiveStudyGroup, GroupRoomId } from '../lib/groupRooms';
 import type { ChairState, StudyMember } from '../lib/smartStudyRoomTypes';
 
 const EMPTY_PARTICIPANTS: never[] = [];
+const EMPTY_PARTNER_COUNTS: Record<string, number> = {};
 const noopSetPhase = () => {};
 const noopSendReaction = async () => {};
 
@@ -76,7 +77,7 @@ export function useFocusCentreGroupOverlay({
   currentSession,
   isOnBreak,
   initialGroupId = null,
-  groupPartnerCounts = {},
+  groupPartnerCounts = EMPTY_PARTNER_COUNTS,
   setActiveOverlayGroupId,
 }: UseFocusCentreGroupOverlayParams) {
   const [isGroupOverlayOpen, setIsGroupOverlayOpen] = useState(false);

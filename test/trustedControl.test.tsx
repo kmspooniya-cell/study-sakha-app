@@ -153,10 +153,10 @@ describe('Trusted Control — Security, Dual-Role, Cache Isolation & Native Enfo
       }),
     }));
 
-    let capturedCtx: ReturnType<typeof useTrustedControl> | null = null;
+    const capturedCtx: { current: ReturnType<typeof useTrustedControl> | null } = { current: null };
     const Probe = () => {
-      capturedCtx = useTrustedControl();
-      return <Text>{capturedCtx.isStudentLocked ? 'locked' : 'unlocked'}</Text>;
+      capturedCtx.current = useTrustedControl();
+      return <Text>{capturedCtx.current.isStudentLocked ? 'locked' : 'unlocked'}</Text>;
     };
 
     const { rerender, getByText } = render(
@@ -180,7 +180,7 @@ describe('Trusted Control — Security, Dual-Role, Cache Isolation & Native Enfo
     await waitFor(() => {
       expect(getByText('unlocked')).toBeTruthy();
     });
-    expect(capturedCtx?.authorizations).toEqual([]);
+    expect(capturedCtx.current?.authorizations).toEqual([]);
   });
 
   it('supports reciprocal A <-> B control and blocks student self-revocation and >5 students', async () => {
@@ -219,10 +219,10 @@ describe('Trusted Control — Security, Dual-Role, Cache Isolation & Native Enfo
       }),
     }));
 
-    let capturedCtx: ReturnType<typeof useTrustedControl> | null = null;
+    const capturedCtx: { current: ReturnType<typeof useTrustedControl> | null } = { current: null };
     const Probe = () => {
-      capturedCtx = useTrustedControl();
-      return <Text>{`${capturedCtx.isStudentLocked}:${capturedCtx.managedList.length}`}</Text>;
+      capturedCtx.current = useTrustedControl();
+      return <Text>{`${capturedCtx.current.isStudentLocked}:${capturedCtx.current.managedList.length}`}</Text>;
     };
 
     const { getByText } = render(
@@ -236,7 +236,7 @@ describe('Trusted Control — Security, Dual-Role, Cache Isolation & Native Enfo
     });
 
     // Student A cannot revoke auth_a_b (where B is controller)
-    const studentAttempt = await act(async () => capturedCtx!.revokeControl('auth_a_b'));
+    const studentAttempt = await act(async () => capturedCtx.current!.revokeControl('auth_a_b'));
     expect(studentAttempt).toBeNull();
     expect(mockRpc).not.toHaveBeenCalledWith('revoke_trusted_control', {
       p_authorization_id: 'auth_a_b',
@@ -247,10 +247,10 @@ describe('Trusted Control — Security, Dual-Role, Cache Isolation & Native Enfo
       data: { ...authBtoA, status: 'REVOKED', revoked_at: '2026-12-27T01:00:00.000Z' },
       error: null,
     });
-    const controllerRevoke = await act(async () => capturedCtx!.revokeControl('auth_b_a'));
+    const controllerRevoke = await act(async () => capturedCtx.current!.revokeControl('auth_b_a'));
     expect(controllerRevoke).not.toBeNull();
-    expect(capturedCtx?.isStudentLocked).toBe(true);
-    expect(capturedCtx?.managedList).toHaveLength(0);
+    expect(capturedCtx.current?.isStudentLocked).toBe(true);
+    expect(capturedCtx.current?.managedList).toHaveLength(0);
     expect(MAX_MANAGED_STUDENTS).toBe(5);
     expect(LOCKED_STUDENT_STATES).toContain('CONTROLLER_UNAVAILABLE');
   });
@@ -260,16 +260,18 @@ describe('ConfirmAuthSheetModal — Opening, Safe Area, Scrolling, Acknowledgeme
   const mockStudent: Student = {
     id: 'student-1',
     name: 'Aarav Sharma',
+    shortName: 'Aarav',
     username: '@aarav',
     initials: 'AS',
-    avatarColor: '#2563EB',
+    avatarBg: '#2563EB',
   };
   const mockCandidate: Student = {
     id: 'ctrl-1',
     name: 'Priya Verma',
+    shortName: 'Priya',
     username: '@priya',
     initials: 'PV',
-    avatarColor: '#7C3AED',
+    avatarBg: '#7C3AED',
   };
 
   afterEach(() => {
@@ -353,12 +355,16 @@ describe('ConfirmAuthSheetModal — Opening, Safe Area, Scrolling, Acknowledgeme
 
     const animatedViews = view.UNSAFE_getAllByType(rn.Animated.View);
     const sheetContainer = animatedViews.find((node: { props: { style?: unknown } }) => {
-      const flat = StyleSheet.flatten(node.props.style);
+      const flat = StyleSheet.flatten(node.props.style) as { maxHeight?: number } | undefined;
       return flat && typeof flat.maxHeight === 'number';
     });
     expect(sheetContainer).toBeTruthy();
 
-    const flatSheet = StyleSheet.flatten(sheetContainer!.props.style);
+    const flatSheet = StyleSheet.flatten(sheetContainer!.props.style) as {
+      marginTop?: number;
+      maxHeight?: number;
+      maxWidth?: number;
+    };
     const expectedTopSafe = Math.max(insets.top + 12, 24);
     expect(flatSheet.marginTop).toBeUndefined();
     expect(flatSheet.maxHeight).toBeLessThanOrEqual(height - expectedTopSafe);
@@ -367,7 +373,7 @@ describe('ConfirmAuthSheetModal — Opening, Safe Area, Scrolling, Acknowledgeme
     }
 
     const backdropRoot = view.UNSAFE_getAllByType(rn.View).find((node: { props: { style?: unknown } }) => {
-      const flat = StyleSheet.flatten(node.props.style);
+      const flat = StyleSheet.flatten(node.props.style) as { paddingTop?: number } | undefined;
       return flat && flat.paddingTop === expectedTopSafe;
     });
     expect(backdropRoot).toBeTruthy();

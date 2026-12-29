@@ -1411,18 +1411,14 @@ function ScholarLantern({
   }, []);
 
   const { width: viewportWidth } = useWindowDimensions();
-  const [measuredWidth, setMeasuredWidth] = useState(Math.max(240, viewportWidth || 360));
-  const width = Math.min(Math.round(height * 0.6), Math.max(24, Math.round(measuredWidth * 0.72)));
-  const haloSize = Math.min(Math.round(height * (isAndroid ? 1.3 : 1.15)), Math.max(36, measuredWidth));
+  const availableWidth = Math.max(240, viewportWidth || 360);
+  const width = Math.min(Math.round(height * 0.6), Math.max(24, Math.round(availableWidth * 0.72)));
+  const haloSize = Math.min(Math.round(height * (isAndroid ? 1.3 : 1.15)), Math.max(36, availableWidth));
   const id = (name: string) => `${name}-${uid}`;
 
   return (
     <View
       pointerEvents="none"
-      onLayout={(e) => {
-        const w = e.nativeEvent.layout.width;
-        if (w > 0 && w !== measuredWidth) setMeasuredWidth(w);
-      }}
       style={[styles.centered, { width, height }]}
     >
       {/* Subtle warm ambient radial halo (brightens softly only when triggered) */}

@@ -322,7 +322,14 @@ function SchedulePriorityCard({
   const pingOpacity = ping.interpolate({ inputRange: [0, 0.75, 1], outputRange: [0.85, 0.15, 0] });
 
   return (
-    <Pressable onPress={onPress} onLayout={(event) => setBoxSize(event.nativeEvent.layout)} style={styles.halfCardSlot}>
+    <Pressable
+      onPress={onPress}
+      onLayout={(event) => {
+        const { width, height } = event.nativeEvent.layout;
+        setBoxSize((prev) => (prev.width === width && prev.height === height ? prev : { width, height }));
+      }}
+      style={styles.halfCardSlot}
+    >
       {({ pressed }) => (
         <Animated.View style={[styles.taskCard, { backgroundColor: isActive ? soft : (isDark ? '#1B2622' : '#F4F7F6'), borderColor: isActive ? emerald : pulseBorder, transform: [{ scale: pressed ? 0.98 : 1 }] }]}>
           {!isActive ? (

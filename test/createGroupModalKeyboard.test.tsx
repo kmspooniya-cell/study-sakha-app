@@ -10,6 +10,11 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { ThemeProvider as SSDSRawThemeProvider } from '../study-sakha-design-system-native/src/theme/ThemeProvider';
+
+jest.mock('@react-native-async-storage/async-storage', () =>
+  require('@react-native-async-storage/async-storage/jest/async-storage-mock')
+);
 
 jest.mock('expo-linear-gradient', () => {
   const ReactActual = require('react');
@@ -65,10 +70,12 @@ jest.mock('lucide-react-native', () => {
 });
 
 jest.mock('react-native-safe-area-context', () => {
+  const ReactActual = require('react');
   const { View: RNView } = jest.requireActual<typeof import('react-native')>('react-native');
   return {
     SafeAreaProvider: ({ children }: { children: React.ReactNode }) => children,
     SafeAreaView: RNView,
+    SafeAreaInsetsContext: ReactActual.createContext({ top: 0, right: 0, bottom: 12, left: 0 }),
     useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 12, left: 0 }),
   };
 });
@@ -118,7 +125,9 @@ describe('CreateGroupModal Smooth Keyboard & Bottom-Sheet Responsiveness', () =>
   it('anchors sheet flush to the bottom without KeyboardAvoidingView and places CTA inline inside ScrollView', () => {
     const view = render(
       <SafeAreaProvider initialMetrics={safeMetrics}>
-        <CreateGroupModal visible={true} onClose={jest.fn()} onCreateGroup={jest.fn()} isDark={false} />
+        <SSDSRawThemeProvider disablePersistence>
+          <CreateGroupModal visible={true} onClose={jest.fn()} onCreateGroup={jest.fn<() => void>()} isDark={false} />
+        </SSDSRawThemeProvider>
       </SafeAreaProvider>
     );
 
@@ -158,7 +167,9 @@ describe('CreateGroupModal Smooth Keyboard & Bottom-Sheet Responsiveness', () =>
 
     const view = render(
       <SafeAreaProvider initialMetrics={safeMetrics}>
-        <CreateGroupModal visible={true} onClose={jest.fn()} onCreateGroup={jest.fn()} isDark={false} />
+        <SSDSRawThemeProvider disablePersistence>
+          <CreateGroupModal visible={true} onClose={jest.fn()} onCreateGroup={jest.fn<() => void>()} isDark={false} />
+        </SSDSRawThemeProvider>
       </SafeAreaProvider>
     );
 
@@ -178,7 +189,9 @@ describe('CreateGroupModal Smooth Keyboard & Bottom-Sheet Responsiveness', () =>
 
     const view = render(
       <SafeAreaProvider initialMetrics={safeMetrics}>
-        <CreateGroupModal visible={true} onClose={jest.fn()} onCreateGroup={jest.fn()} isDark={false} />
+        <SSDSRawThemeProvider disablePersistence>
+          <CreateGroupModal visible={true} onClose={jest.fn()} onCreateGroup={jest.fn<() => void>()} isDark={false} />
+        </SSDSRawThemeProvider>
       </SafeAreaProvider>
     );
 
@@ -195,7 +208,9 @@ describe('CreateGroupModal Smooth Keyboard & Bottom-Sheet Responsiveness', () =>
   it('wires returnKeyType next -> Password and done -> blur & dismiss', () => {
     const view = render(
       <SafeAreaProvider initialMetrics={safeMetrics}>
-        <CreateGroupModal visible={true} onClose={jest.fn()} onCreateGroup={jest.fn()} isDark={false} />
+        <SSDSRawThemeProvider disablePersistence>
+          <CreateGroupModal visible={true} onClose={jest.fn()} onCreateGroup={jest.fn<() => void>()} isDark={false} />
+        </SSDSRawThemeProvider>
       </SafeAreaProvider>
     );
 
@@ -220,7 +235,9 @@ describe('CreateGroupModal Smooth Keyboard & Bottom-Sheet Responsiveness', () =>
 
     const view = render(
       <SafeAreaProvider initialMetrics={safeMetrics}>
-        <CreateGroupModal visible={true} onClose={jest.fn()} onCreateGroup={jest.fn()} isDark={false} />
+        <SSDSRawThemeProvider disablePersistence>
+          <CreateGroupModal visible={true} onClose={jest.fn()} onCreateGroup={jest.fn<() => void>()} isDark={false} />
+        </SSDSRawThemeProvider>
       </SafeAreaProvider>
     );
 
@@ -281,7 +298,9 @@ describe('CreateGroupModal Smooth Keyboard & Bottom-Sheet Responsiveness', () =>
   it('dismisses keyboard when tapping header, opening sub-picker, or switching steps', () => {
     const view = render(
       <SafeAreaProvider initialMetrics={safeMetrics}>
-        <CreateGroupModal visible={true} onClose={jest.fn()} onCreateGroup={jest.fn()} isDark={false} />
+        <SSDSRawThemeProvider disablePersistence>
+          <CreateGroupModal visible={true} onClose={jest.fn()} onCreateGroup={jest.fn<() => void>()} isDark={false} />
+        </SSDSRawThemeProvider>
       </SafeAreaProvider>
     );
 
@@ -327,7 +346,9 @@ describe('CreateGroupModal Smooth Keyboard & Bottom-Sheet Responsiveness', () =>
   it('keeps Step 1 TextInputs free of ancestor Pressable dismiss wrappers and accepts text input', () => {
     const view = render(
       <SafeAreaProvider initialMetrics={safeMetrics}>
-        <CreateGroupModal visible={true} onClose={jest.fn()} onCreateGroup={jest.fn<() => void>()} isDark={false} />
+        <SSDSRawThemeProvider disablePersistence>
+          <CreateGroupModal visible={true} onClose={jest.fn()} onCreateGroup={jest.fn<() => void>()} isDark={false} />
+        </SSDSRawThemeProvider>
       </SafeAreaProvider>
     );
 
