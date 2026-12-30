@@ -209,7 +209,7 @@ class FocusLockModule(private val reactContext: ReactApplicationContext) : React
         putBoolean("blockingActivityLaunchFailed", FocusLockAccessibilityService.instance?.blockingActivityLaunchFailed == true)
         putBoolean("appBlockingActive", serviceConnected && (active != null || manualEnabled || scheduledEnabled))
         putBoolean("focusSessionActive", active != null)
-        active?.optString("id")?.takeIf { it.isNotBlank() }?.let { putString("activeSessionId", it) }
+        active?.getString("id")?.takeIf { it.isNotBlank() }?.let { putString("activeSessionId", it) }
         putBoolean("protectionIntegrity", serviceConnected && (active != null || manualEnabled || scheduledEnabled))
         putInt("blockedAttemptsToday", blockedAttemptsToday())
         putMap("activeSession", active)
