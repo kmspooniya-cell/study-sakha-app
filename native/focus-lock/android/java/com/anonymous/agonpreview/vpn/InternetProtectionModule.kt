@@ -29,7 +29,7 @@ class InternetProtectionModule(private val reactContext: ReactApplicationContext
   @ReactMethod fun requestVpnPermission(promise: Promise) {
     val intent = VpnService.prepare(reactContext)
     if (intent == null) { FocusInternetVpnService.clearDisconnectedFlag(); promise.resolve(true); return }
-    val activity = currentActivity ?: run { promise.resolve(false); return }
+    val activity = reactApplicationContext.currentActivity ?: run { promise.resolve(false); return }
     pending?.resolve(false); pending = promise
     try { activity.startActivityForResult(intent, REQUEST_CODE) } catch (e: Exception) { pending = null; promise.reject("VPN_PREPARE_ERROR", e.message, e) }
   }
@@ -45,8 +45,8 @@ class InternetProtectionModule(private val reactContext: ReactApplicationContext
   }
   @ReactMethod fun addListener(eventName: String) {}
   @ReactMethod fun removeListeners(count: Int) {}
-  override fun onActivityResult(activity: Activity?, requestCode: Int, resultCode: Int, data: Intent?) { if (requestCode == REQUEST_CODE) { val granted = resultCode == Activity.RESULT_OK; if (granted) FocusInternetVpnService.clearDisconnectedFlag(); pending?.resolve(granted); pending = null } }
-  override fun onNewIntent(intent: Intent?) {}
+  override fun onActivityResult(activity: Activity, requestCode: Int, resultCode: Int, data: Intent?) { if (requestCode == REQUEST_CODE) { val granted = resultCode == Activity.RESULT_OK; if (granted) FocusInternetVpnService.clearDisconnectedFlag(); pending?.resolve(granted); pending = null } }
+  override fun onNewIntent(intent: Intent) {}
   private fun status(): WritableMap = Arguments.createMap().apply { putBoolean("vpnPermissionGranted", VpnService.prepare(reactContext) == null); putBoolean("vpnRunning", FocusInternetVpnService.isRunning); putBoolean("vpnDisconnected", FocusInternetVpnService.wasRevokedOrDisconnected || VpnService.prepare(reactContext) != null); putInt("activeBlockedCount", FocusInternetVpnService.activeBlockedPackages.size); putString("selfPackageName", reactContext.packageName) }
   private fun result(permission: Boolean, running: Boolean, disconnected: Boolean, count: Int): WritableMap = Arguments.createMap().apply { putBoolean("vpnPermissionGranted", permission); putBoolean("vpnRunning", running); putBoolean("vpnDisconnected", disconnected); putInt("activeBlockedCount", count) }
 }
