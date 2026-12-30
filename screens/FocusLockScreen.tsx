@@ -104,10 +104,7 @@ import { createDefaultStudentConfig } from '../src/features/trustedControl/const
 import { TrustedControlEntrySection } from '../src/features/trustedControl/components/TrustedControlEntrySection';
 import { LockedSettingDialog } from '../src/features/trustedControl/components/Modals';
 import { useTrustedControlTheme } from '../src/features/trustedControl/theme';
-import {
-  APP_DAILY_LIMIT_PRESETS_MINS,
-  formatUsageDuration,
-} from '../lib/focusLockUsageLimits';
+import { formatUsageDuration } from '../lib/focusLockUsageLimits';
 import {
   buildPredefinedProfiles,
   resolveEffectiveBlockedPackages,
@@ -117,6 +114,13 @@ import { clearExitPin, isValidExitPin, loadExitPin, saveExitPin, verifyExitPin }
 import { FOCUS_LOCK_STORAGE_KEY, resolveMigratedFocusLockPermissions } from '../lib/focusLockSnapshot';
 import { useTheme, type Palette } from '../lib/theme';
 import { formatFocusClock, useOptionalFocusSession } from '../lib/focusSession';
+import { AppFilterChips } from '../components/AppFilterChips';
+import { DailyLimitBottomSheet } from '../components/DailyLimitBottomSheet';
+import { InternetProtectionCard } from '../components/InternetProtectionCard';
+import { VpnRecoveryModal } from '../components/VpnRecoveryModal';
+import { getVpnStatus, requestAndroidVpnPermission, subscribeVpnStateChanges, syncInternetBlockedPackages } from '../services/internetProtectionBridge';
+import { getAppStatusBadge, getEffectiveInternetBlockedPackages, filterManagedApps } from '../utils/appProtectionHelpers';
+import type { AppFilterType, InternetProtectionState } from '../types/internetProtection';
 import {
   SSDSBadge,
   SSDSButton,
@@ -573,6 +577,10 @@ export function AppSelectionList({
   onToggleApp,
   onCycleAppLimit,
   theme,
+  mode = 'normal',
+  netState,
+  appLimits = {},
+  normalBlockedIds = [],
 }: {
   apps: InstalledApp[];
   selectedAppIds: string[];
@@ -580,6 +588,10 @@ export function AppSelectionList({
   onToggleApp: (id: string) => void;
   onCycleAppLimit?: (app: InstalledApp) => void;
   theme: ThemePalette;
+  mode?: 'normal' | 'focus';
+  netState?: InternetProtectionState;
+  appLimits?: Record<string, number>;
+  normalBlockedIds?: string[];
 }) {
   if (apps.length === 0) {
     return (
@@ -592,8 +604,15 @@ export function AppSelectionList({
     <View style={{ gap: 8 }}>
       {apps.map((app) => {
         const isSelected = selectedAppIds.includes(app.id);
-        const statusText = strategy === 'block' ? (isSelected ? 'Blocked' : 'Allowed') : isSelected ? 'Allowed' : 'Blocked';
-        const isBlockedEffectively = strategy === 'block' ? isSelected : !isSelected;
+        const badge = netState ? getAppStatusBadge({
+          packageName: app.pkg,
+          appName: app.name,
+          normalBlocked: strategy === 'block' ? isSelected : normalBlockedIds.includes(app.pkg),
+          focusBlocked: strategy === 'allow' ? !isSelected : false,
+          dailyLimitMinutes: appLimits[app.pkg] ?? null,
+        }, mode, netState) : null;
+        const statusText = badge?.text ?? (strategy === 'block' ? (isSelected ? 'Blocked' : 'Allowed') : isSelected ? 'Allowed' : 'Blocked');
+        const isBlockedEffectively = badge?.isEffectiveBlocked ?? (strategy === 'block' ? isSelected : !isSelected);
         return (
           <View
             key={app.id}
@@ -614,7 +633,7 @@ export function AppSelectionList({
               }
               trailing={
                 <View style={styles.rowGap6}>
-                  <SSDSBadge variant={isBlockedEffectively ? 'danger' : 'success'} size="sm">{statusText}</SSDSBadge>
+                  <SSDSBadge variant={badge?.tone === 'amber' ? 'warning' : badge?.tone === 'blue' ? 'info' : isBlockedEffectively ? 'danger' : 'success'} size="sm">{statusText}</SSDSBadge>
                   <View
                     testID={`app-checkbox-${app.id}`}
                     accessibilityState={{ checked: isSelected }}
@@ -642,7 +661,7 @@ export function AppSelectionList({
                 style={[styles.quickFilterChip, { backgroundColor: theme.surfaceElevated }]}
                 textStyle={{ fontSize: 10, fontWeight: '700', color: theme.textSecondary }}
               >
-                Set Daily Limit
+                {appLimits[app.pkg] ? `${appLimits[app.pkg]}m / day` : 'Set Daily Limit'}
               </SSDSButton>
             )}
           </View>
@@ -1357,6 +1376,10 @@ export default function FocusLockScreen() {
   const [normalBlockedApps, setNormalBlockedApps] = useState<string[]>([]);
   const [focusAllowedApps, setFocusAllowedApps] = useState<string[]>([]);
   const [appSearch, setAppSearch] = useState<string>('');
+  const [appFilter, setAppFilter] = useState<AppFilterType>('all');
+  const [internetProtectionEnabled, setInternetProtectionEnabled] = useState(false);
+  const [vpnState, setVpnState] = useState<InternetProtectionState>({ enabled: false, vpnPermissionGranted: false, vpnRunning: false, vpnDisconnected: false, activeBlockedCount: 0 });
+  const [showVpnRecovery, setShowVpnRecovery] = useState(false);
 
   // Strict Mode State
   const [strictLevel, setStrictLevel] = useState<number>(2);
@@ -1512,6 +1535,7 @@ export default function FocusLockScreen() {
           selectedAppIds: string[]; appStrategy: AppStrategy; selectedModeId: string;
           activeProfileId: string; customProfiles: FocusLockProfile[];
           appLimits: Record<string, number>;
+          internetProtectionEnabled?: boolean;
           strictLevel: number; strictConfig: Partial<StrictConfig>;
           dailyIntention: string; focusPoints: number;
           scheduledProtectionEnabled: boolean;
@@ -1551,6 +1575,7 @@ export default function FocusLockScreen() {
         if (typeof saved.dailyIntention === 'string') setDailyIntention(saved.dailyIntention);
         if (typeof saved.focusPoints === 'number' && Number.isFinite(saved.focusPoints)) setFocusPoints(saved.focusPoints);
         if (typeof saved.scheduledProtectionEnabled === 'boolean') setScheduledProtectionEnabled(saved.scheduledProtectionEnabled);
+        if (typeof saved.internetProtectionEnabled === 'boolean') setInternetProtectionEnabled(saved.internetProtectionEnabled);
         if (saved.contentRules) {
           setContentRules((prev) => ({
             websiteBlocking: typeof saved.contentRules?.websiteBlocking === 'boolean' ? saved.contentRules.websiteBlocking : prev.websiteBlocking,
@@ -1589,6 +1614,7 @@ export default function FocusLockScreen() {
     focusPoints,
     blockedAttemptsToday,
     scheduledProtectionEnabled,
+    internetProtectionEnabled,
     contentRules,
     notifSettings,
     syncPomodoro: strictConfig.syncPomodoro,
@@ -1605,6 +1631,7 @@ export default function FocusLockScreen() {
     focusPoints,
     blockedAttemptsToday,
     scheduledProtectionEnabled,
+    internetProtectionEnabled,
     contentRules,
     notifSettings,
     strictConfig.syncPomodoro,
@@ -1816,11 +1843,13 @@ export default function FocusLockScreen() {
   }, []);
 
   const configuredBlockedPackages = useMemo(
-    () => resolveEffectiveBlockedPackages(allApps, normalBlockedApps, 'block', contentRules.websiteBlocking),
+    () => resolveEffectiveBlockedPackages(allApps, normalBlockedApps, 'block', contentRules.websiteBlocking)
+      .filter((pkg) => pkg !== 'com.anonymous.agonpreview'),
     [allApps, contentRules.websiteBlocking, normalBlockedApps],
   );
   const configuredFocusBlockedPackages = useMemo(
-    () => resolveEffectiveBlockedPackages(allApps, focusAllowedApps, 'allow', false),
+    () => resolveEffectiveBlockedPackages(allApps, focusAllowedApps, 'allow', false)
+      .filter((pkg) => pkg !== 'com.anonymous.agonpreview'),
     [allApps, focusAllowedApps],
   );
   const hasActiveFocusSession = Boolean(
@@ -1830,6 +1859,54 @@ export default function FocusLockScreen() {
     nativeStatus.accessibilityEnabled &&
     nativeStatus.serviceRunning,
   ) || Boolean(focusSession?.session);
+  const managedApps = useMemo(() => allApps.map((app) => ({
+    packageName: app.pkg,
+    appName: app.name,
+    normalBlocked: normalBlockedApps.includes(app.pkg),
+    focusBlocked: !focusAllowedApps.includes(app.pkg),
+    dailyLimitMinutes: appLimits[app.pkg] ?? null,
+    isStudySakha: app.pkg === 'com.anonymous.agonpreview',
+  })), [allApps, appLimits, focusAllowedApps, normalBlockedApps]);
+  const effectiveInternetPackages = useMemo(
+    () => getEffectiveInternetBlockedPackages(managedApps, hasActiveFocusSession),
+    [hasActiveFocusSession, managedApps],
+  );
+  const refreshVpnState = useCallback(async () => {
+    const status = await getVpnStatus();
+    setVpnState((current) => ({ ...current, ...status }));
+  }, []);
+  const syncVpn = useCallback(async (enabled = internetProtectionEnabled) => {
+    if (Platform.OS !== 'android') return;
+    const status = await syncInternetBlockedPackages(effectiveInternetPackages, enabled);
+    setVpnState((current) => ({ ...current, ...status }));
+  }, [effectiveInternetPackages, internetProtectionEnabled]);
+  useEffect(() => {
+    if (!hydrated || hydratedUserId !== (focusLockUserId ?? null)) return;
+    void syncVpn();
+  }, [focusLockUserId, hydrated, hydratedUserId, syncVpn]);
+  useEffect(() => subscribeVpnStateChanges((payload) => setVpnState((current) => ({ ...current, ...payload }))), []);
+  useEffect(() => {
+    const subscription = AppState.addEventListener('change', (next) => { if (next === 'active') void refreshVpnState(); });
+    return () => subscription.remove();
+  }, [refreshVpnState]);
+  const handleInternetToggle = useCallback(async (enabled: boolean) => {
+    setInternetProtectionEnabled(enabled);
+    if (!enabled) { await syncVpn(false); return; }
+    const status = await getVpnStatus();
+    setVpnState((current) => ({ ...current, ...status, enabled: true }));
+    if (!status.vpnPermissionGranted) {
+      const granted = await requestAndroidVpnPermission();
+      if (!granted) return;
+    }
+    await syncVpn(true);
+  }, [syncVpn]);
+  const recoverVpn = useCallback(async () => {
+    const granted = await requestAndroidVpnPermission();
+    if (!granted) return { ok: false, message: 'Android VPN permission is still required.' };
+    const status = await syncInternetBlockedPackages(effectiveInternetPackages, true);
+    setVpnState((current) => ({ ...current, enabled: true, ...status }));
+    return { ok: status.vpnPermissionGranted && !status.vpnDisconnected, message: status.vpnRunning ? 'Internet protection is active again.' : 'Android did not start the VPN tunnel.' };
+  }, [effectiveInternetPackages]);
   const isFocusTimerRunning = Boolean(
     (focusSession?.session && focusSession.isRunning) ||
     nativeStatus?.activeSession?.status === 'active',
@@ -1948,6 +2025,7 @@ export default function FocusLockScreen() {
   };
 
   const handleToggleApp = (appId: string) => {
+    if (appId === 'com.anonymous.agonpreview') return;
     if (appProfileMode === 'normal') {
       setNormalBlockedApps((prev) => (prev.includes(appId) ? prev.filter((id) => id !== appId) : [...prev, appId]));
       return;
@@ -1955,15 +2033,14 @@ export default function FocusLockScreen() {
     setFocusAllowedApps((prev) => (prev.includes(appId) ? prev.filter((id) => id !== appId) : [...prev, appId]));
   };
 
-  const handleSetAppLimit = (app: InstalledApp, limitMins: number) => {
+  const handleSetAppLimit = (app: InstalledApp, limitMins: number | null) => {
     setAppLimits((previous) => {
       const next = { ...previous };
-      if (limitMins <= 0) delete next[app.pkg];
+      if (limitMins === null || limitMins <= 0) delete next[app.pkg];
       else next[app.pkg] = limitMins;
       return next;
     });
     setLimitTargetApp(null);
-    showToast(limitMins > 0 ? `${app.name} daily limit set to ${limitMins}m` : `${app.name} daily limit removed`);
   };
 
   const handleRequestStrictLevel = (lvl: number) => {
@@ -2082,7 +2159,10 @@ export default function FocusLockScreen() {
     ? Math.round((grantedPermsCount / permissionItems.length) * 100)
     : 0;
   const uninstallReadinessPct = Math.round((uninstallProtectionLayers / 3) * 100);
-  const combinedReadinessPct = Math.round((readinessPct + uninstallReadinessPct) / 2);
+  const vpnReady = !internetProtectionEnabled || (vpnState.vpnPermissionGranted && vpnState.vpnRunning && !vpnState.vpnDisconnected);
+  const combinedReadinessPct = internetProtectionEnabled
+    ? Math.round((readinessPct + uninstallReadinessPct + (vpnReady ? 100 : 0)) / 3)
+    : Math.round((readinessPct + uninstallReadinessPct) / 2);
 
   const handleAndroidBack = useCallback((): boolean => {
     if (showPinSetupModal) {
@@ -2105,10 +2185,21 @@ export default function FocusLockScreen() {
   }, [pendingExtremeConfirm, screen, showEmergencyModal, showPinSetupModal]);
 
   const filteredApps = useMemo(() => {
-    const query = appSearch.trim().toLowerCase();
-    if (!query) return allApps;
-    return allApps.filter((a) => `${a.name} ${a.pkg}`.toLowerCase().includes(query));
-  }, [allApps, appSearch]);
+    return filterManagedApps(
+      allApps.map((app) => ({
+        ...app,
+        packageName: app.pkg,
+        appName: app.name,
+        normalBlocked: normalBlockedApps.includes(app.pkg),
+        focusBlocked: !focusAllowedApps.includes(app.pkg),
+        dailyLimitMinutes: appLimits[app.pkg] ?? null,
+        isStudySakha: app.pkg === 'com.anonymous.agonpreview',
+      })),
+      appProfileMode,
+      appSearch,
+      appFilter,
+    );
+  }, [allApps, appFilter, appLimits, appProfileMode, appSearch, focusAllowedApps, normalBlockedApps]);
 
   const renderSubHeader = (title: string, subtitle?: string) => (
     <SSDSScreenHeader
@@ -2262,7 +2353,7 @@ export default function FocusLockScreen() {
                           <View style={styles.flex1}>
                             <SSDSText variant="CardTitle" style={{ color: theme.textPrimary }}>Android Protection Readiness</SSDSText>
                             <Text style={[styles.text10Muted, { color: theme.textMuted, marginTop: 1 }]}>
-                              {grantedPermsCount}/{permissions.length} permissions ready • Uninstall {uninstallProtectionLayers}/3 layers
+                              {grantedPermsCount}/{permissions.length} permissions ready • Uninstall {uninstallProtectionLayers}/3 layers{internetProtectionEnabled ? ` • VPN ${vpnReady ? 'ready' : 'alert'}` : ''}
                             </Text>
                           </View>
                         </View>
@@ -2286,6 +2377,14 @@ export default function FocusLockScreen() {
           <View style={styles.flex1}>
             {renderSubHeader('App Management', 'Choose access one application at a time')}
             <ScrollView contentContainerStyle={styles.scrollBody}>
+              <InternetProtectionCard
+                netState={{ ...vpnState, enabled: internetProtectionEnabled }}
+                normalBlockedCount={normalBlockedApps.length}
+                focusBlockedCount={configuredFocusBlockedPackages.length}
+                onToggleEnabled={(enabled) => { void handleInternetToggle(enabled); }}
+                onPressRetryVpn={() => setShowVpnRecovery(true)}
+                onPressAllowVpn={() => { void requestAndroidVpnPermission().then(refreshVpnState); }}
+              />
               <View style={styles.profileModeRow}>
                 <Pressable
                   testID="app-mode-normal"
@@ -2348,6 +2447,7 @@ export default function FocusLockScreen() {
                 placeholder="Search installed applications..."
                 style={[styles.searchBox, { backgroundColor: theme.cardBg, borderColor: theme.border }]}
               />
+              <AppFilterChips activeFilter={appFilter} onChangeFilter={setAppFilter} dark={theme.isDark} />
 
               <AppSelectionList
                 apps={filteredApps}
@@ -2356,6 +2456,10 @@ export default function FocusLockScreen() {
                 onToggleApp={handleToggleApp}
                 onCycleAppLimit={handleCycleAppLimit}
                 theme={theme}
+                mode={appProfileMode}
+                netState={{ ...vpnState, enabled: internetProtectionEnabled }}
+                appLimits={appLimits}
+                normalBlockedIds={normalBlockedApps}
               />
             </ScrollView>
           </View>
@@ -3081,44 +3185,18 @@ export default function FocusLockScreen() {
         </SSDSSurface>
       </SafeAreaView>
 
-      <Modal visible={limitTargetApp !== null} transparent animationType="fade" onRequestClose={() => setLimitTargetApp(null)}>
-        <View style={styles.modalBackdropCenter}>
-          <View
-            style={[
-              styles.centerModalCard,
-              {
-                backgroundColor: theme.cardBg,
-                borderColor: theme.border,
-                gap: 10,
-                maxHeight: Math.round(height * (isShortViewport ? 0.92 : 0.85)),
-                ...(isTabletOrLarger
-                  ? { maxWidth: 540, width: '100%', alignSelf: 'center', borderRadius: 24 }
-                  : {}),
-              },
-            ]}
-          >
-            <Text style={[styles.textBaseExtraBold, { color: theme.textPrimary }]}>
-              Daily limit · {limitTargetApp?.name}
-            </Text>
-            <Text style={[styles.textXsMutedCenter, { color: theme.textMuted }]}>
-              Choose the daily usage limit for this installed app.
-            </Text>
-            {APP_DAILY_LIMIT_PRESETS_MINS.map((minutes) => (
-              <SSDSButton
-                key={minutes}
-                variant={(appLimits[limitTargetApp?.pkg ?? ''] ?? 0) === minutes ? 'primary' : 'secondary'}
-                fullWidth
-                onPress={() => {
-                  if (limitTargetApp) handleSetAppLimit(limitTargetApp, minutes);
-                }}
-              >
-                {minutes === 0 ? 'No daily limit' : `${minutes} minutes per day`}
-              </SSDSButton>
-            ))}
-            <SSDSButton variant="outline" fullWidth onPress={() => setLimitTargetApp(null)}>Cancel</SSDSButton>
-          </View>
-        </View>
-      </Modal>
+      <DailyLimitBottomSheet
+        visible={limitTargetApp !== null}
+        appName={limitTargetApp?.name ?? ''}
+        currentLimitMinutes={limitTargetApp ? appLimits[limitTargetApp.pkg] ?? null : null}
+        onClose={() => setLimitTargetApp(null)}
+        onSave={(minutes) => { if (limitTargetApp) handleSetAppLimit(limitTargetApp, minutes); }}
+      />
+      <VpnRecoveryModal
+        visible={showVpnRecovery}
+        onClose={() => setShowVpnRecovery(false)}
+        onRunRecovery={recoverVpn}
+      />
 
       {/* Extreme Mode Confirmation Modal */}
       <Modal visible={pendingExtremeConfirm} transparent animationType="fade" onRequestClose={() => setPendingExtremeConfirm(false)}>

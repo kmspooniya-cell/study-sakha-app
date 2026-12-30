@@ -1111,6 +1111,9 @@ export const TrustedControlHubScreen: React.FC = () => {
             : hubTab === 'people_i_control'
               ? renderPeopleIControlTab()
               : renderRequestsTab()}
+          <Text style={{ color: theme.textMuted, fontSize: 11, lineHeight: 16, paddingHorizontal: 18, paddingBottom: 24, marginTop: 8 }}>
+            Trusted Control and Focus Lock protection work together. Trusted Control authorization does not automatically grant Android VPN system privileges.
+          </Text>
         </ScreenAnimatedView>
       </ScrollView>
 

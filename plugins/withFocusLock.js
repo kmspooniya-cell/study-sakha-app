@@ -22,6 +22,7 @@ const KOTLIN_FILES = [
   'DeviceUsageAnalyticsNotificationStore.kt',
   'StudySakhaNotificationListener.kt',
 ];
+const VPN_FILES = ['FocusInternetVpnService.kt', 'InternetProtectionModule.kt', 'InternetProtectionPackage.kt'];
 
 function addUnique(items, item, name) {
   if (!items.some((candidate) => candidate.$?.['android:name'] === name)) items.push(item);
@@ -44,6 +45,12 @@ function withFocusLockSources(config) {
             .replace(/^package com\.anonymous\.agonpreview/m, `package ${packageName}`)
             .replace(/com\.anonymous\.agonpreview\.FOCUS_LOCK_EXPIRED/g, `${packageName}.FOCUS_LOCK_EXPIRED`);
       fs.writeFileSync(path.join(kotlinDestination, fileName), renderedKotlin, 'utf8');
+    }
+    const vpnDestination = path.join(kotlinDestination, 'vpn');
+    fs.mkdirSync(vpnDestination, { recursive: true });
+    for (const fileName of VPN_FILES) {
+      const rawKotlin = fs.readFileSync(path.join(sourceRoot, 'java', 'com', 'anonymous', 'agonpreview', 'vpn', fileName), 'utf8');
+      fs.writeFileSync(path.join(vpnDestination, fileName), rawKotlin.replace(/com\.anonymous\.agonpreview/g, packageName), 'utf8');
     }
 
     const adminSource = path.join(sourceRoot, 'java', 'com', 'anonymous', 'agonpreview', 'admin', 'UninstallProtectionModule.kt');
@@ -98,6 +105,13 @@ function withFocusLockRegistration(config) {
       }
       mod.modResults.contents = mod.modResults.contents.replace(marker, `${marker}\n          add(FocusLockPackage())`);
     }
+    const vpnImport = `import ${packageName}.vpn.InternetProtectionPackage`;
+    if (!mod.modResults.contents.includes(vpnImport)) {
+      mod.modResults.contents = mod.modResults.contents.replace(/(package [^\n]+\n)/, `$1\n${vpnImport}\n`);
+    }
+    if (!mod.modResults.contents.includes('add(InternetProtectionPackage())')) {
+      mod.modResults.contents = mod.modResults.contents.replace(/(add\(FocusLockPackage\(\)\))/, '$1\n          add(InternetProtectionPackage())');
+    }
     if (!mod.modResults.contents.includes('add(UninstallProtectionPackage())')) {
       mod.modResults.contents = mod.modResults.contents.replace(
         /(add\(FocusLockPackage\(\)\))/,
@@ -143,6 +157,7 @@ module.exports = function withFocusLock(config) {
     }
     for (const permission of [
       'android.permission.SYSTEM_ALERT_WINDOW',
+      'android.permission.FOREGROUND_SERVICE',
       'android.permission.FOREGROUND_SERVICE_SPECIAL_USE',
     ]) {
       if (!permissions.some((item) => item.$?.['android:name'] === permission)) {
@@ -186,6 +201,11 @@ module.exports = function withFocusLock(config) {
         'intent-filter': [{ action: [{ $: { 'android:name': 'android.accessibilityservice.AccessibilityService' } }] }],
         'meta-data': [{ $: { 'android:name': 'android.accessibilityservice', 'android:resource': '@xml/focus_lock_service' } }],
       }, '.FocusLockAccessibilityService');
+    addUnique(application.service, {
+      $: { 'android:name': '.vpn.FocusInternetVpnService', 'android:exported': 'false', 'android:foregroundServiceType': 'specialUse', 'android:permission': 'android.permission.BIND_VPN_SERVICE' },
+      'intent-filter': [{ action: [{ $: { 'android:name': 'android.net.VpnService' } }] }],
+      property: [{ $: { 'android:name': 'android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE', 'android:value': 'Local per-app internet blocking during Study Sakha focus control' } }],
+    }, '.vpn.FocusInternetVpnService');
     addUnique(application.service, {
       $: { 'android:name': '.StudySakhaNotificationListener', 'android:label': 'Study Sakha Notification Access', 'android:permission': 'android.permission.BIND_NOTIFICATION_LISTENER_SERVICE', 'android:exported': 'true' },
       'intent-filter': [{ action: [{ $: { 'android:name': 'android.service.notification.NotificationListenerService' } }] }],
