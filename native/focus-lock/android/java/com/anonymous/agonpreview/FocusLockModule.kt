@@ -207,6 +207,10 @@ class FocusLockModule(private val reactContext: ReactApplicationContext) : React
         putBoolean("trustedControlLocked", FocusLockProtectionSources.isTrustedControlLocked(reactContext, activeUserId))
         putBoolean("usageLimitBlockingActive", serviceConnected && FocusLockAccessibilityService.instance?.usageLimitBlockingActive == true)
         putBoolean("blockingActivityLaunchFailed", FocusLockAccessibilityService.instance?.blockingActivityLaunchFailed == true)
+        putBoolean("appBlockingActive", serviceConnected && (active != null || manualEnabled || scheduledEnabled))
+        putBoolean("focusSessionActive", active != null)
+        active?.optString("id")?.takeIf { it.isNotBlank() }?.let { putString("activeSessionId", it) }
+        putBoolean("protectionIntegrity", serviceConnected && (active != null || manualEnabled || scheduledEnabled))
         putInt("blockedAttemptsToday", blockedAttemptsToday())
         putMap("activeSession", active)
       })
@@ -402,6 +406,7 @@ class FocusLockModule(private val reactContext: ReactApplicationContext) : React
         jsonToWritableMap(sessionJson)
       }
       FocusLockAccessibilityService.instance?.refreshLimitsAndRecheck()
+      Log.i("StudySakhaFocusLock", "session_transition=STARTED sessionId=$sessionId trigger=USER_START")
       emit("onBlockingStarted", copyMap(session))
       promise.resolve(session)
     } catch (error: Exception) {
@@ -473,7 +478,10 @@ class FocusLockModule(private val reactContext: ReactApplicationContext) : React
       }
       FocusLockAccessibilityService.instance?.refreshLimitsAndRecheck()
       val payload = jsonToWritableMap(session)
-      if (newlyStopped) emit("onBlockingStopped", copyMap(payload))
+      if (newlyStopped) {
+        Log.i("StudySakhaFocusLock", "session_transition=STOPPED sessionId=${session.optString("id")} trigger=${if (emergencyExit) "EMERGENCY_EXIT" else "USER_STOP"}")
+        emit("onBlockingStopped", copyMap(payload))
+      }
       promise.resolve(payload)
     } catch (error: Exception) { promise.reject("E_STOP_FAILED", "Blocking session could not stop.", error) }
   }

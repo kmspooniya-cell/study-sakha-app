@@ -203,9 +203,12 @@ describe('Focus Lock P1 High-Priority Fixes', () => {
 
   it('calculates Android Protection Readiness dynamically from all 5 real permissions', async () => {
     const view = renderWithSSDS(<FocusLockScreen />);
-    await waitFor(() => expect(view.getByText('100%')).toBeTruthy());
+    // All six permission checks pass, but no uninstall-protection layers are
+    // enabled in this fixture, so the combined readiness is correctly 50%.
+    await waitFor(() => expect(view.getByText('50%')).toBeTruthy());
     await waitFor(() => expect(mockGetBlockingStatus).toHaveBeenCalledTimes(1));
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 1)); });
+    view.unmount();
 
     mockGetBlockingStatus.mockResolvedValueOnce({
       available: true,
@@ -221,7 +224,8 @@ describe('Focus Lock P1 High-Priority Fixes', () => {
     });
 
     const viewPartial = renderWithSSDS(<FocusLockScreen />);
-    await waitFor(() => expect(viewPartial.getByText('33%')).toBeTruthy());
+    // Two of six permission checks pass and uninstall readiness remains 0%.
+    await waitFor(() => expect(viewPartial.getByText('17%')).toBeTruthy());
   });
 
   it('handles nested Hardware Back navigation without taking ownership of a session', async () => {

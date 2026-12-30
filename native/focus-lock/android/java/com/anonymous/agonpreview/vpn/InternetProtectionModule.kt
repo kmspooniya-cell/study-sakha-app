@@ -33,20 +33,33 @@ class InternetProtectionModule(private val reactContext: ReactApplicationContext
     pending?.resolve(false); pending = promise
     try { activity.startActivityForResult(intent, REQUEST_CODE) } catch (e: Exception) { pending = null; promise.reject("VPN_PREPARE_ERROR", e.message, e) }
   }
-  @ReactMethod fun syncBlockedPackages(packages: ReadableArray, enabled: Boolean, promise: Promise) {
+  @ReactMethod fun syncBlockedPackages(packages: ReadableArray, enabled: Boolean, sessionId: String?, promise: Promise) {
     try {
       val list = ArrayList<String>(); for (i in 0 until packages.size()) packages.getString(i)?.let { if (it.isNotBlank() && it != reactContext.packageName) list.add(it) }
-      if (!enabled || list.isEmpty()) { reactContext.startService(Intent(reactContext, FocusInternetVpnService::class.java).setAction(FocusInternetVpnService.ACTION_STOP)); promise.resolve(result(true, false, false, 0)); return }
+      val requestId = FocusInternetVpnService.nextRequestId()
+      if (!enabled || list.isEmpty()) {
+        val stopIntent = Intent(reactContext, FocusInternetVpnService::class.java)
+          .setAction(FocusInternetVpnService.ACTION_STOP)
+          .putExtra(FocusInternetVpnService.EXTRA_REQUEST_ID, requestId)
+          .putExtra(FocusInternetVpnService.EXTRA_TRIGGER, "JS_SYNC_STOP")
+          .putExtra(FocusInternetVpnService.EXTRA_SESSION_ID, sessionId)
+        reactContext.startService(stopIntent)
+        promise.resolve(result(true, FocusInternetVpnService.isRunning.not(), false, 0)); return
+      }
       if (VpnService.prepare(reactContext) != null) { promise.resolve(result(false, false, true, 0)); return }
-      val intent = Intent(reactContext, FocusInternetVpnService::class.java).setAction(FocusInternetVpnService.ACTION_START_OR_UPDATE).putStringArrayListExtra(FocusInternetVpnService.EXTRA_BLOCKED_PACKAGES, list)
+      val intent = Intent(reactContext, FocusInternetVpnService::class.java).setAction(FocusInternetVpnService.ACTION_START_OR_UPDATE)
+        .putExtra(FocusInternetVpnService.EXTRA_REQUEST_ID, requestId)
+        .putExtra(FocusInternetVpnService.EXTRA_TRIGGER, "JS_SYNC_START")
+        .putExtra(FocusInternetVpnService.EXTRA_SESSION_ID, sessionId)
+        .putStringArrayListExtra(FocusInternetVpnService.EXTRA_BLOCKED_PACKAGES, list)
       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) reactContext.startForegroundService(intent) else reactContext.startService(intent)
-      FocusInternetVpnService.clearDisconnectedFlag(); promise.resolve(result(true, true, false, list.size))
+      FocusInternetVpnService.clearDisconnectedFlag(); promise.resolve(result(true, FocusInternetVpnService.isRunning && FocusInternetVpnService.activeBlockedPackages == list.toSet(), false, list.size))
     } catch (e: Exception) { promise.reject("VPN_SYNC_ERROR", e.message, e) }
   }
   @ReactMethod fun addListener(eventName: String) {}
   @ReactMethod fun removeListeners(count: Int) {}
   override fun onActivityResult(activity: Activity, requestCode: Int, resultCode: Int, data: Intent?) { if (requestCode == REQUEST_CODE) { val granted = resultCode == Activity.RESULT_OK; if (granted) FocusInternetVpnService.clearDisconnectedFlag(); pending?.resolve(granted); pending = null } }
   override fun onNewIntent(intent: Intent) {}
-  private fun status(): WritableMap = Arguments.createMap().apply { putBoolean("vpnPermissionGranted", VpnService.prepare(reactContext) == null); putBoolean("vpnRunning", FocusInternetVpnService.isRunning); putBoolean("vpnDisconnected", FocusInternetVpnService.wasRevokedOrDisconnected || VpnService.prepare(reactContext) != null); putInt("activeBlockedCount", FocusInternetVpnService.activeBlockedPackages.size); putString("selfPackageName", reactContext.packageName) }
-  private fun result(permission: Boolean, running: Boolean, disconnected: Boolean, count: Int): WritableMap = Arguments.createMap().apply { putBoolean("vpnPermissionGranted", permission); putBoolean("vpnRunning", running); putBoolean("vpnDisconnected", disconnected); putInt("activeBlockedCount", count) }
+  private fun status(): WritableMap = Arguments.createMap().apply { putBoolean("vpnPermissionGranted", VpnService.prepare(reactContext) == null); putBoolean("vpnRunning", FocusInternetVpnService.isRunning); putBoolean("vpnDisconnected", FocusInternetVpnService.wasRevokedOrDisconnected || VpnService.prepare(reactContext) != null); putInt("activeBlockedCount", FocusInternetVpnService.activeBlockedPackages.size); putBoolean("vpnConnected", FocusInternetVpnService.isRunning && !FocusInternetVpnService.wasRevokedOrDisconnected); putBoolean("networkFilteringReady", FocusInternetVpnService.isRunning && FocusInternetVpnService.activeBlockedPackages.isNotEmpty() && !FocusInternetVpnService.wasRevokedOrDisconnected); putString("protectionState", FocusInternetVpnService.protectionState); putLong("lastSuccessfulVerification", FocusInternetVpnService.lastSuccessfulVerification); FocusInternetVpnService.activeSessionId?.let { putString("activeSessionId", it) }; putString("selfPackageName", reactContext.packageName) }
+  private fun result(permission: Boolean, running: Boolean, disconnected: Boolean, count: Int): WritableMap = Arguments.createMap().apply { putBoolean("vpnPermissionGranted", permission); putBoolean("vpnRunning", running); putBoolean("vpnDisconnected", disconnected); putInt("activeBlockedCount", count); putBoolean("vpnConnected", running && !disconnected); putBoolean("networkFilteringReady", running && count > 0 && !disconnected); putString("protectionState", FocusInternetVpnService.protectionState); putLong("lastSuccessfulVerification", FocusInternetVpnService.lastSuccessfulVerification); FocusInternetVpnService.activeSessionId?.let { putString("activeSessionId", it) } }
 }

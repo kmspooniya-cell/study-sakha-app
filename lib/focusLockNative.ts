@@ -107,6 +107,10 @@ export type BlockingStatus = {
   trustedControlLocked?: boolean;
   usageLimitBlockingActive?: boolean;
   blockingActivityLaunchFailed?: boolean;
+  appBlockingActive?: boolean;
+  focusSessionActive?: boolean;
+  activeSessionId?: string;
+  protectionIntegrity?: boolean;
 };
 
 export type FocusLockSchedule = {

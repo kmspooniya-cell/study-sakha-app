@@ -6,6 +6,7 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.accessibilityservice.AccessibilityService
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.SharedPreferences
 import android.graphics.Color
 import android.graphics.PixelFormat
@@ -67,6 +68,8 @@ class FocusLockAccessibilityService : AccessibilityService() {
   private var returnOverlayUnavailable = false
 
   private val mainHandler = Handler(Looper.getMainLooper())
+  private val screenStateReceiver = FocusLockScreenStateReceiver()
+  private var screenStateReceiverRegistered = false
   private val usageScanExecutor = ThreadPoolExecutor(
     1,
     1,
@@ -111,6 +114,7 @@ class FocusLockAccessibilityService : AccessibilityService() {
     initializationError = null
     var prefs: SharedPreferences? = null
     try {
+      registerScreenStateReceiver()
       val preferences = getSharedPreferences(FocusLockModule.PREFS, MODE_PRIVATE)
       prefs = preferences
       preferences.registerOnSharedPreferenceChangeListener(prefsListener)
@@ -120,6 +124,7 @@ class FocusLockAccessibilityService : AccessibilityService() {
       FocusLockModule.emitGlobal("onServiceStateChanged", serviceStatePayload(connectionState))
       Log.i(TAG, "Accessibility lifecycle=connected limitsCount=${cachedLimits.size}")
     } catch (error: Exception) {
+      unregisterScreenStateReceiver()
       prefs?.let { preferences ->
         try {
           preferences.unregisterOnSharedPreferenceChangeListener(prefsListener)
@@ -133,6 +138,33 @@ class FocusLockAccessibilityService : AccessibilityService() {
       FocusLockModule.emitGlobal("onServiceStateChanged", serviceStatePayload(connectionState, initializationError))
       Log.e(TAG, "Accessibility lifecycle=initialization_failed error=${error.javaClass.simpleName}", error)
     }
+  }
+
+  private fun registerScreenStateReceiver() {
+    if (screenStateReceiverRegistered) return
+    val filter = IntentFilter().apply {
+      addAction(Intent.ACTION_SCREEN_ON)
+      addAction(Intent.ACTION_SCREEN_OFF)
+    }
+    try {
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        registerReceiver(screenStateReceiver, filter, RECEIVER_EXPORTED)
+      } else {
+        @Suppress("DEPRECATION")
+        registerReceiver(screenStateReceiver, filter)
+      }
+      screenStateReceiverRegistered = true
+      Log.i(TAG, "screen_state_receiver=registered source=ACCESSIBILITY_SERVICE")
+    } catch (error: Exception) {
+      Log.w(TAG, "screen_state_receiver=registration_failed error=${error.javaClass.simpleName}")
+    }
+  }
+
+  private fun unregisterScreenStateReceiver() {
+    if (!screenStateReceiverRegistered) return
+    screenStateReceiverRegistered = false
+    runCatching { unregisterReceiver(screenStateReceiver) }
+      .onFailure { error -> Log.w(TAG, "screen_state_receiver=unregister_failed error=${error.javaClass.simpleName}") }
   }
 
   private fun syncCachesFromPrefs() {
@@ -926,6 +958,7 @@ class FocusLockAccessibilityService : AccessibilityService() {
   }
 
   override fun onUnbind(intent: Intent?): Boolean {
+    unregisterScreenStateReceiver()
     clearPickerTransition()
     cancelPendingDepartureRedirect()
     removeReturnButtonOverlay()
@@ -939,6 +972,7 @@ class FocusLockAccessibilityService : AccessibilityService() {
   }
 
   override fun onDestroy() {
+    unregisterScreenStateReceiver()
     clearPickerTransition()
     cancelPendingDepartureRedirect()
     removeReturnButtonOverlay()

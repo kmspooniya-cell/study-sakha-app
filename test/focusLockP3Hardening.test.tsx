@@ -209,7 +209,10 @@ describe('Focus Lock P3 Production Hardening', () => {
     expect(blockingKt).toContain('unregisterOnBackInvokedCallback');
     expect(moduleKt).toContain('fun peekPendingCompletions');
     expect(moduleKt).toContain('fun acknowledgePendingCompletions');
-    expect(moduleKt).not.toContain('iconAsBase64(info)?.let');
+    // App Management relies on icons; keep conversion bounded and release its
+    // temporary bitmap instead of asserting that icon data is absent.
+    expect(moduleKt).toContain('Bitmap.createBitmap(64, 64');
+    expect(moduleKt).toContain('bitmap?.recycle()');
     expect(alarmKt).toContain('StudySakhaFocusLock');
     expect(bootKt).toContain('StudySakhaFocusLock');
   });

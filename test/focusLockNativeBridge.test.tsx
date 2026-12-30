@@ -20,4 +20,22 @@ describe('Focus Lock native bridge contract', () => {
   it('keeps the generated Android module synchronized with its config-plugin template', () => {
     expect(fs.readFileSync(generatedPath, 'utf8')).toBe(fs.readFileSync(templatePath, 'utf8'));
   });
+
+  it('registers screen state dynamically from the accessibility service, not the manifest', () => {
+    const service = fs.readFileSync(
+      path.join(root, 'native/focus-lock/android/java/com/anonymous/agonpreview/FocusLockAccessibilityService.kt'),
+      'utf8',
+    );
+    const receiver = fs.readFileSync(
+      path.join(root, 'native/focus-lock/android/java/com/anonymous/agonpreview/FocusLockScreenStateReceiver.kt'),
+      'utf8',
+    );
+    const plugin = fs.readFileSync(path.join(root, 'plugins/withFocusLock.js'), 'utf8');
+
+    expect(service).toContain('registerReceiver(screenStateReceiver, filter, RECEIVER_EXPORTED)');
+    expect(service).toContain('unregisterReceiver(screenStateReceiver)');
+    expect(receiver).toContain('if (action == Intent.ACTION_SCREEN_ON)');
+    expect(plugin).toContain("receiver.$?.['android:name'] !== '.FocusLockScreenStateReceiver'");
+    expect(plugin).not.toContain("'android:name': 'android.intent.action.SCREEN_ON'");
+  });
 });

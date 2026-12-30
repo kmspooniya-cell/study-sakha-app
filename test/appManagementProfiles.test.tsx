@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import React from 'react';
-import { act, fireEvent, waitFor } from '@testing-library/react-native';
+import { act, fireEvent, waitFor, within } from '@testing-library/react-native';
 import { Platform, StyleSheet } from 'react-native';
 import { afterAll, beforeEach, describe, expect, it, jest } from '@jest/globals';
 import { renderWithSSDS } from './ssdsTestUtils';
@@ -217,29 +217,36 @@ describe('App Management two-profile independent permissions', () => {
 
     // Normal Mode: all apps Allowed by default (unselected)
     expect(view.getByTestId('app-mode-normal').props.accessibilityState).toEqual({ selected: true });
-    expect(view.getAllByText('Allowed')).toHaveLength(3);
-    expect(view.queryByText('Blocked')).toBeNull();
+    for (const appId of ['com.instagram.android', 'com.google.android.apps.docs', 'com.google.android.youtube']) {
+      expect(within(view.getByTestId(`app-row-${appId}`)).getByText('Allowed')).toBeTruthy();
+    }
+    for (const appId of ['com.instagram.android', 'com.google.android.apps.docs', 'com.google.android.youtube']) {
+      expect(within(view.getByTestId(`app-row-${appId}`)).queryByText('Blocked')).toBeNull();
+    }
 
     // Tap Instagram in Normal Mode -> SELECTED / RED / Blocked
     fireEvent.press(view.getByText('Instagram'));
     expect(view.getByTestId('app-checkbox-com.instagram.android').props.accessibilityState).toEqual({ checked: true });
     expect(StyleSheet.flatten(view.getByTestId('app-checkbox-com.instagram.android').props.style).backgroundColor).toBe('#DC2626');
-    expect(view.getAllByText('Blocked')).toHaveLength(1);
-    expect(view.getAllByText('Allowed')).toHaveLength(2);
+    expect(within(view.getByTestId('app-row-com.instagram.android')).getByText('Blocked')).toBeTruthy();
+    expect(within(view.getByTestId('app-row-com.google.android.apps.docs')).getByText('Allowed')).toBeTruthy();
+    expect(within(view.getByTestId('app-row-com.google.android.youtube')).getByText('Allowed')).toBeTruthy();
 
     // Switch to Focus Mode -> ALL apps Blocked by default (unselected), independent of Normal Mode
     fireEvent.press(view.getByTestId('app-mode-focus'));
     expect(view.getByTestId('app-mode-focus').props.accessibilityState).toEqual({ selected: true });
-    expect(view.getAllByText('Blocked')).toHaveLength(3);
-    expect(view.queryByText('Allowed')).toBeNull();
+    for (const appId of ['com.instagram.android', 'com.google.android.apps.docs', 'com.google.android.youtube']) {
+      expect(within(view.getByTestId(`app-row-${appId}`)).getByText('Blocked')).toBeTruthy();
+    }
     expect(view.getByTestId('app-checkbox-com.instagram.android').props.accessibilityState).toEqual({ checked: false });
 
     // Tap Google Docs in Focus Mode -> SELECTED / GREEN / Allowed
     fireEvent.press(view.getByText('Google Docs'));
     expect(view.getByTestId('app-checkbox-com.google.android.apps.docs').props.accessibilityState).toEqual({ checked: true });
     expect(StyleSheet.flatten(view.getByTestId('app-checkbox-com.google.android.apps.docs').props.style).backgroundColor).toBe('#059669');
-    expect(view.getAllByText('Allowed')).toHaveLength(1);
-    expect(view.getAllByText('Blocked')).toHaveLength(2);
+    expect(within(view.getByTestId('app-row-com.google.android.apps.docs')).getByText('Allowed')).toBeTruthy();
+    expect(within(view.getByTestId('app-row-com.instagram.android')).getByText('Blocked')).toBeTruthy();
+    expect(within(view.getByTestId('app-row-com.google.android.youtube')).getByText('Blocked')).toBeTruthy();
 
     // Switching back to Normal Mode preserves Instagram blocked & Google Docs allowed
     fireEvent.press(view.getByTestId('app-mode-normal'));
@@ -249,12 +256,14 @@ describe('App Management two-profile independent permissions', () => {
     // Tapping Instagram again in Normal Mode unselects it (Allowed)
     fireEvent.press(view.getByText('Instagram'));
     expect(view.getByTestId('app-checkbox-com.instagram.android').props.accessibilityState).toEqual({ checked: false });
-    expect(view.getAllByText('Allowed')).toHaveLength(3);
+    for (const appId of ['com.instagram.android', 'com.google.android.apps.docs', 'com.google.android.youtube']) {
+      expect(within(view.getByTestId(`app-row-${appId}`)).getByText('Allowed')).toBeTruthy();
+    }
 
     // Focus Mode selection (Google Docs Allowed) remains completely unaffected!
     fireEvent.press(view.getByTestId('app-mode-focus'));
     expect(view.getByTestId('app-checkbox-com.google.android.apps.docs').props.accessibilityState).toEqual({ checked: true });
-    expect(view.getAllByText('Allowed')).toHaveLength(1);
+    expect(within(view.getByTestId('app-row-com.google.android.apps.docs')).getByText('Allowed')).toBeTruthy();
 
     // Search & Set Daily Limit remain intact
     fireEvent.changeText(view.getByPlaceholderText('Search installed applications...'), 'Docs');
@@ -274,7 +283,7 @@ describe('App Management two-profile independent permissions', () => {
       fireEvent.press(view.getByText('Google Docs'));
     });
     expect(view.getByTestId('app-checkbox-com.google.android.apps.docs').props.accessibilityState).toEqual({ checked: false });
-    expect(view.getAllByText('Blocked')).toHaveLength(1);
+    expect(within(view.getByTestId('app-row-com.google.android.apps.docs')).getByText('Blocked')).toBeTruthy();
   });
 
   it('enforces Focus Allowlist as primary gate over Normal Mode in native Kotlin and focusSession', () => {

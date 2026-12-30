@@ -7,6 +7,11 @@ export interface InternetProtectionState {
   vpnRunning: boolean;
   vpnDisconnected: boolean;
   activeBlockedCount: number;
+  vpnConnected?: boolean;
+  networkFilteringReady?: boolean;
+  protectionState?: string;
+  lastSuccessfulVerification?: number;
+  activeSessionId?: string;
 }
 
 export interface ManagedAppLike {

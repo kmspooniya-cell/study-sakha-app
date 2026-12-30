@@ -311,13 +311,15 @@ describe('Focus Lock Real Blocking, Usage Limits & Profiles Cleanup', () => {
     const limitButtons = view.getAllByText('Set Daily Limit');
     fireEvent.press(limitButtons[0]);
 
-    fireEvent.press(view.getByLabelText('5 minutes per day'));
-    await waitFor(() => expect(mockSetAppUsageLimits).toHaveBeenCalledWith({ 'com.android.chrome': 5 }, 'u1'));
+    fireEvent.press(view.getByText('15 min'));
+    fireEvent.press(view.getByText('Save Daily Limit'));
+    await waitFor(() => expect(mockSetAppUsageLimits).toHaveBeenCalledWith({ 'com.android.chrome': 15 }, 'u1'));
 
     expect(view.queryByText('Turn Off Reminder')).toBeNull();
-    expect(view.queryByText('Daily Limit: 5m')).toBeNull();
-    fireEvent.press(view.getAllByText('Set Daily Limit')[0]);
-    fireEvent.press(view.getByLabelText('No daily limit'));
+    expect(view.getByText('15m / day')).toBeTruthy();
+    fireEvent.press(view.getByText('15m / day'));
+    fireEvent.press(view.getByText('No Limit'));
+    fireEvent.press(view.getByText('Save Daily Limit'));
     await waitFor(() => expect(mockSetAppUsageLimits).toHaveBeenLastCalledWith({}, 'u1'));
   });
 

@@ -630,6 +630,7 @@ export function AppSelectionList({
         return (
           <View
             key={app.id}
+            testID={`app-row-${app.id}`}
             style={[styles.appRow, { backgroundColor: theme.cardBg, borderColor: theme.border, alignItems: 'stretch', gap: 6, padding: 8 }]}
           >
             <SSDSListItem
@@ -1917,17 +1918,17 @@ export default function FocusLockScreen() {
   }, []);
   useEffect(() => {
     if (!hydrated || hydratedUserId !== (focusLockUserId ?? null) || Platform.OS !== 'android' || !focusLockNative?.syncNormalSchedules) return;
-    void focusLockNative.syncNormalSchedules(JSON.stringify({ schedules: normalSchedules, normalBlockedPackages: effectiveNormalBlockedPackages, focusBlockedPackages: configuredFocusBlockedPackages, focusActive: hasActiveFocusSession, internetProtectionEnabled }));
-  }, [configuredFocusBlockedPackages, effectiveNormalBlockedPackages, focusLockUserId, hasActiveFocusSession, hydrated, hydratedUserId, internetProtectionEnabled, normalSchedules]);
+    void focusLockNative.syncNormalSchedules(JSON.stringify({ schedules: normalSchedules, normalBlockedPackages: effectiveNormalBlockedPackages, focusBlockedPackages: configuredFocusBlockedPackages, focusActive: hasActiveFocusSession, activeSessionId: focusSession?.session?.id ?? null, internetProtectionEnabled }));
+  }, [configuredFocusBlockedPackages, effectiveNormalBlockedPackages, focusLockUserId, focusSession?.session?.id, hasActiveFocusSession, hydrated, hydratedUserId, internetProtectionEnabled, normalSchedules]);
   const refreshVpnState = useCallback(async () => {
     const status = await getVpnStatus();
     setVpnState((current) => ({ ...current, ...status }));
   }, []);
   const syncVpn = useCallback(async (enabled = internetProtectionEnabled) => {
     if (Platform.OS !== 'android') return;
-    const status = await syncInternetBlockedPackages(effectiveInternetPackages, enabled);
+    const status = await syncInternetBlockedPackages(effectiveInternetPackages, enabled, focusSession?.session?.id ?? null);
     setVpnState((current) => ({ ...current, ...status }));
-  }, [effectiveInternetPackages, internetProtectionEnabled]);
+  }, [effectiveInternetPackages, focusSession?.session?.id, internetProtectionEnabled]);
   useEffect(() => {
     if (!hydrated || hydratedUserId !== (focusLockUserId ?? null)) return;
     void syncVpn();
@@ -1951,10 +1952,10 @@ export default function FocusLockScreen() {
   const recoverVpn = useCallback(async () => {
     const granted = await requestAndroidVpnPermission();
     if (!granted) return { ok: false, message: 'Android VPN permission is still required.' };
-    const status = await syncInternetBlockedPackages(effectiveInternetPackages, true);
+    const status = await syncInternetBlockedPackages(effectiveInternetPackages, true, focusSession?.session?.id ?? null);
     setVpnState((current) => ({ ...current, enabled: true, ...status }));
     return { ok: status.vpnPermissionGranted && !status.vpnDisconnected, message: status.vpnRunning ? 'Internet protection is active again.' : 'Android did not start the VPN tunnel.' };
-  }, [effectiveInternetPackages]);
+  }, [effectiveInternetPackages, focusSession?.session?.id]);
   const isFocusTimerRunning = Boolean(
     (focusSession?.session && focusSession.isRunning) ||
     nativeStatus?.activeSession?.status === 'active',
@@ -3269,6 +3270,7 @@ export default function FocusLockScreen() {
       </SafeAreaView>
 
       <DailyLimitBottomSheet
+        key={limitTargetApp ? `daily:${limitTargetApp.pkg}:${appLimits[limitTargetApp.pkg] ?? 'none'}` : 'daily:closed'}
         visible={limitTargetApp !== null}
         appName={limitTargetApp?.name ?? ''}
         currentLimitMinutes={limitTargetApp ? appLimits[limitTargetApp.pkg] ?? null : null}
@@ -3276,6 +3278,7 @@ export default function FocusLockScreen() {
         onSave={(minutes) => { if (limitTargetApp) handleSetAppLimit(limitTargetApp, minutes); }}
       />
       <NormalSchedulesBottomSheet
+        key={showNormalSchedules ? 'schedules:open' : 'schedules:closed'}
         visible={showNormalSchedules}
         schedules={normalSchedules}
         onClose={() => setShowNormalSchedules(false)}

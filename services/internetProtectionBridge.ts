@@ -26,9 +26,9 @@ export async function requestAndroidVpnPermission(): Promise<boolean> {
   return InternetProtectionModule.requestVpnPermission();
 }
 
-export async function syncInternetBlockedPackages(packages: string[], enabled: boolean): Promise<VpnStatus> {
+export async function syncInternetBlockedPackages(packages: string[], enabled: boolean, sessionId?: string | null): Promise<VpnStatus> {
   if (!InternetProtectionModule) return unavailable();
-  return InternetProtectionModule.syncBlockedPackages(packages, enabled);
+  return InternetProtectionModule.syncBlockedPackages(packages, enabled, sessionId ?? null);
 }
 
 export function subscribeVpnStateChanges(listener: (payload: VpnStatus & {

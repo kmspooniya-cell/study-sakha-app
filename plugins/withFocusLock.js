@@ -14,6 +14,7 @@ const KOTLIN_FILES = [
   'FocusLockBlockingActivity.kt',
   'FocusLockAlarm.kt',
   'FocusLockBootReceiver.kt',
+  'FocusLockScreenStateReceiver.kt',
   'FocusLockSessionTiming.kt',
   'FocusLockProtectionSources.kt',
   'FocusLockUsageLimits.kt',
@@ -256,6 +257,12 @@ module.exports = function withFocusLock(config) {
           { $: { 'android:name': 'android.intent.action.TIMEZONE_CHANGED' } },
         ] }],
       }, '.FocusLockBootReceiver');
+    // SCREEN_ON/OFF are delivered only to context-registered receivers.
+    // Remove any legacy manifest declaration; the accessibility service owns
+    // one dynamically registered receiver for its own lifecycle.
+    application.receiver = (application.receiver ?? []).filter(
+      (receiver) => receiver.$?.['android:name'] !== '.FocusLockScreenStateReceiver',
+    );
     addUnique(application.receiver ?? [], {
       $: { 'android:name': '.admin.StudySakhaAdminReceiver', 'android:permission': 'android.permission.BIND_DEVICE_ADMIN', 'android:exported': 'true' },
       'meta-data': [{ $: { 'android:name': 'android.app.device_admin', 'android:resource': '@xml/device_admin' } }],

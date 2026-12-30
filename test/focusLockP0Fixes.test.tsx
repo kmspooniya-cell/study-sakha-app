@@ -1,7 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import React from 'react';
-import { act, fireEvent, waitFor } from '@testing-library/react-native';
+import { act, fireEvent, waitFor, within } from '@testing-library/react-native';
 import { renderWithSSDS } from './ssdsTestUtils';
 import { afterAll, beforeEach, describe, expect, it, jest } from '@jest/globals';
 import { Platform } from 'react-native';
@@ -300,7 +300,9 @@ describe('Focus Lock P0 Critical Fixes', () => {
     fireEvent.press(view.getByText('App Selection'));
     await waitFor(() => expect(view.getByText('Instagram')).toBeTruthy());
 
-    expect(view.getByText('Blocked', { exact: true })).toBeTruthy();
+    expect(within(view.getByTestId('app-row-com.instagram.android')).getByText('Blocked', { exact: true })).toBeTruthy();
+    expect(within(view.getByTestId('app-row-com.google.android.youtube')).getByText('Allowed', { exact: true })).toBeTruthy();
+    expect(within(view.getByTestId('app-row-com.ichi2.anki')).getByText('Allowed', { exact: true })).toBeTruthy();
     expect(view.getAllByRole('tab')).toHaveLength(2);
     expect(view.getByRole('tab', { name: 'Normal Mode' })).toBeTruthy();
     expect(view.getByRole('tab', { name: 'Focus Mode' })).toBeTruthy();
@@ -314,13 +316,18 @@ describe('Focus Lock P0 Critical Fixes', () => {
 
     // Toggling YouTube in Normal Mode updates only normalBlockedApps
     fireEvent.press(view.getByText('YouTube'));
-    expect(view.getAllByText('Blocked', { exact: true })).toHaveLength(2);
-    expect(view.getAllByText('Allowed', { exact: true })).toHaveLength(1);
+    expect(within(view.getByTestId('app-row-com.instagram.android')).getByText('Blocked', { exact: true })).toBeTruthy();
+    expect(within(view.getByTestId('app-row-com.google.android.youtube')).getByText('Blocked', { exact: true })).toBeTruthy();
+    expect(within(view.getByTestId('app-row-com.ichi2.anki')).getByText('Allowed', { exact: true })).toBeTruthy();
 
     // Focus Mode remains completely independent (empty allowlist -> all 3 Blocked)
     fireEvent.press(view.getByRole('tab', { name: 'Focus Mode' }));
-    expect(view.getAllByText('Blocked', { exact: true })).toHaveLength(3);
-    expect(view.queryByText('Allowed', { exact: true })).toBeNull();
+    expect(within(view.getByTestId('app-row-com.instagram.android')).getByText('Blocked', { exact: true })).toBeTruthy();
+    expect(within(view.getByTestId('app-row-com.google.android.youtube')).getByText('Blocked', { exact: true })).toBeTruthy();
+    expect(within(view.getByTestId('app-row-com.ichi2.anki')).getByText('Blocked', { exact: true })).toBeTruthy();
+    // The filter chip remains visible; app-row assertions above verify each
+    // app's actual status independently from the chip label.
+    expect(view.getByText('Allowed', { exact: true })).toBeTruthy();
 
     await waitFor(() => expect(mockAsyncStorage.get(`${FOCUS_LOCK_STORAGE_KEY}:user:u1`))
       .toContain('"normalBlockedApps":["com.instagram.android","com.google.android.youtube"]'));
