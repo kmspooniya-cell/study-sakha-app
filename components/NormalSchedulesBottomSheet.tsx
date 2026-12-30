@@ -15,16 +15,9 @@ import {
 } from 'react-native';
 import { Pencil, Trash2 } from 'lucide-react-native';
 import { useAndroidKeyboardOverlap } from '../hooks/useAndroidKeyboardOverlap';
+import { MaterialTimePickerModal } from './MaterialSchedulePickers';
 import type { NormalModeSchedule } from '../types/normalSchedule';
-import { DAY_LETTERS, formatDaysSummary, formatTime12h, isScheduleActiveAt } from '../utils/normalScheduleHelpers';
-
-export interface StudyPlannerTimePickerBridgeProps {
-  visible: boolean;
-  valueHHMM: string;
-  title: string;
-  onConfirmHHMM: (value: string) => void;
-  onCancel: () => void;
-}
+import { DAY_LETTERS, formatDaysSummary, formatTime12h, isScheduleActiveAt, minutesToHHMM, timeToMinutes } from '../utils/normalScheduleHelpers';
 
 type Draft = Omit<NormalModeSchedule, 'id'>;
 
@@ -35,7 +28,6 @@ export function NormalSchedulesBottomSheet({
   onToggleSchedule,
   onSaveSchedule,
   onDeleteSchedule,
-  renderStudyPlannerTimePicker,
 }: {
   visible: boolean;
   schedules: NormalModeSchedule[];
@@ -43,7 +35,6 @@ export function NormalSchedulesBottomSheet({
   onToggleSchedule: (id: string, enabled: boolean) => void;
   onSaveSchedule: (schedule: Draft, editingId?: string) => void;
   onDeleteSchedule: (id: string) => void;
-  renderStudyPlannerTimePicker: (props: StudyPlannerTimePickerBridgeProps) => React.ReactNode;
 }) {
   const [showForm, setShowForm] = useState(false);
   const [editingId, setEditingId] = useState<string | undefined>();
@@ -108,17 +99,7 @@ export function NormalSchedulesBottomSheet({
       : [...current, day].sort((a, b) => a - b),
   );
 
-  const picker = renderStudyPlannerTimePicker({
-    visible: visible && activeField !== null,
-    valueHHMM: activeField === 'end' ? endTime : startTime,
-    title: activeField === 'end' ? 'End Time (Unblock)' : 'Start Time (Block)',
-    onConfirmHHMM: (value) => {
-      if (activeField === 'end') setEndTime(value);
-      else setStartTime(value);
-      setActiveField(null);
-    },
-    onCancel: () => setActiveField(null),
-  });
+  const valueMinutes = timeToMinutes(activeField === 'end' ? endTime : startTime);
 
   const availableHeight = Math.max(1, height - keyboardOverlap - 16);
 
@@ -253,7 +234,18 @@ export function NormalSchedulesBottomSheet({
           </View>
         </KeyboardAvoidingView>
       </Modal>
-      {picker}
+      <MaterialTimePickerModal
+        visible={visible && activeField !== null}
+        target={activeField ?? 'start'}
+        valueMinutes={valueMinutes}
+        onCancel={() => setActiveField(null)}
+        onConfirm={(nextMinutes) => {
+          const value = minutesToHHMM(nextMinutes);
+          if (activeField === 'end') setEndTime(value);
+          else setStartTime(value);
+          setActiveField(null);
+        }}
+      />
     </>
   );
 }

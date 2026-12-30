@@ -1,12 +1,9 @@
 import React from 'react';
-import { Modal, Platform, Pressable, ScrollView, Text, View } from 'react-native';
-import { act, fireEvent, render } from '@testing-library/react-native';
+import { Modal, Platform, ScrollView } from 'react-native';
+import { fireEvent, render } from '@testing-library/react-native';
 import { describe, expect, it, jest } from '@jest/globals';
 import { DailyLimitBottomSheet } from '../components/DailyLimitBottomSheet';
-import {
-  NormalSchedulesBottomSheet,
-  type StudyPlannerTimePickerBridgeProps,
-} from '../components/NormalSchedulesBottomSheet';
+import { NormalSchedulesBottomSheet } from '../components/NormalSchedulesBottomSheet';
 
 jest.mock('lucide-react-native', () => ({
   Pencil: () => null,
@@ -14,9 +11,8 @@ jest.mock('lucide-react-native', () => ({
 }));
 
 describe('App Management bottom sheets', () => {
-  it('reuses one Study Planner picker for both schedule times without closing the parent sheet', () => {
+  it('uses the Study Planner time picker for both fields without closing the schedule sheet', () => {
     const onSaveSchedule = jest.fn();
-    let pickerProps: StudyPlannerTimePickerBridgeProps | undefined;
     const view = render(
       <NormalSchedulesBottomSheet
         visible
@@ -25,32 +21,60 @@ describe('App Management bottom sheets', () => {
         onToggleSchedule={jest.fn()}
         onSaveSchedule={onSaveSchedule}
         onDeleteSchedule={jest.fn()}
-        renderStudyPlannerTimePicker={(props) => {
-          pickerProps = props;
-          return (
-            <View testID="planner-picker-bridge">
-              <Text>{props.visible ? props.title : 'Picker closed'}</Text>
-              <Pressable testID="confirm-planner-time" onPress={() => props.onConfirmHHMM('08:15')} />
-            </View>
-          );
-        }}
       />,
     );
 
     fireEvent.press(view.getByText('+ Add Schedule'));
     fireEvent.press(view.getByLabelText('Choose start time'));
-    expect(pickerProps?.visible).toBe(true);
-    expect(pickerProps?.title).toBe('Start Time (Block)');
-    fireEvent.press(view.getByTestId('confirm-planner-time'));
+    expect(view.getByText('Start Time • Tap hour (minutes open auto)')).toBeTruthy();
+    fireEvent.press(view.getByLabelText('Enter time manually'));
+    fireEvent.changeText(view.getByLabelText('Manual hour'), '8');
+    fireEvent.changeText(view.getByLabelText('Manual minute'), '15');
+    fireEvent.press(view.getByText('AM'));
+    fireEvent.press(view.getAllByText('OK').at(-1)!);
     expect(view.getByText('8:15 AM')).toBeTruthy();
-    expect(view.UNSAFE_getByType(Modal).props.visible).toBe(true);
+    expect(view.UNSAFE_getAllByType(Modal).some((modal) => modal.props.visible)).toBe(true);
 
     fireEvent.press(view.getByLabelText('Choose end time'));
-    expect(pickerProps?.title).toBe('End Time (Unblock)');
-    act(() => pickerProps?.onConfirmHHMM('17:45'));
+    expect(view.getByText('End Time • Tap hour (minutes open auto)')).toBeTruthy();
+    fireEvent.press(view.getByLabelText('Enter time manually'));
+    fireEvent.changeText(view.getByLabelText('Manual hour'), '5');
+    fireEvent.changeText(view.getByLabelText('Manual minute'), '45');
+    fireEvent.press(view.getByText('PM'));
+    fireEvent.press(view.getAllByText('OK').at(-1)!);
     expect(view.getByText('5:45 PM')).toBeTruthy();
-    expect(view.UNSAFE_getByType(Modal).props.visible).toBe(true);
+    expect(view.UNSAFE_getAllByType(Modal).some((modal) => modal.props.visible)).toBe(true);
     expect(onSaveSchedule).not.toHaveBeenCalled();
+
+    fireEvent.changeText(view.getByLabelText('Schedule label'), 'Evening revision');
+    fireEvent.press(view.getByText('Save Schedule'));
+    expect(onSaveSchedule).toHaveBeenCalledWith(expect.objectContaining({ startTime: '08:15', endTime: '17:45', label: 'Evening revision' }), undefined);
+
+    view.rerender(
+      <NormalSchedulesBottomSheet
+        visible
+        schedules={[{ id: 'saved', label: 'Evening revision', startTime: '08:15', endTime: '17:45', days: [1, 3, 5], enabled: true }]}
+        onClose={jest.fn()}
+        onToggleSchedule={jest.fn()}
+        onSaveSchedule={onSaveSchedule}
+        onDeleteSchedule={jest.fn()}
+      />,
+    );
+    fireEvent.press(view.getByLabelText('Edit Evening revision'));
+    fireEvent.press(view.getByLabelText('Choose start time'));
+    fireEvent.press(view.getByLabelText('Enter time manually'));
+    fireEvent.changeText(view.getByLabelText('Manual hour'), '9');
+    fireEvent.changeText(view.getByLabelText('Manual minute'), '30');
+    fireEvent.press(view.getByText('AM'));
+    fireEvent.press(view.getAllByText('OK').at(-1)!);
+    fireEvent.press(view.getByLabelText('Choose end time'));
+    fireEvent.press(view.getByLabelText('Enter time manually'));
+    fireEvent.changeText(view.getByLabelText('Manual hour'), '6');
+    fireEvent.changeText(view.getByLabelText('Manual minute'), '0');
+    fireEvent.press(view.getByText('PM'));
+    fireEvent.press(view.getAllByText('OK').at(-1)!);
+    fireEvent.press(view.getByText('Update'));
+    expect(onSaveSchedule).toHaveBeenLastCalledWith(expect.objectContaining({ startTime: '09:30', endTime: '18:00' }), 'saved');
   });
 
   it('keeps schedule label text and save/cancel controls in a scrollable keyboard-persistent sheet', () => {
@@ -64,7 +88,6 @@ describe('App Management bottom sheets', () => {
         onToggleSchedule={jest.fn()}
         onSaveSchedule={jest.fn()}
         onDeleteSchedule={jest.fn()}
-        renderStudyPlannerTimePicker={() => null}
       />,
     );
     fireEvent.press(view.getByText('+ Add Schedule'));

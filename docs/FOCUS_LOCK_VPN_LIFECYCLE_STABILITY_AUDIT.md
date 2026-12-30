@@ -31,6 +31,17 @@ The VPN uses `addAllowedApplication` for selected package UIDs and drains the TU
 
 ## Changes made
 
+### Schedule time-picker crash regression
+
+- **Source-level root cause:** App Management's Schedule sheet was wired to `NativeTimePicker` / `DateTimePickerAndroid.open`, while Study Planner's working schedule editor uses `MaterialTimePickerModal`. The native picker path was therefore a separate, imperative Android dialog integration presented from inside the Schedule React Native `Modal`, not the Planner picker implementation required for this flow. This mismatch is the confirmed code defect; the exact device exception could not be captured because this environment has no `adb` executable or connected Android device.
+- **Original problematic implementation:** `FocusLockScreen` rendered `NativeTimePicker` on Android and `WebTimePicker` on web through a Schedule-only bridge. Both schedule fields reached that alternate picker path.
+- **Existing component reused:** `NormalSchedulesBottomSheet` now directly mounts the same `MaterialTimePickerModal` imported by `GeminiPlannerSchedule` (Planner schedule editor), using the same `visible`, `target`, `valueMinutes`, `onCancel`, and `onConfirm` props. Existing `timeToMinutes` / `minutesToHHMM` helpers preserve stored `HH:MM` values.
+- **Crash fix details:** Removed the Schedule-only native/web picker bridge and the imperative native picker from this flow. The shared controlled modal is mounted alongside (not in place of) the Schedule sheet, so selecting or cancelling a time only clears the active field and leaves the parent sheet open. Start and End map independently to their respective state values.
+- **Files modified:** `components/NormalSchedulesBottomSheet.tsx`, `screens/FocusLockScreen.tsx`, and `test/appManagementBottomSheets.test.tsx`.
+- **Regression coverage:** The bottom-sheet test opens the actual shared picker for both fields, confirms values, verifies the Schedule Modal remains visible, saves a schedule with the expected `HH:MM` values, reopens it, edits both values, and verifies the edit callback preserves the selected values.
+- **Test results:** `pnpm run lint` passed. Focused Jest (`test/appManagementBottomSheets.test.tsx` and `test/materialSchedulePickers.test.tsx`) passed: 2 suites / 6 tests. `git diff --check` passed. `pnpm run test:ci` first hit the default Node heap limit (exit 134); retrying with a 4 GB heap was terminated with exit 143 after unrelated failures and without a final Jest summary, so the full suite is incomplete.
+- **Device/log status:** No Android device or `adb`/Logcat access is available in this environment; physical-device crash reproduction and back-button verification remain unperformed.
+
 - [FocusInternetVpnService.kt](../native/focus-lock/android/java/com/anonymous/agonpreview/vpn/FocusInternetVpnService.kt)
   - Added monotonic request IDs and stale-command rejection.
   - Made identical starts idempotent.

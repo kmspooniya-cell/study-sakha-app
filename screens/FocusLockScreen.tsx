@@ -119,13 +119,12 @@ import { DailyLimitBottomSheet } from '../components/DailyLimitBottomSheet';
 import { InternetProtectionCard } from '../components/InternetProtectionCard';
 import { VpnRecoveryModal } from '../components/VpnRecoveryModal';
 import { NormalScheduleButton } from '../components/NormalScheduleButton';
-import { NormalSchedulesBottomSheet, type StudyPlannerTimePickerBridgeProps } from '../components/NormalSchedulesBottomSheet';
-import { NativeTimePicker, WebTimePicker } from '../components/NativeSchedulePickers';
+import { NormalSchedulesBottomSheet } from '../components/NormalSchedulesBottomSheet';
 import { getVpnStatus, requestAndroidVpnPermission, subscribeVpnStateChanges, syncInternetBlockedPackages } from '../services/internetProtectionBridge';
 import { getAppStatusBadge, getEffectiveInternetBlockedPackages, filterManagedApps } from '../utils/appProtectionHelpers';
 import type { AppFilterType, InternetProtectionState } from '../types/internetProtection';
 import type { NormalModeSchedule, NormalScheduleRuntimeStatus } from '../types/normalSchedule';
-import { dateToHHMM, evaluateNormalScheduleStatus, hhmmToDate } from '../utils/normalScheduleHelpers';
+import { evaluateNormalScheduleStatus } from '../utils/normalScheduleHelpers';
 import {
   SSDSBadge,
   SSDSButton,
@@ -2097,32 +2096,6 @@ export default function FocusLockScreen() {
       ? current.map((item) => item.id === editingId ? { ...draft, id: editingId } : item)
       : [...current, { ...draft, id: `normal_${Date.now()}_${Math.random().toString(36).slice(2, 8)}` }]);
   }, []);
-  const renderNormalScheduleTimePicker = useCallback((props: StudyPlannerTimePickerBridgeProps) => (<>
-    <NativeTimePicker
-      visible={Platform.OS === 'android' && props.visible}
-      title={props.title}
-      startTime={props.valueHHMM}
-      endTime={props.valueHHMM}
-      range={false}
-      onSave={props.onConfirmHHMM}
-      onCancel={props.onCancel}
-      parseTime={hhmmToDate}
-      formatTime={dateToHHMM}
-    />
-    <WebTimePicker
-      visible={Platform.OS === 'web' && props.visible}
-      title={props.title}
-      mode="single"
-      startTime={props.valueHHMM}
-      endTime={props.valueHHMM}
-      palette={{ card: theme.cardBg, field: theme.surfaceElevated, text: theme.textPrimary, muted: theme.textMuted, blue: theme.indigo, border: theme.border }}
-      onSave={props.onConfirmHHMM}
-      onCancel={props.onCancel}
-      parseTime={hhmmToDate}
-      formatTime={dateToHHMM}
-    />
-    </>), [theme.cardBg, theme.border, theme.indigo, theme.surfaceElevated, theme.textMuted, theme.textPrimary]);
-
   const handleRequestStrictLevel = (lvl: number) => {
     if (lvl === 3 && strictLevel !== 3) {
       setPendingExtremeConfirm(true);
@@ -3285,7 +3258,6 @@ export default function FocusLockScreen() {
         onToggleSchedule={(id, enabled) => setNormalSchedules((current) => current.map((item) => item.id === id ? { ...item, enabled } : item))}
         onSaveSchedule={handleSaveNormalSchedule}
         onDeleteSchedule={(id) => setNormalSchedules((current) => current.filter((item) => item.id !== id))}
-        renderStudyPlannerTimePicker={renderNormalScheduleTimePicker}
       />
       <VpnRecoveryModal
         visible={showVpnRecovery}
