@@ -1,5 +1,7 @@
 package com.anonymous.agonpreview
 
+import com.anonymous.agonpreview.schedule.NormalScheduleManager
+
 import android.app.AppOpsManager
 import android.app.NotificationManager
 import android.app.usage.UsageStatsManager
@@ -261,6 +263,12 @@ class FocusLockModule(private val reactContext: ReactApplicationContext) : React
     } catch (error: Exception) {
       promise.reject("E_SCHEDULED_PROTECTION", error.message ?: "Scheduled protection could not be updated.", error)
     }
+  }
+
+  @ReactMethod
+  fun syncNormalSchedules(schedulesJson: String, promise: Promise) {
+    try { NormalScheduleManager.saveStateJson(reactContext, schedulesJson); NormalScheduleManager.applyBoundary(reactContext); promise.resolve(null) }
+    catch (error: Exception) { promise.reject("E_NORMAL_SCHEDULE", error.message ?: "Normal schedules could not be synchronized.", error) }
   }
 
   @ReactMethod fun openAccessibilitySettings(promise: Promise) = openSettings(Settings.ACTION_ACCESSIBILITY_SETTINGS, promise)

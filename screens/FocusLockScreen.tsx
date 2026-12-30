@@ -118,9 +118,14 @@ import { AppFilterChips } from '../components/AppFilterChips';
 import { DailyLimitBottomSheet } from '../components/DailyLimitBottomSheet';
 import { InternetProtectionCard } from '../components/InternetProtectionCard';
 import { VpnRecoveryModal } from '../components/VpnRecoveryModal';
+import { NormalScheduleButton } from '../components/NormalScheduleButton';
+import { NormalSchedulesBottomSheet, type StudyPlannerTimePickerBridgeProps } from '../components/NormalSchedulesBottomSheet';
+import { NativeTimePicker, WebTimePicker } from '../components/NativeSchedulePickers';
 import { getVpnStatus, requestAndroidVpnPermission, subscribeVpnStateChanges, syncInternetBlockedPackages } from '../services/internetProtectionBridge';
 import { getAppStatusBadge, getEffectiveInternetBlockedPackages, filterManagedApps } from '../utils/appProtectionHelpers';
 import type { AppFilterType, InternetProtectionState } from '../types/internetProtection';
+import type { NormalModeSchedule, NormalScheduleRuntimeStatus } from '../types/normalSchedule';
+import { dateToHHMM, evaluateNormalScheduleStatus, hhmmToDate } from '../utils/normalScheduleHelpers';
 import {
   SSDSBadge,
   SSDSButton,
@@ -581,6 +586,7 @@ export function AppSelectionList({
   netState,
   appLimits = {},
   normalBlockedIds = [],
+  normalScheduleStatus,
 }: {
   apps: InstalledApp[];
   selectedAppIds: string[];
@@ -592,6 +598,7 @@ export function AppSelectionList({
   netState?: InternetProtectionState;
   appLimits?: Record<string, number>;
   normalBlockedIds?: string[];
+  normalScheduleStatus?: NormalScheduleRuntimeStatus;
 }) {
   if (apps.length === 0) {
     return (
@@ -611,8 +618,15 @@ export function AppSelectionList({
           focusBlocked: strategy === 'allow' ? !isSelected : false,
           dailyLimitMinutes: appLimits[app.pkg] ?? null,
         }, mode, netState) : null;
-        const statusText = badge?.text ?? (strategy === 'block' ? (isSelected ? 'Blocked' : 'Allowed') : isSelected ? 'Allowed' : 'Blocked');
-        const isBlockedEffectively = badge?.isEffectiveBlocked ?? (strategy === 'block' ? isSelected : !isSelected);
+        const scheduleInactive = mode === 'normal' && isSelected && Boolean(normalScheduleStatus?.hasEnabledSchedules) && !normalScheduleStatus?.isBlockingActiveNow;
+        const scheduleActive = mode === 'normal' && isSelected && Boolean(normalScheduleStatus?.hasEnabledSchedules) && Boolean(normalScheduleStatus?.isBlockingActiveNow);
+        const scheduleBadge = scheduleInactive
+          ? { text: 'Scheduled • Unblocked', tone: 'blue' as const, isEffectiveBlocked: false }
+          : scheduleActive
+            ? { text: netState?.enabled ? (netState.vpnPermissionGranted && !netState.vpnDisconnected ? 'Auto-Blocked • No Net' : 'Auto-Blocked • Net Unprotected') : 'Auto-Blocked', tone: netState?.enabled && (!netState.vpnPermissionGranted || netState.vpnDisconnected) ? 'amber' as const : 'red' as const, isEffectiveBlocked: true }
+            : null;
+        const statusText = scheduleBadge?.text ?? badge?.text ?? (strategy === 'block' ? (isSelected ? 'Blocked' : 'Allowed') : isSelected ? 'Allowed' : 'Blocked');
+        const isBlockedEffectively = scheduleBadge?.isEffectiveBlocked ?? badge?.isEffectiveBlocked ?? (strategy === 'block' ? isSelected : !isSelected);
         return (
           <View
             key={app.id}
@@ -633,7 +647,7 @@ export function AppSelectionList({
               }
               trailing={
                 <View style={styles.rowGap6}>
-                  <SSDSBadge variant={badge?.tone === 'amber' ? 'warning' : badge?.tone === 'blue' ? 'info' : isBlockedEffectively ? 'danger' : 'success'} size="sm">{statusText}</SSDSBadge>
+                  <SSDSBadge variant={(scheduleBadge?.tone ?? badge?.tone) === 'amber' ? 'warning' : (scheduleBadge?.tone ?? badge?.tone) === 'blue' ? 'info' : isBlockedEffectively ? 'danger' : 'success'} size="sm">{statusText}</SSDSBadge>
                   <View
                     testID={`app-checkbox-${app.id}`}
                     accessibilityState={{ checked: isSelected }}
@@ -1380,6 +1394,9 @@ export default function FocusLockScreen() {
   const [internetProtectionEnabled, setInternetProtectionEnabled] = useState(false);
   const [vpnState, setVpnState] = useState<InternetProtectionState>({ enabled: false, vpnPermissionGranted: false, vpnRunning: false, vpnDisconnected: false, activeBlockedCount: 0 });
   const [showVpnRecovery, setShowVpnRecovery] = useState(false);
+  const [normalSchedules, setNormalSchedules] = useState<NormalModeSchedule[]>([]);
+  const [normalScheduleNowMs, setNormalScheduleNowMs] = useState(Date.now());
+  const [showNormalSchedules, setShowNormalSchedules] = useState(false);
 
   // Strict Mode State
   const [strictLevel, setStrictLevel] = useState<number>(2);
@@ -1539,6 +1556,7 @@ export default function FocusLockScreen() {
           strictLevel: number; strictConfig: Partial<StrictConfig>;
           dailyIntention: string; focusPoints: number;
           scheduledProtectionEnabled: boolean;
+          normalSchedules?: NormalModeSchedule[];
           contentRules: Partial<ContentRules>; notifSettings: NotifSettings; blockedAttemptsToday: number;
         }>;
         const migrated = resolveMigratedFocusLockPermissions(saved);
@@ -1575,6 +1593,9 @@ export default function FocusLockScreen() {
         if (typeof saved.dailyIntention === 'string') setDailyIntention(saved.dailyIntention);
         if (typeof saved.focusPoints === 'number' && Number.isFinite(saved.focusPoints)) setFocusPoints(saved.focusPoints);
         if (typeof saved.scheduledProtectionEnabled === 'boolean') setScheduledProtectionEnabled(saved.scheduledProtectionEnabled);
+        if (Array.isArray(saved.normalSchedules)) {
+          setNormalSchedules(saved.normalSchedules.filter((item): item is NormalModeSchedule => Boolean(item && typeof item.id === 'string' && typeof item.startTime === 'string' && typeof item.endTime === 'string' && Array.isArray(item.days))).map((item) => ({ ...item, label: typeof item.label === 'string' ? item.label : 'Schedule', enabled: item.enabled !== false })));
+        }
         if (typeof saved.internetProtectionEnabled === 'boolean') setInternetProtectionEnabled(saved.internetProtectionEnabled);
         if (saved.contentRules) {
           setContentRules((prev) => ({
@@ -1615,6 +1636,7 @@ export default function FocusLockScreen() {
     blockedAttemptsToday,
     scheduledProtectionEnabled,
     internetProtectionEnabled,
+    normalSchedules,
     contentRules,
     notifSettings,
     syncPomodoro: strictConfig.syncPomodoro,
@@ -1632,6 +1654,7 @@ export default function FocusLockScreen() {
     blockedAttemptsToday,
     scheduledProtectionEnabled,
     internetProtectionEnabled,
+    normalSchedules,
     contentRules,
     notifSettings,
     strictConfig.syncPomodoro,
@@ -1852,6 +1875,14 @@ export default function FocusLockScreen() {
       .filter((pkg) => pkg !== 'com.anonymous.agonpreview'),
     [allApps, focusAllowedApps],
   );
+  const normalScheduleStatus = useMemo(
+    () => evaluateNormalScheduleStatus(normalSchedules, new Date(normalScheduleNowMs)),
+    [normalScheduleNowMs, normalSchedules],
+  );
+  const effectiveNormalBlockedPackages = useMemo(
+    () => normalScheduleStatus.isBlockingActiveNow ? configuredBlockedPackages : [],
+    [configuredBlockedPackages, normalScheduleStatus.isBlockingActiveNow],
+  );
   const hasActiveFocusSession = Boolean(
     nativeStatus?.activeSession &&
     (nativeStatus.activeSession.status === 'active' || nativeStatus.activeSession.status === 'paused') &&
@@ -1868,9 +1899,26 @@ export default function FocusLockScreen() {
     isStudySakha: app.pkg === 'com.anonymous.agonpreview',
   })), [allApps, appLimits, focusAllowedApps, normalBlockedApps]);
   const effectiveInternetPackages = useMemo(
-    () => getEffectiveInternetBlockedPackages(managedApps, hasActiveFocusSession),
-    [hasActiveFocusSession, managedApps],
+    () => getEffectiveInternetBlockedPackages(managedApps.map((app) => ({
+      ...app,
+      normalBlocked: app.normalBlocked && normalScheduleStatus.isBlockingActiveNow,
+    })), hasActiveFocusSession),
+    [hasActiveFocusSession, managedApps, normalScheduleStatus.isBlockingActiveNow],
   );
+  useEffect(() => {
+    const next = normalScheduleStatus.nextTransitionTimestampMs;
+    if (next === null) return undefined;
+    const timer = setTimeout(() => setNormalScheduleNowMs(Date.now()), Math.max(50, next - Date.now() + 500));
+    return () => clearTimeout(timer);
+  }, [normalScheduleStatus.nextTransitionTimestampMs]);
+  useEffect(() => {
+    const subscription = AppState.addEventListener('change', (state) => { if (state === 'active') setNormalScheduleNowMs(Date.now()); });
+    return () => subscription.remove();
+  }, []);
+  useEffect(() => {
+    if (!hydrated || hydratedUserId !== (focusLockUserId ?? null) || Platform.OS !== 'android' || !focusLockNative?.syncNormalSchedules) return;
+    void focusLockNative.syncNormalSchedules(JSON.stringify({ schedules: normalSchedules, normalBlockedPackages: effectiveNormalBlockedPackages, focusBlockedPackages: configuredFocusBlockedPackages, focusActive: hasActiveFocusSession, internetProtectionEnabled }));
+  }, [configuredFocusBlockedPackages, effectiveNormalBlockedPackages, focusLockUserId, hasActiveFocusSession, hydrated, hydratedUserId, internetProtectionEnabled, normalSchedules]);
   const refreshVpnState = useCallback(async () => {
     const status = await getVpnStatus();
     setVpnState((current) => ({ ...current, ...status }));
@@ -1999,9 +2047,9 @@ export default function FocusLockScreen() {
       await focusLockNative?.setActiveUser?.(focusLockUserId ?? 'local-user');
       await focusLockNative?.setManualProtection?.({
         userId: focusLockUserId ?? 'local-user',
-        enabled: configuredBlockedPackages.length > 0,
+        enabled: effectiveNormalBlockedPackages.length > 0,
         strategy: 'block',
-        packageIds: configuredBlockedPackages,
+        packageIds: effectiveNormalBlockedPackages,
       });
       const session = nativeStatus?.activeSession;
       if (session?.status === 'active' && session.userId === (focusLockUserId ?? 'local-user') && focusLockNative.updateActiveSessionApps) {
@@ -2018,7 +2066,7 @@ export default function FocusLockScreen() {
       }
     });
     return () => { active = false; };
-  }, [configuredBlockedPackages, configuredFocusBlockedPackages, focusAllowedApps, focusLockUserId, hydrated, hydratedUserId, nativeStatus?.activeSession, showToast]);
+  }, [configuredFocusBlockedPackages, effectiveNormalBlockedPackages, focusAllowedApps, focusLockUserId, hydrated, hydratedUserId, nativeStatus?.activeSession, showToast]);
 
   const handleCycleAppLimit = (app: InstalledApp) => {
     setLimitTargetApp(app);
@@ -2042,6 +2090,37 @@ export default function FocusLockScreen() {
     });
     setLimitTargetApp(null);
   };
+
+  const handleSaveNormalSchedule = useCallback((draft: Omit<NormalModeSchedule, 'id'>, editingId?: string) => {
+    setNormalSchedules((current) => editingId
+      ? current.map((item) => item.id === editingId ? { ...draft, id: editingId } : item)
+      : [...current, { ...draft, id: `normal_${Date.now()}_${Math.random().toString(36).slice(2, 8)}` }]);
+  }, []);
+  const renderNormalScheduleTimePicker = useCallback((props: StudyPlannerTimePickerBridgeProps) => (<>
+    <NativeTimePicker
+      visible={Platform.OS === 'android' && props.visible}
+      title={props.title}
+      startTime={props.valueHHMM}
+      endTime={props.valueHHMM}
+      range={false}
+      onSave={props.onConfirmHHMM}
+      onCancel={props.onCancel}
+      parseTime={hhmmToDate}
+      formatTime={dateToHHMM}
+    />
+    <WebTimePicker
+      visible={Platform.OS === 'web' && props.visible}
+      title={props.title}
+      mode="single"
+      startTime={props.valueHHMM}
+      endTime={props.valueHHMM}
+      palette={{ card: theme.cardBg, field: theme.surfaceElevated, text: theme.textPrimary, muted: theme.textMuted, blue: theme.indigo, border: theme.border }}
+      onSave={props.onConfirmHHMM}
+      onCancel={props.onCancel}
+      parseTime={hhmmToDate}
+      formatTime={dateToHHMM}
+    />
+    </>), [theme.cardBg, theme.border, theme.indigo, theme.surfaceElevated, theme.textMuted, theme.textPrimary]);
 
   const handleRequestStrictLevel = (lvl: number) => {
     if (lvl === 3 && strictLevel !== 3) {
@@ -2441,12 +2520,15 @@ export default function FocusLockScreen() {
                   </Text>
                 </Pressable>
               </View>
-              <SSDSSearchInput
-                value={appSearch}
-                onChangeText={setAppSearch}
-                placeholder="Search installed applications..."
-                style={[styles.searchBox, { backgroundColor: theme.cardBg, borderColor: theme.border }]}
-              />
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                <SSDSSearchInput
+                  value={appSearch}
+                  onChangeText={setAppSearch}
+                  placeholder="Search installed applications..."
+                  style={[styles.searchBox, { flex: 1, backgroundColor: theme.cardBg, borderColor: theme.border }]}
+                />
+                <NormalScheduleButton visible={appProfileMode === 'normal'} scheduleStatus={normalScheduleStatus} onPress={() => setShowNormalSchedules(true)} />
+              </View>
               <AppFilterChips activeFilter={appFilter} onChangeFilter={setAppFilter} dark={theme.isDark} />
 
               <AppSelectionList
@@ -2460,6 +2542,7 @@ export default function FocusLockScreen() {
                 netState={{ ...vpnState, enabled: internetProtectionEnabled }}
                 appLimits={appLimits}
                 normalBlockedIds={normalBlockedApps}
+                normalScheduleStatus={normalScheduleStatus}
               />
             </ScrollView>
           </View>
@@ -3191,6 +3274,15 @@ export default function FocusLockScreen() {
         currentLimitMinutes={limitTargetApp ? appLimits[limitTargetApp.pkg] ?? null : null}
         onClose={() => setLimitTargetApp(null)}
         onSave={(minutes) => { if (limitTargetApp) handleSetAppLimit(limitTargetApp, minutes); }}
+      />
+      <NormalSchedulesBottomSheet
+        visible={showNormalSchedules}
+        schedules={normalSchedules}
+        onClose={() => setShowNormalSchedules(false)}
+        onToggleSchedule={(id, enabled) => setNormalSchedules((current) => current.map((item) => item.id === id ? { ...item, enabled } : item))}
+        onSaveSchedule={handleSaveNormalSchedule}
+        onDeleteSchedule={(id) => setNormalSchedules((current) => current.filter((item) => item.id !== id))}
+        renderStudyPlannerTimePicker={renderNormalScheduleTimePicker}
       />
       <VpnRecoveryModal
         visible={showVpnRecovery}

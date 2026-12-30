@@ -1,5 +1,7 @@
 package com.anonymous.agonpreview
 
+import com.anonymous.agonpreview.schedule.NormalScheduleManager
+
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -18,6 +20,7 @@ class FocusLockBootReceiver : BroadcastReceiver() {
 
     FocusLockProtectionSources.refreshScheduleBoundary(context)
     FocusLockAccessibilityService.instance?.refreshLimitsAndRecheck()
+    NormalScheduleManager.applyBoundary(context)
 
     synchronized(FocusLockModule.sessionLock) {
       val nextEmergencyElapsed = FocusLockUsageLimits.rebaseEmergencyPassOnBootOrClockChange(context)

@@ -118,6 +118,7 @@ object FocusLockProtectionSources {
 
   fun isPackageBlockedByManual(context: Context, packageId: String, userId: String?): Boolean {
     if (!manualEnabled(context, userId)) return false
+    if (NormalScheduleManager.hasEnabledSchedules(context) && !NormalScheduleManager.isNormalBlockingActiveNow(context)) return false
     val source = readSource(context, MANUAL_KEY) ?: return false
     return isBlockedByRule(source, packageId)
   }

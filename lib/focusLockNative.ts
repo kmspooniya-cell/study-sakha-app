@@ -248,6 +248,7 @@ type FocusLockModule = {
     schedules: FocusLockSchedule[];
     trustedControlSync?: boolean;
   }): Promise<void>;
+  syncNormalSchedules?(schedulesJson: string): Promise<void>;
   suspendAppReminder?(packageId: string, duration: ReminderSuspendDuration): Promise<ReminderSuspensionInfo>;
   clearAppReminderSuspension?(packageId: string): Promise<void>;
   getReminderSuspensions?(): Promise<Record<string, ReminderSuspensionInfo>>;

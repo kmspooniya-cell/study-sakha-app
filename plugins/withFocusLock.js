@@ -23,6 +23,7 @@ const KOTLIN_FILES = [
   'StudySakhaNotificationListener.kt',
 ];
 const VPN_FILES = ['FocusInternetVpnService.kt', 'InternetProtectionModule.kt', 'InternetProtectionPackage.kt'];
+const SCHEDULE_FILES = ['NormalScheduleManager.kt', 'NormalScheduleAlarmReceiver.kt'];
 
 function addUnique(items, item, name) {
   if (!items.some((candidate) => candidate.$?.['android:name'] === name)) items.push(item);
@@ -51,6 +52,12 @@ function withFocusLockSources(config) {
     for (const fileName of VPN_FILES) {
       const rawKotlin = fs.readFileSync(path.join(sourceRoot, 'java', 'com', 'anonymous', 'agonpreview', 'vpn', fileName), 'utf8');
       fs.writeFileSync(path.join(vpnDestination, fileName), rawKotlin.replace(/com\.anonymous\.agonpreview/g, packageName), 'utf8');
+    }
+    const scheduleDestination = path.join(kotlinDestination, 'schedule');
+    fs.mkdirSync(scheduleDestination, { recursive: true });
+    for (const fileName of SCHEDULE_FILES) {
+      const rawKotlin = fs.readFileSync(path.join(sourceRoot, 'java', 'com', 'anonymous', 'agonpreview', 'schedule', fileName), 'utf8');
+      fs.writeFileSync(path.join(scheduleDestination, fileName), rawKotlin.replace(/com\.anonymous\.agonpreview/g, packageName), 'utf8');
     }
 
     const adminSource = path.join(sourceRoot, 'java', 'com', 'anonymous', 'agonpreview', 'admin', 'UninstallProtectionModule.kt');
@@ -236,6 +243,9 @@ module.exports = function withFocusLock(config) {
     addUnique(application.receiver ??= [], {
       $: { 'android:name': '.FocusLockAlarm$Receiver', 'android:exported': 'false' },
     }, '.FocusLockAlarm$Receiver');
+    addUnique(application.receiver ??= [], {
+      $: { 'android:name': '.schedule.NormalScheduleAlarmReceiver', 'android:exported': 'false' },
+    }, '.schedule.NormalScheduleAlarmReceiver');
     const receivers = application.receiver ?? [];
     addUnique(receivers, {
         $: { 'android:name': '.FocusLockBootReceiver', 'android:enabled': 'true', 'android:exported': 'true' },
