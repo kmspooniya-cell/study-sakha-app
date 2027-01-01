@@ -112,6 +112,7 @@ import {
 } from '../lib/focusLockP2Helpers';
 import { clearExitPin, isValidExitPin, loadExitPin, saveExitPin, verifyExitPin } from '../lib/focusLockPin';
 import { FOCUS_LOCK_STORAGE_KEY, resolveMigratedFocusLockPermissions } from '../lib/focusLockSnapshot';
+import { logFocusDiagnostic } from '../lib/focusDiagnostics';
 import { useTheme, type Palette } from '../lib/theme';
 import { formatFocusClock, useOptionalFocusSession } from '../lib/focusSession';
 import { AppFilterChips } from '../components/AppFilterChips';
@@ -1344,6 +1345,7 @@ export default function FocusLockScreen() {
   const [screen, setScreen] = useState<ScreenName>(() => (
     route.params?.showRestriction ? 'restriction' : route.params?.openAllowedApps ? 'apps' : 'home'
   ));
+  const restrictionVisibleRef = useRef<boolean | null>(null);
   const [toastMsg, setToastMsg] = useState<string>('');
   const [saveError, setSaveError] = useState<string | null>(null);
   const [screenNowMs, setScreenNowMs] = useState(() => Date.now());
@@ -1393,6 +1395,7 @@ export default function FocusLockScreen() {
   const [appFilter, setAppFilter] = useState<AppFilterType>('all');
   const [internetProtectionEnabled, setInternetProtectionEnabled] = useState(false);
   const [vpnState, setVpnState] = useState<InternetProtectionState>({ enabled: false, vpnPermissionGranted: false, vpnRunning: false, vpnDisconnected: false, activeBlockedCount: 0 });
+  const vpnSyncFingerprintRef = useRef<string | null>(null);
   const [showVpnRecovery, setShowVpnRecovery] = useState(false);
   const [normalSchedules, setNormalSchedules] = useState<NormalModeSchedule[]>([]);
   const [normalScheduleNowMs, setNormalScheduleNowMs] = useState(Date.now());
@@ -1501,6 +1504,13 @@ export default function FocusLockScreen() {
 
   useLayoutEffect(() => {
     if (route.params?.showRestriction) {
+      logFocusDiagnostic('restriction.route_parameter.received', {
+        sessionId: focusSession?.session?.id ?? nativeStatus?.activeSession?.id ?? null,
+        sessionStatus: focusSession?.session?.phase ?? nativeStatus?.activeSession?.status ?? null,
+        attemptId: route.params.attemptId ?? null,
+        blockedPackageId: route.params.blockedPackageId ?? null,
+        blockedAppName: route.params.blockedAppName ?? null,
+      });
       setScreen('restriction');
       if (route.params.blockedAppName) {
         setLastRedirectNotice(
@@ -1509,8 +1519,12 @@ export default function FocusLockScreen() {
       }
       navigation.setParams({
         showRestriction: undefined,
+        attemptId: undefined,
         blockedPackageId: undefined,
         blockedAppName: undefined,
+      });
+      logFocusDiagnostic('restriction.route_parameter.consumed', {
+        sessionId: focusSession?.session?.id ?? nativeStatus?.activeSession?.id ?? null,
       });
       return;
     }
@@ -1522,6 +1536,7 @@ export default function FocusLockScreen() {
   }, [
     navigation,
     route.params?.blockedAppName,
+    route.params?.blockedPackageId,
     route.params?.openAllowedApps,
     route.params?.showRestriction,
   ]);
@@ -1772,9 +1787,20 @@ export default function FocusLockScreen() {
     return undefined;
   }, [hydrated, refreshNativeState]));
 
-  useEffect(() => subscribeFocusLockEvent('onServiceStateChanged', () => {
-    void refreshNativeState();
-  }), [refreshNativeState]);
+  useEffect(() => {
+    logFocusDiagnostic('native.focus_lock_listener.registered', { event: 'onServiceStateChanged' });
+    const unsubscribe = subscribeFocusLockEvent('onServiceStateChanged', (payload) => {
+      logFocusDiagnostic('native.focus_lock_event', {
+        event: 'onServiceStateChanged',
+        payload: payload && typeof payload === 'object' ? payload as Record<string, unknown> : null,
+      });
+      void refreshNativeState();
+    });
+    return () => {
+      logFocusDiagnostic('native.focus_lock_listener.removed', { event: 'onServiceStateChanged' });
+      unsubscribe();
+    };
+  }, [refreshNativeState]);
 
   useEffect(() => {
     if (!hydrated || hydratedUserId !== (focusLockUserId ?? null) || !nativeLimitsHydrated || Platform.OS !== 'android' || !focusLockNative?.setAppUsageLimits) return;
@@ -1815,6 +1841,31 @@ export default function FocusLockScreen() {
   }, []);
 
   useEffect(() => {
+    const visible = screen === 'restriction';
+    const previous = restrictionVisibleRef.current;
+    if (previous === null || previous !== visible) {
+      logFocusDiagnostic('restriction.visibility.changed', {
+        previous,
+        visible,
+        sessionId: focusSession?.session?.id ?? nativeStatus?.activeSession?.id ?? null,
+        sessionStatus: focusSession?.session?.phase ?? nativeStatus?.activeSession?.status ?? null,
+      });
+      if (visible) {
+        logFocusDiagnostic('restriction.view.presented', {
+          sessionId: focusSession?.session?.id ?? nativeStatus?.activeSession?.id ?? null,
+          sessionStatus: focusSession?.session?.phase ?? nativeStatus?.activeSession?.status ?? null,
+        });
+      }
+      restrictionVisibleRef.current = visible;
+    }
+    logFocusDiagnostic('focus_lock_screen.view_changed', {
+      screen,
+      sessionId: focusSession?.session?.id ?? nativeStatus?.activeSession?.id ?? null,
+      sessionStatus: focusSession?.session?.phase ?? nativeStatus?.activeSession?.status ?? null,
+    });
+  }, [focusSession?.session?.id, focusSession?.session?.phase, nativeStatus?.activeSession?.id, nativeStatus?.activeSession?.status, screen]);
+
+  useEffect(() => {
     void refreshReturnButtonSettings();
     const subscription = AppState.addEventListener('change', (next) => {
       if (next === 'active') void refreshReturnButtonSettings();
@@ -1850,14 +1901,21 @@ export default function FocusLockScreen() {
     return unsub;
   }, [refreshNativeState, showToast]);
 
-  useEffect(() => subscribeFocusLockEvent('onAppRedirected', (payload) => {
-    const appName = payload && typeof payload === 'object' &&
-      typeof (payload as { appName?: unknown }).appName === 'string'
-      ? (payload as { appName: string }).appName
-      : 'This app';
-    setLastRedirectNotice(`${appName} is not allowed during Focus Timer — redirected back to Study Sakha.`);
-    setScreen('restriction');
-  }), []);
+  useEffect(() => {
+    logFocusDiagnostic('focus_lock_screen.mounted', {
+      sessionId: focusSession?.session?.id ?? nativeStatus?.activeSession?.id ?? null,
+      sessionStatus: focusSession?.session?.phase ?? nativeStatus?.activeSession?.status ?? null,
+      initialScreen: screen,
+    });
+    return () => {
+      logFocusDiagnostic('focus_lock_screen.unmounted', {
+        sessionId: focusSession?.session?.id ?? nativeStatus?.activeSession?.id ?? null,
+        sessionStatus: focusSession?.session?.phase ?? nativeStatus?.activeSession?.status ?? null,
+      });
+    };
+    // Mount diagnostics intentionally describe one component lifetime.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   useEffect(() => {
     return () => {
@@ -1922,6 +1980,10 @@ export default function FocusLockScreen() {
   const refreshVpnState = useCallback(async () => {
     const status = await getVpnStatus();
     setVpnState((current) => ({ ...current, ...status }));
+    if (status.vpnRunning && !status.vpnDisconnected) {
+      setInternetProtectionEnabled(true);
+    }
+    return status;
   }, []);
   const syncVpn = useCallback(async (enabled = internetProtectionEnabled) => {
     if (Platform.OS !== 'android') return;
@@ -1930,9 +1992,39 @@ export default function FocusLockScreen() {
   }, [effectiveInternetPackages, focusSession?.session?.id, internetProtectionEnabled]);
   useEffect(() => {
     if (!hydrated || hydratedUserId !== (focusLockUserId ?? null)) return;
-    void syncVpn();
-  }, [focusLockUserId, hydrated, hydratedUserId, syncVpn]);
-  useEffect(() => subscribeVpnStateChanges((payload) => setVpnState((current) => ({ ...current, ...payload }))), []);
+    if (vpnSyncFingerprintRef.current === null) {
+      let active = true;
+      void refreshVpnState().then((status) => {
+        if (!active) return;
+        const enabledFromNative = status.vpnRunning && !status.vpnDisconnected;
+        vpnSyncFingerprintRef.current = JSON.stringify([
+          enabledFromNative || internetProtectionEnabled,
+          focusSession?.session?.id ?? null,
+          [...effectiveInternetPackages].sort(),
+        ]);
+      });
+      return () => { active = false; };
+    }
+    const fingerprint = JSON.stringify([
+      internetProtectionEnabled,
+      focusSession?.session?.id ?? null,
+      [...effectiveInternetPackages].sort(),
+    ]);
+    if (vpnSyncFingerprintRef.current === fingerprint) return;
+    vpnSyncFingerprintRef.current = fingerprint;
+    void syncVpn(internetProtectionEnabled);
+  }, [effectiveInternetPackages, focusLockUserId, focusSession?.session?.id, hydrated, hydratedUserId, internetProtectionEnabled, refreshVpnState, syncVpn]);
+  useEffect(() => {
+    logFocusDiagnostic('native.vpn_listener.registered');
+    const unsubscribe = subscribeVpnStateChanges((payload) => {
+      logFocusDiagnostic('native.vpn_state_event', payload as unknown as Record<string, unknown>);
+      setVpnState((current) => ({ ...current, ...payload }));
+    });
+    return () => {
+      logFocusDiagnostic('native.vpn_listener.removed');
+      unsubscribe();
+    };
+  }, []);
   useEffect(() => {
     const subscription = AppState.addEventListener('change', (next) => { if (next === 'active') void refreshVpnState(); });
     return () => subscription.remove();

@@ -7,13 +7,14 @@ let mockScheme: 'light' | 'dark' = 'light';
 let mockRouteParams: Record<string, unknown> = {};
 const mockDispatch = jest.fn();
 const mockNavigate = jest.fn();
+const mockSetParams = jest.fn();
 
 jest.mock('lucide-react-native', () => new Proxy({}, { get: () => () => null }));
 
 jest.mock('@react-navigation/native', () => {
   const React = require('react');
   const navigation = {
-    setParams: jest.fn(),
+    setParams: (...args: unknown[]) => mockSetParams(...args),
     navigate: (...args: unknown[]) => mockNavigate(...args),
   };
   return {
@@ -87,6 +88,15 @@ jest.mock('../lib/focusLockNative', () => ({
   subscribeFocusLockEvent: () => () => undefined,
 }));
 
+const mockSyncInternetBlockedPackages = jest.fn<(...args: unknown[]) => Promise<unknown>>();
+const mockGetVpnStatus = jest.fn<(...args: unknown[]) => Promise<unknown>>();
+jest.mock('../services/internetProtectionBridge', () => ({
+  getVpnStatus: (...args: unknown[]) => mockGetVpnStatus(...args),
+  requestAndroidVpnPermission: jest.fn(() => Promise.resolve(true)),
+  subscribeVpnStateChanges: () => () => undefined,
+  syncInternetBlockedPackages: (...args: unknown[]) => mockSyncInternetBlockedPackages(...args),
+}));
+
 jest.mock('../lib/focusHistory', () => ({
   appendFocusHistory: jest.fn(() => Promise.resolve([])),
 }));
@@ -98,6 +108,34 @@ describe('FocusLockScreen UI cleanup & feature removal', () => {
     jest.clearAllMocks();
     mockScheme = 'light';
     mockRouteParams = {};
+    mockSetParams.mockClear();
+    mockGetVpnStatus.mockResolvedValue({
+      vpnPermissionGranted: true,
+      vpnRunning: true,
+      vpnDisconnected: false,
+      activeBlockedCount: 2,
+    });
+    mockSyncInternetBlockedPackages.mockResolvedValue({
+      vpnPermissionGranted: true,
+      vpnRunning: true,
+      vpnDisconnected: false,
+      activeBlockedCount: 2,
+    });
+  });
+
+  it('does not synchronize or stop VPN on mount and repeated remount', async () => {
+    const first = renderWithSSDS(<FocusLockScreen />);
+    await waitFor(() => {
+      expect(first.getByText('DISCIPLINE CONTROLS')).toBeTruthy();
+    });
+    first.unmount();
+
+    const second = renderWithSSDS(<FocusLockScreen />);
+    await waitFor(() => {
+      expect(second.getByText('DISCIPLINE CONTROLS')).toBeTruthy();
+    });
+
+    expect(mockSyncInternetBlockedPackages).not.toHaveBeenCalled();
   });
 
   it('renders the redesigned four-card Focus Lock dashboard and Android readiness', async () => {
@@ -200,6 +238,13 @@ describe('FocusLockScreen UI cleanup & feature removal', () => {
       expect(view.getByText('No Allowed Apps')).toBeTruthy();
     });
     expect(view.getByText(/Video App is not allowed during Focus Timer/)).toBeTruthy();
+    expect(mockSetParams).toHaveBeenCalledTimes(1);
+    expect(mockSetParams).toHaveBeenCalledWith({
+      showRestriction: undefined,
+      attemptId: undefined,
+      blockedPackageId: undefined,
+      blockedAppName: undefined,
+    });
 
     fireEvent.press(view.getByText('Select Allowed Apps'));
     expect(view.getByText('App Management')).toBeTruthy();

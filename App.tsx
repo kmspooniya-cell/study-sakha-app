@@ -19,6 +19,8 @@ import { Logo, LogoMark } from './components/Logo';
 import { FocusSessionProvider, useOptionalFocusSession } from './lib/focusSession';
 import type { FocusCompletionPayload } from './lib/focusSession';
 import { subscribeFocusLockEvent } from './lib/focusLockNative';
+import { logFocusDiagnostic, sanitizeFocusDiagnosticUrl } from './lib/focusDiagnostics';
+import { parseRestrictionDeliveryUrl, restrictionDeliveryTracker } from './lib/restrictionDelivery';
 import { StoreProvider, useStore } from './lib/store';
 import { useConnectivity } from './lib/connectivity';
 import { SSDSThemeProvider } from './lib/ssdsThemeBridge';
@@ -105,7 +107,33 @@ const navigationRef = createNavigationContainerRef<RootStackParamList>();
 
 const linking: AppLinkingOptions = {
   prefixes: getDeepLinkPrefixes(),
-  getStateFromPath: (path, options) => getStateFromPath(normalizeFocusLockPath(path), options),
+  getStateFromPath: (path, options) => {
+    const normalizedPath = normalizeFocusLockPath(path);
+    const restriction = normalizedPath.startsWith('focus/lock')
+      ? parseRestrictionDeliveryUrl(normalizedPath)
+      : {};
+    const hasRestrictionParams = normalizedPath.startsWith('focus/lock')
+      && (normalizedPath.includes('showRestriction=true')
+        || Boolean(restriction.attemptId)
+        || Boolean(restriction.blockedPackageId)
+        || Boolean(restriction.blockedAppName));
+    if (hasRestrictionParams) {
+      const accepted = restrictionDeliveryTracker.accept(restriction);
+      logFocusDiagnostic('deep_link.restriction_delivery', {
+        accepted,
+        attemptId: restriction.attemptId ?? null,
+        blockedPackageId: restriction.blockedPackageId ?? null,
+        blockedAppName: restriction.blockedAppName ?? null,
+        normalizedPath,
+      });
+      if (!accepted) return undefined;
+    }
+    logFocusDiagnostic('deep_link.navigation_state_request', {
+      path,
+      normalizedPath,
+    });
+    return getStateFromPath(normalizedPath, options);
+  },
   config: {
     screens: {
       SignIn: 'sign-in',
@@ -263,20 +291,47 @@ function Navigation() {
   const connectivity = useConnectivity();
   const { colors, scheme, reduceMotion } = useTheme();
   const focus = useOptionalFocusSession();
+  const focusDiagnosticRef = useRef(focus);
+  useEffect(() => {
+    focusDiagnosticRef.current = focus;
+  }, [focus]);
   const [showBrandIntro, setShowBrandIntro] = useState(true);
   const [activeRouteName, setActiveRouteName] = useState<string | undefined>(undefined);
   const pendingNotificationRoute = useRef<'Notifications' | null>(null);
   const pendingInviteRef = useRef<{ inviteToken?: string; inviteGroupId?: string } | null>(null);
-  const pendingRestrictionRef = useRef<{ blockedPackageId?: string; blockedAppName?: string } | null>(null);
+  const pendingRestrictionRef = useRef<{
+    attemptId?: string;
+    blockedPackageId?: string;
+    blockedAppName?: string;
+    sourceSequence?: number | null;
+  } | null>(null);
   const lastDispatchedInviteKeyRef = useRef<string | null>(null);
-  const lastRestrictionNavRef = useRef<{ key: string; at: number } | null>(null);
+  const lastRestrictionRouteStateRef = useRef<string | null>(null);
   const finishBrandIntro = useCallback(() => setShowBrandIntro(false), []);
 
   const setFocusRouteName = focus?.setCurrentRouteName;
 
   const syncCurrentRoute = useCallback(() => {
     if (!navigationRef.isReady()) return;
-    const nextName = navigationRef.getCurrentRoute()?.name;
+    const currentRoute = navigationRef.getCurrentRoute();
+    const nextName = currentRoute?.name;
+    const restrictionRouteState = currentRoute?.name === 'FocusLock'
+      ? JSON.stringify({
+          name: currentRoute.name,
+          showRestriction: Boolean(currentRoute.params?.showRestriction),
+          blockedPackageId: currentRoute.params?.blockedPackageId ?? null,
+          blockedAppName: currentRoute.params?.blockedAppName ?? null,
+        })
+      : null;
+    if (restrictionRouteState && restrictionRouteState !== lastRestrictionRouteStateRef.current) {
+      logFocusDiagnostic('root.navigation.restriction_route_state', {
+        route: currentRoute?.name,
+        params: currentRoute?.params,
+        sessionId: focusDiagnosticRef.current?.session?.id ?? null,
+        sessionStatus: focusDiagnosticRef.current?.session?.phase ?? null,
+      });
+    }
+    lastRestrictionRouteStateRef.current = restrictionRouteState;
     setActiveRouteName((prev) => (prev === nextName ? prev : nextName));
     setFocusRouteName?.(nextName);
   }, [setFocusRouteName]);
@@ -357,18 +412,29 @@ function Navigation() {
     ) {
       return;
     }
-    const key = `${pending.blockedPackageId ?? ''}:${pending.blockedAppName ?? ''}`;
-    const now = Date.now();
-    const last = lastRestrictionNavRef.current;
+    logFocusDiagnostic('restriction.presentation.request', {
+      sessionId: focusDiagnosticRef.current?.session?.id ?? null,
+      sessionStatus: focusDiagnosticRef.current?.session?.phase ?? null,
+      currentRoute: navigationRef.getCurrentRoute()?.name ?? null,
+      sourceSequence: pending.sourceSequence ?? null,
+      attemptId: pending.attemptId ?? null,
+      blockedPackageId: pending.blockedPackageId ?? null,
+      blockedAppName: pending.blockedAppName ?? null,
+    });
     pendingRestrictionRef.current = null;
-    if (last && last.key === key && now - last.at < 750) {
-      return;
-    }
-    lastRestrictionNavRef.current = { key, at: now };
+    logFocusDiagnostic('root.navigation.restriction_request', {
+      sessionId: focusDiagnosticRef.current?.session?.id ?? null,
+      sourceSequence: pending.sourceSequence ?? null,
+      attemptId: pending.attemptId ?? null,
+      blockedPackageId: pending.blockedPackageId ?? null,
+      blockedAppName: pending.blockedAppName ?? null,
+      currentRoute: navigationRef.getCurrentRoute()?.name ?? null,
+    });
     navigationRef.navigate('Dashboard', {
       screen: 'FocusLock',
       params: {
         showRestriction: true,
+        ...(pending.attemptId ? { attemptId: pending.attemptId } : {}),
         ...(pending.blockedPackageId ? { blockedPackageId: pending.blockedPackageId } : {}),
         ...(pending.blockedAppName ? { blockedAppName: pending.blockedAppName } : {}),
       },
@@ -424,7 +490,8 @@ function Navigation() {
 
   useEffect(() => {
     if (Platform.OS !== 'android' || !state.user) return undefined;
-    return subscribeFocusLockEvent('onAppRedirected', (payload) => {
+    logFocusDiagnostic('native.focus_lock_listener.registered', { event: 'onAppRedirected', owner: 'Navigation' });
+    const unsubscribe = subscribeFocusLockEvent('onAppRedirected', (payload) => {
       const record = payload && typeof payload === 'object' ? (payload as Record<string, unknown>) : null;
       const blockedPackageId = typeof record?.packageId === 'string' && record.packageId
         ? record.packageId
@@ -432,10 +499,85 @@ function Navigation() {
       const blockedAppName = typeof record?.appName === 'string' && record.appName
         ? record.appName
         : undefined;
-      pendingRestrictionRef.current = { blockedPackageId, blockedAppName };
+        const attemptId = typeof record?.attemptId === 'string' && record.attemptId
+          ? record.attemptId
+          : undefined;
+        const accepted = restrictionDeliveryTracker.accept({
+          attemptId,
+          blockedPackageId,
+          blockedAppName,
+        });
+      const sourceSequence = logFocusDiagnostic('native.app_redirected', {
+          accepted,
+          attemptId: attemptId ?? null,
+        blockedPackageId: blockedPackageId ?? null,
+        blockedAppName: blockedAppName ?? null,
+        currentRoute: navigationRef.getCurrentRoute()?.name ?? null,
+      });
+        if (!accepted) {
+          logFocusDiagnostic('native.app_redirected.deduplicated', {
+            attemptId: attemptId ?? null,
+            blockedPackageId: blockedPackageId ?? null,
+            blockedAppName: blockedAppName ?? null,
+            sourceSequence,
+          });
+          return;
+        }
+        pendingRestrictionRef.current = { attemptId, blockedPackageId, blockedAppName, sourceSequence };
       openPendingRestrictionRoute();
     });
+    return () => {
+      logFocusDiagnostic('native.focus_lock_listener.removed', { event: 'onAppRedirected', owner: 'Navigation' });
+      unsubscribe();
+    };
   }, [openPendingRestrictionRoute, state.user]);
+
+  useEffect(() => {
+    const recordUrl = (url: string | null, source: 'initial' | 'event') => {
+      if (!url) return;
+      let blockedPackageId: string | null = null;
+      let blockedAppName: string | null = null;
+      let attemptId: string | null = null;
+      const parsed = parseRestrictionDeliveryUrl(url);
+      attemptId = parsed.attemptId ?? null;
+      blockedPackageId = parsed.blockedPackageId ?? null;
+      blockedAppName = parsed.blockedAppName ?? null;
+      logFocusDiagnostic('deep_link.received', {
+        source,
+        url: sanitizeFocusDiagnosticUrl(url),
+        attemptId,
+        blockedPackageId,
+        blockedAppName,
+        sourceSequence: pendingRestrictionRef.current?.sourceSequence ?? null,
+      });
+    };
+    const subscription = Linking.addEventListener('url', ({ url }) => recordUrl(url, 'event'));
+    logFocusDiagnostic('deep_link.listener.registered');
+    void Linking.getInitialURL().then((url) => recordUrl(url, 'initial')).catch((error: unknown) => {
+      console.error('[FocusDiagnostic] Initial deep link could not be read.', error);
+    });
+    return () => {
+      logFocusDiagnostic('deep_link.listener.removed');
+      subscription.remove();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (Platform.OS !== 'android') return undefined;
+    logFocusDiagnostic('app_state.listener.registered', { owner: 'Navigation' });
+    const subscription = AppState.addEventListener('change', (nextState) => {
+      logFocusDiagnostic('app_state.changed', {
+        nextState,
+        sessionId: focusDiagnosticRef.current?.session?.id ?? null,
+        sessionStatus: focusDiagnosticRef.current?.session?.phase ?? null,
+        currentRoute: navigationRef.getCurrentRoute()?.name ?? null,
+      });
+    });
+    return () => {
+      logFocusDiagnostic('app_state.listener.removed', { owner: 'Navigation' });
+      subscription.remove();
+    };
+  }, []);
 
   useEffect(() => {
     if (Platform.OS !== 'android' || !state.user) return undefined;

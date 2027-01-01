@@ -84,6 +84,7 @@ export type AppStackParamList = {
   FocusLock: (HeaderParams & {
     emergencyPkg?: string;
     showRestriction?: boolean;
+    attemptId?: string;
     blockedPackageId?: string;
     blockedAppName?: string;
     openAllowedApps?: boolean;

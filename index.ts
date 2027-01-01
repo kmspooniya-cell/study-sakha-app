@@ -2,6 +2,7 @@ import { registerRootComponent } from 'expo';
 import React, { useEffect, useState } from 'react';
 import { ActivityIndicator, Text, View } from 'react-native';
 import initializeSkia from './lib/skiaWebInit';
+import { getRecentFocusDiagnostics, logFocusDiagnostic } from './lib/focusDiagnostics';
 
 type AppComponent = React.ComponentType;
 
@@ -15,6 +16,13 @@ class AppErrorBoundary extends React.Component<React.PropsWithChildren, ErrorBou
   }
 
   componentDidCatch(error: Error, info: React.ErrorInfo) {
+    logFocusDiagnostic('react.error_boundary.capture', {
+      error,
+      message: error.message,
+      stack: error.stack ?? null,
+      componentStack: info.componentStack,
+      precedingEvents: getRecentFocusDiagnostics(),
+    });
     console.error('Study Sakha rendered an unrecoverable error:', error, info.componentStack);
   }
 

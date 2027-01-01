@@ -1,5 +1,67 @@
 # Focus Lock / VPN Lifecycle Stability Audit
 
+## 2027-01-01 stability update
+
+### Root cause of the observed Focus Lock OFF/ON transition
+
+The Focus Lock screen synchronized VPN state from an automatic React effect after hydration.
+When the in-memory toggle was still `false`, the effect could call
+`syncInternetBlockedPackages(..., false, ...)` against a healthy VPN, and later hydration or
+package/session reconciliation could send an enable request. Schedule synchronization could
+also reapply persisted schedule state during mount.
+
+### Removed mount-time lifecycle triggers
+
+- Mount, remount, focus/blur, AppState foreground, and native status refresh are read-only unless a
+  genuine configuration fingerprint changes.
+- The initial VPN status read reconciles the React toggle to native state without sending a
+  VPN start or stop.
+- Repeated identical package and session synchronization is now a native no-op.
+- Normal schedule state JSON is reused unchanged and is not reapplied when JSON is identical.
+- Schedule-originated stop commands are rejected while an active session owns the tunnel.
+- Session completion reconciles normal schedule packages separately and only performs the
+  intentional stop if no normal protection packages remain.
+
+### Lifecycle ownership
+
+The native `FocusInternetVpnService` remains the only owner that calls
+`VpnService.Builder.establish()` or closes the TUN descriptor. React components only expose
+explicit user actions and genuine package/session reconciliation. Schedule alarms and boot,
+screen, and session completion reconciliation may request a reconcile, but the service is
+idempotent and rejects stale schedule stops.
+
+### State and recovery
+
+`PROTECTED` requires a verified `ParcelFileDescriptor` and matching package set.
+`RECONFIGURING`, `RECOVERING`, `PROTECTION_COMPROMISED`, and `FAILED` are represented
+explicitly. Unexpected tunnel stream closures preserve desired packages and session state and
+attempt bounded recovery. VPN permission revoke preserves the honest compromised state rather
+than publishing a false healthy recovery.
+
+### Updated files
+
+- [FocusInternetVpnService.kt](../native/focus-lock/android/java/com/anonymous/agonpreview/vpn/FocusInternetVpnService.kt)
+- [InternetProtectionModule.kt](../native/focus-lock/android/java/com/anonymous/agonpreview/vpn/InternetProtectionModule.kt)
+- [NormalScheduleManager.kt](../native/focus-lock/android/java/com/anonymous/agonpreview/schedule/NormalScheduleManager.kt)
+- [FocusLockModule.kt](../native/focus-lock/android/java/com/anonymous/agonpreview/FocusLockModule.kt)
+- [FocusLockScreen.tsx](../screens/FocusLockScreen.tsx)
+- [focusLockCleanup.test.tsx](../test/focusLockCleanup.test.tsx)
+
+### Verification status
+
+- `pnpm run lint`: passed.
+- Focused Jest run covering `focusLockCleanup`, `focusExitAndGlobalLock`, and
+  `focusSessionSetup`: 3 suites / 32 tests passed.
+- The mount/remount regression test verifies that opening and reopening Focus Lock issues
+  no `syncInternetBlockedPackages` call.
+- `git diff --check`: passed.
+- Full `pnpm run test:ci` was started with a 4 GB Node heap and was terminated by the
+  environment with exit 143 before Jest emitted a final summary. It had passed the suites
+  reached before termination, but no repository-wide pass/fail total is claimed.
+- No `adb` executable or connected Android device was available, and Android SDK
+  environment variables/local properties are not configured. Kotlin compilation and physical
+  TUN, Wi-Fi/Mobile, lock/unlock, and OPPO/ColorOS verification remain unperformed.
+
 ## Scope
 
 Repository audit of Focus Center, Focus Lock, the per-app VPN, native session persistence, AppState listeners, schedule alarms, and Android service recovery.

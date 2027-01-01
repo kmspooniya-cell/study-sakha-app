@@ -18,11 +18,42 @@ object NormalScheduleManager {
   private const val REQUEST = 7821
 
   private fun state(context: Context): JSONObject? = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY, null)?.let { runCatching { JSONObject(it) }.getOrNull() }
-  fun saveStateJson(context: Context, json: String) { context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY, json).apply(); scheduleNextBoundaryAlarm(context) }
+  fun saveStateJson(context: Context, json: String) {
+    val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+    val previous = prefs.getString(KEY, null)
+    if (previous == json) {
+      return
+    }
+    prefs.edit().putString(KEY, json).apply()
+    scheduleNextBoundaryAlarm(context)
+  }
+  fun endFocusProtection(context: Context, sessionId: String) {
+    val root = state(context) ?: JSONObject()
+    root.put("focusActive", false)
+    root.remove("activeSessionId")
+    context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY, root.toString()).apply()
+    applyBoundary(context, "FOCUS_SESSION_COMPLETE")
+  }
   private fun schedules(context: Context): List<NativeNormalSchedule> { val arr = state(context)?.optJSONArray("schedules") ?: JSONArray(); return (0 until arr.length()).mapNotNull { i -> arr.optJSONObject(i)?.let { o -> NativeNormalSchedule(parse(o.optString("startTime")), parse(o.optString("endTime")), (0 until (o.optJSONArray("days")?.length() ?: 0)).mapNotNull { o.optJSONArray("days")?.optInt(it) }.toSet().ifEmpty { (0..6).toSet() }, o.optBoolean("enabled", false)) } } }
   fun hasEnabledSchedules(context: Context) = schedules(context).any { it.enabled && it.start != it.end }
   fun isNormalBlockingActiveNow(context: Context, nowMs: Long = System.currentTimeMillis()): Boolean { val enabled = schedules(context).filter { it.enabled && it.start != it.end }; if (enabled.isEmpty()) return true; val cal = Calendar.getInstance().apply { timeInMillis = nowMs }; val day = cal.get(Calendar.DAY_OF_WEEK) - 1; val previous = (day + 6) % 7; val minute = cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE); return enabled.any { if (it.start < it.end) it.days.contains(day) && minute >= it.start && minute < it.end else (it.days.contains(day) && minute >= it.start) || (it.days.contains(previous) && minute < it.end) } }
-  fun applyBoundary(context: Context) { val root = state(context) ?: return; val active = isNormalBlockingActiveNow(context); val normal = if (active) packages(root.optJSONArray("normalBlockedPackages")) else emptyList(); val focus = if (root.optBoolean("focusActive")) packages(root.optJSONArray("focusBlockedPackages")) else emptyList(); val packages = (normal + focus).filter { it != context.packageName }.distinct(); val intent = Intent(context, FocusInternetVpnService::class.java).apply { action = if (root.optBoolean("internetProtectionEnabled") && packages.isNotEmpty()) FocusInternetVpnService.ACTION_START_OR_UPDATE else FocusInternetVpnService.ACTION_STOP; putExtra(FocusInternetVpnService.EXTRA_REQUEST_ID, FocusInternetVpnService.nextRequestId()); putExtra(FocusInternetVpnService.EXTRA_TRIGGER, "SCHEDULE_BOUNDARY"); putExtra(FocusInternetVpnService.EXTRA_SESSION_ID, root.optString("activeSessionId")); putStringArrayListExtra(FocusInternetVpnService.EXTRA_BLOCKED_PACKAGES, ArrayList(packages)) }; if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && intent.action == FocusInternetVpnService.ACTION_START_OR_UPDATE) context.startForegroundService(intent) else context.startService(intent); scheduleNextBoundaryAlarm(context) }
+  fun applyBoundary(context: Context, trigger: String = "SCHEDULE_BOUNDARY") {
+    val root = state(context) ?: return
+    val active = isNormalBlockingActiveNow(context)
+    val normal = if (active) packages(root.optJSONArray("normalBlockedPackages")) else emptyList()
+    val focus = if (root.optBoolean("focusActive")) packages(root.optJSONArray("focusBlockedPackages")) else emptyList()
+    val packages = (normal + focus).filter { it != context.packageName }.distinct()
+    val desiredEnabled = root.optBoolean("internetProtectionEnabled")
+    val intent = Intent(context, FocusInternetVpnService::class.java).apply {
+      action = if (desiredEnabled && packages.isNotEmpty()) FocusInternetVpnService.ACTION_START_OR_UPDATE else FocusInternetVpnService.ACTION_STOP
+      putExtra(FocusInternetVpnService.EXTRA_REQUEST_ID, FocusInternetVpnService.nextRequestId())
+      putExtra(FocusInternetVpnService.EXTRA_TRIGGER, trigger)
+      putExtra(FocusInternetVpnService.EXTRA_SESSION_ID, root.optString("activeSessionId"))
+      putStringArrayListExtra(FocusInternetVpnService.EXTRA_BLOCKED_PACKAGES, ArrayList(packages))
+    }
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && intent.action == FocusInternetVpnService.ACTION_START_OR_UPDATE) context.startForegroundService(intent) else context.startService(intent)
+    scheduleNextBoundaryAlarm(context)
+  }
   fun scheduleNextBoundaryAlarm(context: Context) { val manager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager; val intent = Intent(context, NormalScheduleAlarmReceiver::class.java); val pending = PendingIntent.getBroadcast(context, REQUEST, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE); val next = nextBoundary(schedules(context)); if (next == null) manager.cancel(pending) else try { if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !manager.canScheduleExactAlarms()) manager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, next, pending) else manager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, next, pending) } catch (_: SecurityException) { manager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, next, pending) } }
   private fun packages(arr: JSONArray?): List<String> = (0 until (arr?.length() ?: 0)).mapNotNull { arr?.optString(it)?.takeIf(String::isNotBlank) }
   private fun parse(value: String): Int { val p = value.split(":"); return (p.getOrNull(0)?.toIntOrNull() ?: 0) * 60 + (p.getOrNull(1)?.toIntOrNull() ?: 0) }

@@ -465,6 +465,9 @@ class FocusLockModule(private val reactContext: ReactApplicationContext) : React
       if (result == null) { promise.resolve(null); return }
       val (session, newlyStopped) = result
       FocusLockAlarm.cancel(reactContext)
+      if (newlyStopped) {
+        NormalScheduleManager.endFocusProtection(reactContext, session.optString("id"))
+      }
       if (prefs.contains(PREV_DND_FILTER_KEY)) {
         runCatching { applyDndState(false) }
           .onSuccess { restored ->

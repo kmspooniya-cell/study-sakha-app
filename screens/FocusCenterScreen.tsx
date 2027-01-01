@@ -29,6 +29,7 @@ import {
   useOptionalFocusSession,
 } from '../lib/focusSession';
 import type { FocusCompletionPayload, FocusSessionContextValue } from '../lib/focusSession';
+import { logFocusDiagnostic } from '../lib/focusDiagnostics';
 import { getFocusedMilliseconds } from '../lib/focusTimerAccounting';
 import { useStore } from '../lib/store';
 import { useTheme } from '../lib/theme';
@@ -256,7 +257,17 @@ function FocusCenterContent({ focus }: { focus: FocusSessionContextValue }) {
   }, [navigation, route.params?.roomFocus, sessionRef]);
 
   useFocusEffect(useCallback(() => {
+    logFocusDiagnostic('focus_center.exit_listeners.registered', {
+      sessionId: sessionRef.current?.id ?? null,
+      sessionStatus: sessionRef.current?.phase ?? null,
+    });
     const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
+      logFocusDiagnostic('focus_center.hardware_back.received', {
+        sessionId: sessionRef.current?.id ?? null,
+        sessionStatus: sessionRef.current?.phase ?? null,
+        earlyExitConfirmationVisible,
+        endConfirmationVisible,
+      });
       if (musicSelectionVisible) {
         setMusicSelectionVisible(false);
         return true;
@@ -273,10 +284,17 @@ function FocusCenterContent({ focus }: { focus: FocusSessionContextValue }) {
         closeGroupOverlay();
         return true;
       }
-      leaveFocusCenterTo();
+      requestEndSession();
       return true;
     });
     const removeBeforeRemove = navigation.addListener('beforeRemove', (event) => {
+      logFocusDiagnostic('focus_center.before_remove.received', {
+        sessionId: sessionRef.current?.id ?? null,
+        sessionStatus: sessionRef.current?.phase ?? null,
+        action: event.data.action.type,
+        earlyExitConfirmationVisible,
+        endConfirmationVisible,
+      });
       if (returningToOrigin.current) return;
       const actionType = event.data.action.type;
       if (!['POP', 'GO_BACK', 'POP_TO', 'POP_TO_TOP'].includes(actionType)) return;
@@ -288,10 +306,14 @@ function FocusCenterContent({ focus }: { focus: FocusSessionContextValue }) {
         cancelEndSession();
       } else {
         event.preventDefault();
-        leaveFocusCenterTo();
+        requestEndSession();
       }
     });
     return () => {
+      logFocusDiagnostic('focus_center.exit_listeners.removed', {
+        sessionId: sessionRef.current?.id ?? null,
+        sessionStatus: sessionRef.current?.phase ?? null,
+      });
       subscription.remove();
       removeBeforeRemove();
     };
@@ -304,6 +326,7 @@ function FocusCenterContent({ focus }: { focus: FocusSessionContextValue }) {
     leaveFocusCenterTo,
     musicSelectionVisible,
     navigation,
+    requestEndSession,
     sessionRef,
     stayInSession,
   ]));

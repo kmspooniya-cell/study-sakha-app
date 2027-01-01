@@ -393,6 +393,12 @@ describe('Focus Centre exit flow, Focus Lock isolation, and global restriction',
     });
     await waitFor(() => expect(view.queryByText('Are you sure you want to leave?')).toBeNull());
     expect(mockPopTo).not.toHaveBeenCalled();
+
+    act(() => {
+      expect(mockBackHandlerCallback?.()).toBe(true);
+    });
+    await waitFor(() => expect(view.getAllByText('Are you sure you want to leave?')).toHaveLength(1));
+    expect(mockPopTo).not.toHaveBeenCalled();
   });
 
   it('reconciles a pending native Focus Lock stop on startup and clears it once confirmed', async () => {
@@ -431,6 +437,7 @@ describe('Focus Centre exit flow, Focus Lock isolation, and global restriction',
     );
     const pluginJs = fs.readFileSync(path.join(root, 'plugins/withFocusLock.js'), 'utf8');
     const appTsx = fs.readFileSync(path.join(root, 'App.tsx'), 'utf8');
+    const focusLockScreenTsx = fs.readFileSync(path.join(root, 'screens/FocusLockScreen.tsx'), 'utf8');
 
     // FocusLockModule.stopBlockingSession must resolve WritableMap, not raw JSONObject
     const stopStart = moduleKt.indexOf('fun stopBlockingSession');
@@ -462,5 +469,9 @@ describe('Focus Centre exit flow, Focus Lock isolation, and global restriction',
     expect(appTsx).toContain("subscribeFocusLockEvent('onAppRedirected'");
     expect(appTsx).toContain("screen: 'FocusLock'");
     expect(appTsx).toContain('showRestriction: true');
+    expect(appTsx).toContain('restrictionDeliveryTracker.accept');
+    expect(focusLockScreenTsx).not.toContain("subscribeFocusLockEvent('onAppRedirected'");
+    expect(serviceKt).toContain('appendQueryParameter("attemptId", attemptId)');
+    expect(serviceKt).toContain('putString("attemptId", attemptId)');
   });
 });

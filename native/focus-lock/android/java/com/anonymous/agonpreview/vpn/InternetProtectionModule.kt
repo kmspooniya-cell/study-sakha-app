@@ -36,8 +36,12 @@ class InternetProtectionModule(private val reactContext: ReactApplicationContext
   @ReactMethod fun syncBlockedPackages(packages: ReadableArray, enabled: Boolean, sessionId: String?, promise: Promise) {
     try {
       val list = ArrayList<String>(); for (i in 0 until packages.size()) packages.getString(i)?.let { if (it.isNotBlank() && it != reactContext.packageName) list.add(it) }
+      val requested = list.toSet()
       val requestId = FocusInternetVpnService.nextRequestId()
       if (!enabled || list.isEmpty()) {
+        if (!FocusInternetVpnService.isRunning && FocusInternetVpnService.activeBlockedPackages.isEmpty()) {
+          promise.resolve(result(true, false, false, 0)); return
+        }
         val stopIntent = Intent(reactContext, FocusInternetVpnService::class.java)
           .setAction(FocusInternetVpnService.ACTION_STOP)
           .putExtra(FocusInternetVpnService.EXTRA_REQUEST_ID, requestId)
@@ -45,6 +49,14 @@ class InternetProtectionModule(private val reactContext: ReactApplicationContext
           .putExtra(FocusInternetVpnService.EXTRA_SESSION_ID, sessionId)
         reactContext.startService(stopIntent)
         promise.resolve(result(true, FocusInternetVpnService.isRunning.not(), false, 0)); return
+      }
+      if (
+        FocusInternetVpnService.isRunning &&
+        !FocusInternetVpnService.wasRevokedOrDisconnected &&
+        FocusInternetVpnService.activeBlockedPackages == requested &&
+        (sessionId == null || FocusInternetVpnService.activeSessionId == sessionId)
+      ) {
+        promise.resolve(result(true, true, false, requested.size)); return
       }
       if (VpnService.prepare(reactContext) != null) { promise.resolve(result(false, false, true, 0)); return }
       val intent = Intent(reactContext, FocusInternetVpnService::class.java).setAction(FocusInternetVpnService.ACTION_START_OR_UPDATE)

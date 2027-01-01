@@ -644,9 +644,16 @@ class FocusLockAccessibilityService : AccessibilityService() {
     requestBlockingActivity(intent, packageId, reason, attempt = 0)
   }
 
-  private fun buildRestrictionIntent(blockedPackageId: String? = null, blockedAppName: String? = null): Intent? {
+  private fun buildRestrictionIntent(
+    blockedPackageId: String? = null,
+    blockedAppName: String? = null,
+    attemptId: String? = null,
+  ): Intent? {
     val uriBuilder = Uri.parse("studysakha://focus/lock").buildUpon()
       .appendQueryParameter("showRestriction", "true")
+    if (!attemptId.isNullOrBlank()) {
+      uriBuilder.appendQueryParameter("attemptId", attemptId)
+    }
     if (!blockedPackageId.isNullOrBlank()) {
       uriBuilder.appendQueryParameter("blockedPackageId", blockedPackageId)
     }
@@ -686,11 +693,13 @@ class FocusLockAccessibilityService : AccessibilityService() {
       }.getOrDefault(packageId)
     }
     FocusLockModule.recordBlockedAttemptGlobal(packageId)
+    val attemptId = "redirect-${packageId}-${elapsedNow}"
     FocusLockModule.emitGlobal("onAppRedirected", com.facebook.react.bridge.Arguments.createMap().apply {
       putString("packageId", packageId)
       putString("appName", appName)
+      putString("attemptId", attemptId)
     })
-    val intent = buildRestrictionIntent(packageId, appName)
+    val intent = buildRestrictionIntent(packageId, appName, attemptId)
     if (intent == null) {
       Log.e(TAG, "Study Sakha launch intent is unavailable during Focus Timer redirect.")
       return

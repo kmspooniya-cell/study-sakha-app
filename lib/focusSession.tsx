@@ -22,6 +22,7 @@ import { getSchedulePlanDurationSeconds } from './planner';
 import { focusLockNative } from './focusLockNative';
 import { readFocusLockSnapshot } from './focusLockSnapshot';
 import { resolveEffectiveBlockedPackages } from './focusLockP2Helpers';
+import { logFocusDiagnostic } from './focusDiagnostics';
 import { dayKey, getUserScopedStorageKey, PlannerScheduleItem, PlannerTask, useStore } from './store';
 
 export const FOCUS_STUDY_HISTORY_KEY = 'study-sakha-focus-history-v1';
@@ -479,6 +480,14 @@ export function FocusSessionProvider({
   }, [userId]);
 
   const commitSession = useCallback((next: ActiveFocusSession | null) => {
+    const previous = sessionRef.current;
+    logFocusDiagnostic('focus_session.transition', {
+      previousSessionId: previous?.id ?? null,
+      previousStatus: previous?.phase ?? null,
+      nextSessionId: next?.id ?? null,
+      nextStatus: next?.phase ?? null,
+      nextEndRequested: next?.endRequested ?? false,
+    });
     sessionRef.current = next;
     setSession(next);
     setClockNow(Date.now());
@@ -958,7 +967,20 @@ export function FocusSessionProvider({
 
   const requestEndSession = useCallback((now = Date.now(), callbacks?: CompleteCallbacks) => {
     const current = sessionRef.current;
-    if (!current || current.pendingRecord || current.endRequested || finalizing.current) return;
+    logFocusDiagnostic('focus_session.end_request', {
+      sessionId: current?.id ?? null,
+      sessionStatus: current?.phase ?? null,
+      pendingRecord: Boolean(current?.pendingRecord),
+      endRequested: Boolean(current?.endRequested),
+      finalizing: finalizing.current,
+    });
+    if (!current || current.pendingRecord || current.endRequested || finalizing.current) {
+      logFocusDiagnostic('focus_session.end_request.ignored', {
+        sessionId: current?.id ?? null,
+        reason: !current ? 'no-session' : current.pendingRecord ? 'pending-record' : current.endRequested ? 'already-requested' : 'finalizing',
+      });
+      return;
+    }
     const focusedMilliseconds = getFocusedMilliseconds({
       accumulatedMilliseconds: current.focusedMilliseconds,
       startedAtMilliseconds: current.focusSegmentStartedAt,
